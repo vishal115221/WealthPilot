@@ -1,0 +1,366 @@
+
+"""Simulated execution engine for WealthPilot paper trading.
+
+Version 1 supports Indian cash equity with whole-share quantities.
+No broker API is imported or called.
+"""
+
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+
+from paper_trading.ledger import DEFAULT_DB_PATH, _connect, _to_paise
+
+
+def _decimal(value, field_name):
+    """Convert a value to a finite Decimal."""
+    try:
+        result = Decimal(str(value))
+    except (InvalidOperation, ValueError, TypeError):
+        raise ValueError(f"{field_name} must be a valid number.")
+
+    if not result.is_finite():
+        raise ValueError(f"{field_name} must be finite.")
+
+    return result
+
+
+def _round_decimal(value):
+    """Round a Decimal to two decimal places."""
+    return value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def _validate_order(symbol, exchange, side, quantity, price, fee_rate):
+    symbol = str(symbol).strip().upper()
+    exchange = str(exchange).strip().upper()
+    side = str(side).strip().upper()
+
+    if not symbol:
+        raise ValueError("Symbol cannot be blank.")
+
+    if not exchange:
+        raise ValueError("Exchange cannot be blank.")
+
+    if side not in {"BUY", "SELL"}:
+        raise ValueError("Side must be BUY or SELL.")
+
+    quantity = _decimal(quantity, "Quantity")
+
+    if quantity <= 0:
+        raise ValueError("Quantity must be positive.")
+
+    if quantity != quantity.to_integral_value():
+        raise ValueError(
+            "Indian cash equity supports whole-share quantities only."
+        )
+
+    price_paise = _to_paise(price)
+
+    if price_paise <= 0:
+        raise ValueError("Price must be positive.")
+
+    fee_rate = _decimal(fee_rate, "Fee rate")
+
+    if fee_rate < 0 or fee_rate >= 1:
+        raise ValueError("Fee rate must be between 0 and 1.")
+
+    return symbol, exchange, side, int(quantity), price_paise, fee_rate
+
+
+
+def execute_paper_order(
+    symbol,
+    exchange,
+    side,
+    quantity,
+    price,
+    fee_rate=0.001,
+    db_path=DEFAULT_DB_PATH,
+):
+    """Execute a simulated market order against the paper account."""
+
+    (
+        symbol,
+        exchange,
+        side,
+        quantity,
+        price_paise,
+        fee_rate,
+    ) = _validate_order(
+        symbol,
+        exchange,
+        side,
+        quantity,
+        price,
+        fee_rate,
+    )
+
+    quantity_decimal = Decimal(quantity)
+    gross_paise = price_paise * quantity
+
+    fee_paise = int(
+        (Decimal(gross_paise) * fee_rate).quantize(
+            Decimal("1"),
+            rounding=ROUND_HALF_UP,
+        )
+    )
+
+    with _connect(db_path) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+
+        # Verify that the ledger has been initialized.
+        table_exists = connection.execute("""
+            SELECT name
+            FROM sqlite_master
+            WHERE type = 'table'
+            AND name = 'paper_account'
+        """).fetchone()
+
+        if table_exists is None:
+            raise RuntimeError(
+                "Paper account is not initialized. "
+                "Call initialize_ledger() first."
+            )
+
+        account = connection.execute("""
+            SELECT *
+            FROM paper_account
+            WHERE id = 1
+        """).fetchone()
+
+        if account is None:
+            raise RuntimeError(
+                "Paper account is not initialized. "
+                "Call initialize_ledger() first."
+            )
+
+        position = connection.execute("""
+            SELECT *
+            FROM paper_positions
+            WHERE symbol = ? AND exchange = ?
+        """, (symbol, exchange)).fetchone()
+
+        current_cash = account["available_cash_paise"]
+        current_realized_pnl = account["realized_pnl_paise"]
+
+        if side == "BUY":
+            total_debit = gross_paise + fee_paise
+
+            if total_debit > current_cash:
+                raise ValueError(
+                    "Insufficient paper trading cash. "
+                    f"Required: ₹{total_debit / 100:.2f}, "
+                    f"Available: ₹{current_cash / 100:.2f}"
+                )
+
+            old_quantity = (
+                Decimal(str(position["quantity"]))
+                if position else Decimal("0")
+            )
+
+            old_average_price = (
+                Decimal(position["average_price_paise"])
+                if position else Decimal("0")
+            )
+
+            new_quantity = old_quantity + quantity_decimal
+
+            total_cost = (
+                old_quantity * old_average_price
+                + Decimal(total_debit)
+            )
+
+            new_average_price = int(
+                (total_cost / new_quantity).quantize(
+                    Decimal("1"),
+                    rounding=ROUND_HALF_UP,
+                )
+            )
+
+            new_cash = current_cash - total_debit
+            realized_pnl_change = 0
+
+            connection.execute("""
+                INSERT INTO paper_positions (
+                    symbol,
+                    exchange,
+                    quantity,
+                    average_price_paise
+                )
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(symbol, exchange) DO UPDATE SET
+                    quantity = excluded.quantity,
+                    average_price_paise = excluded.average_price_paise,
+                    updated_at = CURRENT_TIMESTAMP
+            """, (
+                symbol,
+                exchange,
+                float(new_quantity),
+                new_average_price,
+            ))
+
+        else:
+            if position is None:
+                raise ValueError(
+                    f"No paper position exists for {symbol} on {exchange}."
+                )
+
+            held_quantity = Decimal(str(position["quantity"]))
+
+            if quantity_decimal > held_quantity:
+                raise ValueError(
+                    f"Insufficient holdings. "
+                    f"Available: {held_quantity}, Requested: {quantity}"
+                )
+
+            average_price = Decimal(
+                position["average_price_paise"]
+            )
+
+            net_proceeds = gross_paise - fee_paise
+
+            cost_basis = int(
+                (average_price * quantity_decimal).quantize(
+                    Decimal("1"),
+                    rounding=ROUND_HALF_UP,
+                )
+            )
+
+            realized_pnl_change = net_proceeds - cost_basis
+            new_cash = current_cash + net_proceeds
+
+            remaining_quantity = held_quantity - quantity_decimal
+
+            if remaining_quantity == 0:
+                connection.execute("""
+                    DELETE FROM paper_positions
+                    WHERE symbol = ? AND exchange = ?
+                """, (symbol, exchange))
+            else:
+                connection.execute("""
+                    UPDATE paper_positions
+                    SET quantity = ?,
+                        updated_at = CURRENT_TIMESTAMP
+                    WHERE symbol = ? AND exchange = ?
+                """, (
+                    float(remaining_quantity),
+                    symbol,
+                    exchange,
+                ))
+
+        # Record the order.
+        cursor = connection.execute("""
+            INSERT INTO paper_orders (
+                symbol,
+                exchange,
+                side,
+                order_type,
+                quantity,
+                price_paise,
+                status
+            )
+            VALUES (?, ?, ?, 'MARKET', ?, ?, 'FILLED')
+        """, (
+            symbol,
+            exchange,
+            side,
+            quantity,
+            price_paise,
+        ))
+
+        order_id = cursor.lastrowid
+
+        # Record the executed trade.
+        connection.execute("""
+            INSERT INTO paper_trades (
+                order_id,
+                symbol,
+                exchange,
+                side,
+                quantity,
+                price_paise,
+                fees_paise
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        """, (
+            order_id,
+            symbol,
+            exchange,
+            side,
+            quantity,
+            price_paise,
+            fee_paise,
+        ))
+
+        new_realized_pnl = (
+            current_realized_pnl + realized_pnl_change
+        )
+
+        # Update account balance inside the same transaction.
+        connection.execute("""
+            UPDATE paper_account
+            SET available_cash_paise = ?,
+                realized_pnl_paise = ?,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = 1
+        """, (
+            new_cash,
+            new_realized_pnl,
+        ))
+
+    # The connection context commits the transaction on successful exit.
+    return {
+        "order_id": order_id,
+        "symbol": symbol,
+        "exchange": exchange,
+        "side": side,
+        "quantity": quantity,
+        "execution_price": price_paise / 100,
+        "gross_value": gross_paise / 100,
+        "fees": fee_paise / 100,
+        "realized_pnl": realized_pnl_change / 100,
+        "available_cash": new_cash / 100,
+        "status": "FILLED",
+    }
+
+
+def get_paper_positions(db_path=DEFAULT_DB_PATH):
+    """Return all open paper positions."""
+    with _connect(db_path) as connection:
+        rows = connection.execute("""
+            SELECT *
+            FROM paper_positions
+            ORDER BY symbol, exchange
+        """).fetchall()
+
+    return [
+        {
+            "symbol": row["symbol"],
+            "exchange": row["exchange"],
+            "quantity": row["quantity"],
+            "average_price": row["average_price_paise"] / 100,
+        }
+        for row in rows
+    ]
+
+
+def get_paper_orders(db_path=DEFAULT_DB_PATH):
+    """Return paper order history."""
+    with _connect(db_path) as connection:
+        rows = connection.execute("""
+            SELECT *
+            FROM paper_orders
+            ORDER BY id DESC
+        """).fetchall()
+
+    return [dict(row) for row in rows]
+
+
+def get_paper_trades(db_path=DEFAULT_DB_PATH):
+    """Return paper execution history."""
+    with _connect(db_path) as connection:
+        rows = connection.execute("""
+            SELECT *
+            FROM paper_trades
+            ORDER BY id DESC
+        """).fetchall()
+
+    return [dict(row) for row in rows]
