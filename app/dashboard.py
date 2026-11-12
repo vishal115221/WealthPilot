@@ -1,6 +1,10 @@
-"""Streamlit research dashboard."""
+"""WealthPilot dark dashboard — Release 1.3 input, table and date contrast fixes."""
+
+from pathlib import Path
+
 import pandas as pd
 import plotly.express as px
+import plotly.graph_objects as go
 import streamlit as st
 
 from backtesting.engine import run_backtest
@@ -8,41 +12,656 @@ from config.settings import settings
 from data.market_data import fetch_history
 from scanner.scanner import scan_watchlist
 
-st.set_page_config(page_title="WealthPilot", page_icon="📈", layout="wide")
-st.title("📈 WealthPilot")
-st.caption("Market research and paper-trading prototype — no live orders.")
+try:
+    from brokers.zerodha.snapshot_store import (
+        DEFAULT_DB_PATH,
+        get_all_snapshots,
+        get_worker_health,
+    )
+    from brokers.zerodha.monitoring import get_freshness_status
+    MONITORING_AVAILABLE = True
+except Exception:
+    DEFAULT_DB_PATH = Path("data/wealthpilot.db")
+    MONITORING_AVAILABLE = False
 
-with st.sidebar:
-    st.header("Configuration")
-    st.metric("Mode", settings.trading_mode)
-    st.metric("Research capital", f"₹{settings.initial_capital_inr:,.0f}")
-    market = st.selectbox("Market", ["India", "US"])
-    default_symbols = ["RELIANCE.NS", "TCS.NS", "INFY.NS"] if market == "India" else ["NVDA", "AMZN", "AMD"]
-    symbols_text = st.text_area("Watchlist (one symbol per line)", "\n".join(default_symbols))
-    symbols = [s.strip() for s in symbols_text.splitlines() if s.strip()]
-    selected_symbol = st.selectbox("Backtest symbol", symbols or default_symbols)
 
-st.subheader("Watchlist scanner")
-if st.button("Scan watchlist", type="primary"):
-    with st.spinner("Fetching historical data and calculating indicators..."):
-        results = scan_watchlist(symbols)
-    st.dataframe(pd.DataFrame(results), use_container_width=True)
+st.set_page_config(
+    page_title="WealthPilot",
+    page_icon="📈",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
 
-st.divider()
-st.subheader("Historical research / sample backtest")
-if st.button("Run backtest"):
+# Global theme and explicit contrast for sidebar navigation and data tables.
+st.markdown("""
+<style>
+:root {
+    --wp-bg: #101824;
+    --wp-sidebar: #141f2d;
+    --wp-panel: #1b2939;
+    --wp-panel-hover: #24384c;
+    --wp-border: #304155;
+    --wp-text: #edf3fa;
+    --wp-muted: #aab9ca;
+    --wp-green: #45d6a0;
+    --wp-red: #ff6b78;
+}
+.stApp { background: var(--wp-bg); color: var(--wp-text); }
+[data-testid="stHeader"] { background: rgba(16,24,36,.96); }
+[data-testid="stSidebar"] {
+    background: var(--wp-sidebar);
+    border-right: 1px solid var(--wp-border);
+}
+[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p,
+[data-testid="stSidebar"] [data-testid="stCaptionContainer"] {
+    color: var(--wp-muted) !important;
+}
+h1, h2, h3, h4 { color: var(--wp-text) !important; letter-spacing: -.02em; }
+p, label, [data-testid="stMarkdownContainer"] {
+    color: var(--wp-text);
+}
+.wp-muted { color: var(--wp-muted) !important; font-size: .88rem; margin-top: -.55rem; }
+.wp-pill {
+    display:inline-block; padding:5px 10px; border-radius:999px;
+    font-size:.72rem; font-weight:700; background:#203d37;
+    color:#75e7bb !important; border:1px solid #326b5b;
+}
+
+/* Sidebar navigation: high-contrast labels and a teal selected state. */
+[data-testid="stSidebar"] div[role="radiogroup"] {
+    gap: 5px;
+}
+[data-testid="stSidebar"] div[role="radiogroup"] label {
+    background: transparent !important;
+    border: 1px solid transparent !important;
+    border-radius: 9px !important;
+    padding: 7px 10px !important;
+    min-height: 36px;
+}
+[data-testid="stSidebar"] div[role="radiogroup"] label p,
+[data-testid="stSidebar"] div[role="radiogroup"] label span {
+    color: #dce6f2 !important;
+    font-weight: 500 !important;
+}
+[data-testid="stSidebar"] div[role="radiogroup"] label:has(input:checked) {
+    background: #203d3a !important;
+    border: 1px solid #367c68 !important;
+}
+[data-testid="stSidebar"] div[role="radiogroup"] label:has(input:checked) p,
+[data-testid="stSidebar"] div[role="radiogroup"] label:has(input:checked) span {
+    color: #75e7bb !important;
+    font-weight: 700 !important;
+}
+[data-testid="stSidebar"] div[role="radiogroup"] label [data-testid="stMarkdownContainer"] p {
+    color: inherit !important;
+}
+
+/* Cards and metrics. */
+[data-testid="stMetric"] {
+    background: var(--wp-panel);
+    border: 1px solid var(--wp-border);
+    border-radius: 12px;
+    padding: 14px 16px;
+}
+[data-testid="stMetricLabel"] { color: var(--wp-muted) !important; }
+[data-testid="stMetricValue"] { color: var(--wp-text) !important; }
+[data-testid="stMetricDelta"] { color: var(--wp-muted) !important; }
+
+/* Inputs and buttons. */
+div.stButton > button {
+    background: #1d4b42 !important;
+    color: #eafff6 !important;
+    border: 1px solid #3b806d !important;
+    border-radius: 9px !important;
+    font-weight: 600 !important;
+    min-height: 40px;
+}
+div.stButton > button:hover {
+    background: #286452 !important;
+    color: #ffffff !important;
+    border-color: var(--wp-green) !important;
+}
+div[data-baseweb="select"] > div,
+div[data-baseweb="input"] > div,
+div[data-baseweb="textarea"] > div {
+    background: var(--wp-panel) !important;
+    border-color: var(--wp-border) !important;
+}
+div[data-baseweb="select"] *,
+div[data-baseweb="input"] *,
+div[data-baseweb="textarea"] * {
+    color: var(--wp-text) !important;
+}
+hr { border-color: var(--wp-border) !important; }
+
+/* Alerts: dark surfaces with readable text. */
+[data-testid="stAlert"],
+[data-testid="stAlert"] > div,
+div[data-baseweb="notification"] {
+    background: #1b2939 !important;
+    color: #edf3fa !important;
+    border: 1px solid #40546b !important;
+    border-radius: 10px !important;
+}
+[data-testid="stAlert"] *,
+div[data-baseweb="notification"] * {
+    color: #edf3fa !important;
+}
+[data-testid="stAlert"] svg,
+div[data-baseweb="notification"] svg {
+    fill: #aab9ca !important;
+    color: #aab9ca !important;
+}
+
+/* Explicitly style the actual textarea/input element, not only its wrapper. */
+[data-testid="stTextArea"] textarea,
+div[data-baseweb="textarea"] textarea,
+[data-testid="stTextInput"] input,
+div[data-baseweb="input"] input {
+    background-color: #1b2939 !important;
+    color: #edf3fa !important;
+    -webkit-text-fill-color: #edf3fa !important;
+    caret-color: #45d6a0 !important;
+    border: 1px solid #40546b !important;
+}
+[data-testid="stTextArea"] textarea::placeholder,
+div[data-baseweb="textarea"] textarea::placeholder,
+[data-testid="stTextInput"] input::placeholder {
+    color: #aab9ca !important;
+    -webkit-text-fill-color: #aab9ca !important;
+    opacity: 1 !important;
+}
+[data-testid="stCaptionContainer"] p {
+    color: #aab9ca !important;
+}
+
+/* Streamlit dataframe container and toolbar. Cell colours are also set via Styler. */
+[data-testid="stDataFrame"] {
+    border: 1px solid var(--wp-border) !important;
+    border-radius: 10px !important;
+    overflow: hidden !important;
+}
+[data-testid="stDataFrame"] [data-testid="glideDataEditor"] {
+    background: var(--wp-panel) !important;
+}
+</style>
+""", unsafe_allow_html=True)
+
+
+def money(value):
     try:
-        with st.spinner(f"Downloading history for {selected_symbol}..."):
-            prices = fetch_history(selected_symbol, period="2y", interval="1d")
-            result = run_backtest(prices, initial_capital=settings.initial_capital_inr)
-        c1, c2, c3 = st.columns(3)
-        c1.metric("Final equity", f"₹{result['final_equity']:,.2f}")
-        c2.metric("Total return", f"{result['total_return_pct']:.2f}%")
-        c3.metric("Max drawdown", f"{result['max_drawdown_pct']:.2f}%")
-        st.caption(f"Trade events: {result['trade_events']}. Illustrative historical simulation only.")
-        curve = result["equity_curve"].rename("Equity").reset_index()
-        st.plotly_chart(px.line(curve, x=curve.columns[0], y="Equity", title="Backtest equity curve"), use_container_width=True)
-    except Exception as exc:
-        st.error(f"Could not complete backtest: {exc}")
+        return f"₹{float(value):,.2f}"
+    except (TypeError, ValueError):
+        return "—"
 
-st.info("Data provider: Yahoo Finance via yfinance. Data may be delayed, incomplete, or unavailable. Verify independently.")
+
+def display_table(data, *, height=None):
+    """Render a compact, fully styled table with readable dark headers/cells."""
+    frame = data if isinstance(data, pd.DataFrame) else pd.DataFrame(data)
+    if frame.empty:
+        st.caption("No records to display.")
+        return
+
+    styled = (
+        frame.style
+        .format(precision=2, na_rep="—")
+        .set_properties(**{
+            "background-color": "#1b2939",
+            "color": "#edf3fa",
+            "border": "1px solid #40546b",
+            "padding": "8px 10px",
+        })
+        .set_table_styles([
+            {
+                "selector": "th",
+                "props": [
+                    ("background-color", "#26384c"),
+                    ("color", "#ffffff"),
+                    ("font-weight", "700"),
+                    ("border", "1px solid #40546b"),
+                    ("padding", "9px 10px"),
+                    ("text-align", "left"),
+                ],
+            },
+            {
+                "selector": "td",
+                "props": [
+                    ("background-color", "#1b2939"),
+                    ("color", "#edf3fa"),
+                    ("border", "1px solid #40546b"),
+                    ("padding", "8px 10px"),
+                ],
+            },
+            {
+                "selector": "table",
+                "props": [
+                    ("background-color", "#1b2939"),
+                    ("border-collapse", "collapse"),
+                    ("width", "100%"),
+                ],
+            },
+        ])
+    )
+    # st.table renders the pandas Styler HTML, unlike the Glide dataframe
+    # renderer whose header colours vary across Streamlit versions.
+    st.table(styled.hide(axis="index"))
+
+
+def read_local_account_state():
+    """Read SQLite only; never calls Zerodha endpoints."""
+    if not MONITORING_AVAILABLE:
+        return {}, None, "Zerodha monitoring modules are unavailable."
+    try:
+        return get_all_snapshots(), get_worker_health(), None
+    except Exception as exc:
+        return {}, None, str(exc)
+
+
+def get_freshness_rows(snapshots):
+    rows = []
+    for dataset, snapshot in snapshots.items():
+        record = {**snapshot, "dataset": dataset}
+        try:
+            freshness = get_freshness_status(record)
+        except Exception:
+            freshness = {"status": "UNKNOWN", "age_seconds": None}
+        rows.append({
+            "Dataset": dataset.title(),
+            "Snapshot": snapshot.get("status", "UNKNOWN"),
+            "Freshness": freshness["status"],
+            "Age (sec)": freshness["age_seconds"],
+            "Last successful sync": snapshot.get("last_good_at") or "Never",
+            "Failures": snapshot.get("consecutive_failures", 0),
+        })
+    return rows
+
+
+def page_header(title, subtitle):
+    st.title(title)
+    st.markdown(
+        f'<div class="wp-muted">{subtitle}</div>',
+        unsafe_allow_html=True,
+    )
+
+
+def plot_style(fig, height=380):
+    fig.update_layout(
+        height=height,
+        paper_bgcolor="#1b2939",
+        plot_bgcolor="#1b2939",
+        font={"color": "#dce6f2"},
+        margin={"l": 12, "r": 12, "t": 45, "b": 12},
+        xaxis={
+            "gridcolor": "#304155",
+            "zerolinecolor": "#304155",
+            "tickfont": {"color": "#dce6f2"},
+            "title_font": {"color": "#dce6f2"},
+            "showticklabels": True,
+        },
+        yaxis={
+            "gridcolor": "#304155",
+            "zerolinecolor": "#304155",
+            "tickfont": {"color": "#dce6f2"},
+            "title_font": {"color": "#dce6f2"},
+            "showticklabels": True,
+        },
+    )
+    return fig
+
+
+# Sidebar navigation.
+with st.sidebar:
+    st.markdown("""
+    <div style="display:flex;align-items:center;gap:10px;padding:8px 0 14px">
+      <div style="background:#203d4c;border-radius:10px;padding:9px;color:#45d6a0;font-size:22px">↗</div>
+      <div>
+        <div style="font-size:21px;font-weight:800;color:#edf3fa">WealthPilot</div>
+        <div style="font-size:10px;letter-spacing:1.2px;color:#aab9ca">TRADING INTELLIGENCE</div>
+      </div>
+    </div>
+    """, unsafe_allow_html=True)
+    st.markdown(
+        '<span class="wp-pill">PAPER MODE · LIVE DISABLED</span>',
+        unsafe_allow_html=True,
+    )
+    st.divider()
+    st.caption("NAVIGATION")
+    pages = [
+        "Dashboard", "Markets", "Stock Scanner", "Portfolio",
+        "Orders & Trades", "AI Strategies", "Risk Management",
+        "Analytics", "Settings",
+    ]
+    selected_page = st.radio(
+        "Navigation",
+        pages,
+        index=0,
+        label_visibility="collapsed",
+        key="wealthpilot_navigation",
+    )
+    st.divider()
+    st.caption("ACCOUNT CONFIGURATION")
+    st.metric("Configured research capital", money(settings.initial_capital_inr))
+    st.caption("Configuration value only — not verified broker funds.")
+    st.caption("Market scope: Indian equities")
+    st.caption("Broker integration: Zerodha")
+
+
+def render_dashboard():
+    page_header(
+        "Overview",
+        "Your WealthPilot research workspace and Zerodha account monitor.",
+    )
+    snapshots, health, error = read_local_account_state()
+
+    a, b, c, d = st.columns(4)
+    a.metric("Research capital", money(settings.initial_capital_inr))
+    b.metric("Broker datasets", f"{len(snapshots)} / 6")
+    c.metric("Worker status", (health or {}).get("status", "NO DATA"))
+    d.metric("Worker failures", (health or {}).get("consecutive_failures", "—"))
+
+    st.subheader("Zerodha synchronisation")
+    if error:
+        st.warning(error)
+    elif not health:
+        st.info("No worker-health record found. Start the background sync worker.")
+    else:
+        status = health.get("status", "UNKNOWN")
+        if status == "RUNNING":
+            st.success("Zerodha sync worker is running.")
+        elif status == "STOPPED":
+            st.warning("Worker is stopped. This is expected after Ctrl+C.")
+        else:
+            st.error(f"Worker status: {status}")
+        left, right = st.columns(2)
+        left.caption(f"Last successful cycle: {health.get('last_success_at') or 'Not recorded'}")
+        right.caption(f"Last error: {health.get('last_error') or 'None recorded'}")
+
+    rows = get_freshness_rows(snapshots)
+    if rows:
+        display_table(rows)
+    else:
+        st.info("No account snapshots available. Start the Zerodha sync worker.")
+
+    if snapshots:
+        st.subheader("Snapshot preview")
+        dataset = st.selectbox(
+            "Dataset",
+            sorted(snapshots),
+            key="overview_snapshot_dataset",
+        )
+        payload = snapshots[dataset].get("payload")
+        if isinstance(payload, list):
+            display_table(payload)
+        elif isinstance(payload, dict):
+            st.json(payload, expanded=False)
+        else:
+            st.write(payload)
+    st.caption("This page reads SQLite snapshots only; it does not call Zerodha on every dashboard refresh.")
+
+
+def render_markets():
+    page_header(
+        "Markets",
+        "Historical research data via Yahoo Finance — not a Zerodha live market feed.",
+    )
+    c1, c2, c3 = st.columns([2, 1, 1])
+    symbol = c1.text_input("NSE symbol", "RELIANCE.NS", help="Example: TCS.NS")
+    period = c2.selectbox("History", ["1mo", "3mo", "6mo", "1y", "2y", "5y"], index=2)
+    interval = c3.selectbox("Candle interval", ["1d", "1wk", "1mo"])
+    if st.button("Load historical chart", type="primary"):
+        if not symbol.strip():
+            st.error("Enter a symbol.")
+        else:
+            try:
+                with st.spinner(f"Loading {symbol}..."):
+                    frame = fetch_history(
+                        symbol.strip(), period=period, interval=interval
+                    )
+                if frame is None or frame.empty:
+                    st.warning("No historical candles returned.")
+                else:
+                    st.session_state["wp_market_frame"] = frame
+                    st.session_state["wp_market_symbol"] = symbol.strip()
+            except Exception as exc:
+                st.error(f"Market history could not be loaded: {exc}")
+
+    frame = st.session_state.get("wp_market_frame")
+    if frame is not None and not frame.empty:
+        st.caption(
+            f"{st.session_state.get('wp_market_symbol')} · {len(frame)} candles · "
+            f"latest {frame.index[-1]}"
+        )
+        fig = go.Figure([go.Candlestick(
+            x=frame.index,
+            open=frame["Open"],
+            high=frame["High"],
+            low=frame["Low"],
+            close=frame["Close"],
+        )])
+        st.plotly_chart(plot_style(fig, 480), use_container_width=True)
+        recent = frame.tail(10).copy().reset_index()
+        date_column = recent.columns[0]
+        recent = recent.rename(columns={date_column: "Date"})
+        display_table(recent)
+    else:
+        st.info("Choose a symbol and load historical candles to display a chart.")
+
+
+def render_scanner():
+    page_header(
+        "Stock Scanner",
+        "Technical research signals from the existing WealthPilot scanner.",
+    )
+    default_list = (
+        "RELIANCE.NS\nTCS.NS\nINFY.NS\nHDFCBANK.NS\nICICIBANK.NS"
+    )
+    watchlist = st.text_area(
+        "NSE watchlist — one symbol per line",
+        value=st.session_state.get("wp_watchlist", default_list),
+        height=145,
+    )
+    st.session_state["wp_watchlist"] = watchlist
+    symbols = list(dict.fromkeys(
+        line.strip().upper()
+        for line in watchlist.splitlines()
+        if line.strip()
+    ))
+
+    if st.button("Run stock scanner", type="primary"):
+        if not symbols:
+            st.warning("Add at least one symbol.")
+        else:
+            with st.spinner(f"Scanning {len(symbols)} symbols..."):
+                st.session_state["wp_scanner_results"] = scan_watchlist(symbols)
+
+    results = st.session_state.get("wp_scanner_results")
+    if results:
+        frame = pd.DataFrame(results)
+        if "signal" in frame.columns:
+            frame["signal"] = frame["signal"].replace({
+                "BULLISH_SETUP": "BULLISH",
+                "BEARISH_SETUP": "BEARISH",
+                "NO_CLEAR_SETUP": "NEUTRAL",
+                "DATA_ERROR": "DATA ERROR",
+            })
+        display_table(frame)
+        st.caption(
+            "Scanner output is research information, not an order or guaranteed recommendation."
+        )
+    else:
+        st.info("Run the scanner to see technical research results.")
+
+
+def render_analytics():
+    page_header(
+        "Analytics & Backtesting",
+        "Historical simulation using the existing moving-average and RSI backtester.",
+    )
+    c1, c2, c3 = st.columns([2, 1, 1])
+    symbol = c1.text_input(
+        "Backtest symbol", "RELIANCE.NS", key="wp_backtest_symbol"
+    )
+    period = c2.selectbox("Period", ["6mo", "1y", "2y", "5y"], index=2)
+    capital = c3.number_input(
+        "Research capital (₹)",
+        min_value=1000.0,
+        value=float(settings.initial_capital_inr),
+        step=5000.0,
+    )
+    if st.button("Run backtest", type="primary"):
+        try:
+            with st.spinner(f"Running backtest for {symbol}..."):
+                prices = fetch_history(
+                    symbol.strip(), period=period, interval="1d"
+                )
+                result = run_backtest(prices, initial_capital=capital)
+            st.session_state["wp_backtest_result"] = result
+        except Exception as exc:
+            st.error(f"Backtest could not be completed: {exc}")
+
+    result = st.session_state.get("wp_backtest_result")
+    if result:
+        x1, x2, x3, x4 = st.columns(4)
+        x1.metric("Initial capital", money(result["initial_capital"]))
+        x2.metric("Final equity", money(result["final_equity"]))
+        x3.metric("Total return", f'{result["total_return_pct"]:.2f}%')
+        x4.metric("Maximum drawdown", f'{result["max_drawdown_pct"]:.2f}%')
+        st.metric("Trade events", result["trade_events"])
+        curve = result["equity_curve"].rename("Equity").reset_index()
+        fig = px.line(
+            curve, x=curve.columns[0], y="Equity",
+            title="Backtest equity curve",
+        )
+        st.plotly_chart(plot_style(fig, 390), use_container_width=True)
+        st.caption(
+            "Historical simulation only. The existing engine does not model "
+            "intraday fills, liquidity, slippage or all transaction charges."
+        )
+    else:
+        st.info("Choose a symbol and run a backtest to see historical performance.")
+
+
+def render_portfolio():
+    page_header(
+        "Portfolio",
+        "Actual Zerodha account snapshots. Virtual paper portfolio will be added separately.",
+    )
+    snapshots, _health, error = read_local_account_state()
+    if error:
+        st.error(error)
+        return
+    if not snapshots:
+        st.info("No snapshots found. Start the Zerodha background sync worker.")
+        return
+
+    for dataset, title in [
+        ("holdings", "Holdings"),
+        ("positions", "Net positions"),
+        ("margins", "Margins"),
+    ]:
+        st.subheader(title)
+        snapshot = snapshots.get(dataset)
+        payload = snapshot.get("payload") if snapshot else None
+        if dataset == "positions" and isinstance(payload, dict):
+            payload = payload.get("net", [])
+        if isinstance(payload, list):
+            display_table(payload)
+        elif isinstance(payload, dict):
+            # Margin payload is a nested summary; show it as structured data,
+            # not as a dataframe or documentation-style table.
+            st.json(payload, expanded=False)
+        else:
+            st.info(f"No {title.lower()} snapshot available.")
+
+
+def render_orders():
+    page_header(
+        "Orders & Trades",
+        "Read-only Zerodha broker history. Paper order management will arrive with the paper engine.",
+    )
+    snapshots, _health, error = read_local_account_state()
+    if error:
+        st.error(error)
+        return
+    for dataset, title in [
+        ("orders", "Broker orders"),
+        ("trades", "Broker trades"),
+    ]:
+        st.subheader(title)
+        snapshot = snapshots.get(dataset)
+        payload = snapshot.get("payload") if snapshot else None
+        if isinstance(payload, list):
+            display_table(payload)
+        else:
+            st.info(f"No {title.lower()} snapshot available.")
+    st.warning(
+        "Read-only page: live order placement, modification and cancellation are not enabled."
+    )
+
+
+def render_planned(title, subtitle, bullets):
+    page_header(title, subtitle)
+    st.info("This module is planned and is not yet connected to an execution engine.")
+    for bullet in bullets:
+        st.markdown(f"- {bullet}")
+
+
+def render_settings():
+    page_header(
+        "Settings",
+        "Application configuration and integration status.",
+    )
+    st.subheader("Trading safety")
+    a, b, c = st.columns(3)
+    a.metric("Trading mode", settings.trading_mode)
+    b.metric(
+        "Live trading",
+        "Enabled" if settings.live_trading_enabled else "Disabled",
+    )
+    c.metric(
+        "Order approval",
+        "Required" if settings.require_order_approval else "Not required",
+    )
+    st.caption("Live trading is disabled in the current application configuration.")
+
+    st.subheader("Data providers")
+    st.write("Historical research: Yahoo Finance via yfinance")
+    st.write("Broker account data: Zerodha Kite Connect snapshots")
+    st.write(f"SQLite database: {DEFAULT_DB_PATH}")
+    snapshots, health, error = read_local_account_state()
+    if error:
+        st.warning(error)
+    else:
+        st.write("Sync worker:", (health or {}).get("status", "NO DATA"))
+        st.write("Snapshot datasets:", ", ".join(sorted(snapshots)) or "None")
+
+
+routes = {
+    "Dashboard": render_dashboard,
+    "Markets": render_markets,
+    "Stock Scanner": render_scanner,
+    "Portfolio": render_portfolio,
+    "Orders & Trades": render_orders,
+    "AI Strategies": lambda: render_planned(
+        "AI Strategies",
+        "Strategy research, signal evaluation and future automation.",
+        [
+            "Strategy catalogue and configuration",
+            "Signal history and evaluation",
+            "Paper-only automation controls before live activation",
+        ],
+    ),
+    "Risk Management": lambda: render_planned(
+        "Risk Management",
+        "Capital allocation and deterministic trading safeguards.",
+        [
+            "Fixed and compounding capital modes",
+            "Risk per trade and daily loss limits",
+            "Exposure limits, stop-loss rules and emergency kill switch",
+        ],
+    ),
+    "Analytics": render_analytics,
+    "Settings": render_settings,
+}
+
+routes[selected_page]()
