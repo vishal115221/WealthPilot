@@ -1,0 +1,819 @@
+
+========== brokers\zerodha\snapshot_store.py ==========
+
+"""SQLite storage for timestamped Zerodha account snapshots."""
+
+import json
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+DEFAULT_DB_PATH = Path("data/wealthpilot.db")
+
+
+def get_connection(db_path=DEFAULT_DB_PATH):
+    """Create a SQLite connection with safe concurrent access settings."""
+    path = Path(db_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    connection = sqlite3.connect(path, timeout=10)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA journal_mode=WAL")
+    connection.execute("PRAGMA busy_timeout=10000")
+    return connection
+
+
+def initialize_database(db_path=DEFAULT_DB_PATH):
+    """Create the snapshot table if it does not already exist."""
+    with get_connection(db_path) as connection:
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS account_snapshots (
+                dataset TEXT PRIMARY KEY,
+                payload_json TEXT,
+                fetched_at TEXT,
+                last_good_at TEXT,
+                status TEXT NOT NULL,
+                error_message TEXT,
+                consecutive_failures INTEGER NOT NULL DEFAULT 0
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS worker_health (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                status TEXT NOT NULL,
+                started_at TEXT,
+                last_cycle_at TEXT,
+                last_success_at TEXT,
+                last_error TEXT,
+                consecutive_failures INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL
+            )
+        """)
+
+
+def save_success(dataset, payload, db_path=DEFAULT_DB_PATH):
+    """Save a successful snapshot and reset its failure count."""
+    now = datetime.now(timezone.utc).isoformat()
+    serialized = json.dumps(payload, default=str)
+
+    with get_connection(db_path) as connection:
+        connection.execute("""
+            INSERT INTO account_snapshots (
+                dataset, payload_json, fetched_at, last_good_at,
+                status, error_message, consecutive_failures
+            )
+            VALUES (?, ?, ?, ?, 'OK', NULL, 0)
+            ON CONFLICT(dataset) DO UPDATE SET
+                payload_json = excluded.payload_json,
+                fetched_at = excluded.fetched_at,
+                last_good_at = excluded.last_good_at,
+                status = 'OK',
+                error_message = NULL,
+                consecutive_failures = 0
+        """, (dataset, serialized, now, now))
+
+
+def save_failure(dataset, error, db_path=DEFAULT_DB_PATH):
+    """Record a failure without overwriting the last successful payload."""
+    with get_connection(db_path) as connection:
+        connection.execute("""
+            INSERT INTO account_snapshots (
+                dataset, status, error_message, consecutive_failures
+            )
+            VALUES (?, 'ERROR', ?, 1)
+            ON CONFLICT(dataset) DO UPDATE SET
+                status = 'ERROR',
+                error_message = excluded.error_message,
+                consecutive_failures =
+                    account_snapshots.consecutive_failures + 1
+        """, (dataset, str(error)))
+
+
+def _decode_snapshot(row):
+    """Convert a database row into a Python dictionary."""
+    result = dict(row)
+    result["payload"] = (
+        json.loads(result["payload_json"])
+        if result["payload_json"] is not None
+        else None
+    )
+    return result
+
+
+def get_snapshot(dataset, db_path=DEFAULT_DB_PATH):
+    """Retrieve one snapshot and its freshness metadata."""
+    with get_connection(db_path) as connection:
+        row = connection.execute(
+            "SELECT * FROM account_snapshots WHERE dataset = ?",
+            (dataset,),
+        ).fetchone()
+
+    if row is None:
+        return None
+
+    return _decode_snapshot(row)
+
+
+def get_all_snapshots(db_path=DEFAULT_DB_PATH):
+    """Return the latest snapshot for every synchronised dataset."""
+    with get_connection(db_path) as connection:
+        rows = connection.execute(
+            "SELECT * FROM account_snapshots ORDER BY dataset"
+        ).fetchall()
+
+    return {
+        row["dataset"]: _decode_snapshot(row)
+        for row in rows
+    }
+
+
+def update_worker_health(
+    status,
+    last_cycle_at=None,
+    last_success_at=None,
+    last_error=None,
+    db_path=DEFAULT_DB_PATH,
+):
+    """Insert or update the single worker health record."""
+    now = datetime.now(timezone.utc).isoformat()
+
+    with get_connection(db_path) as connection:
+        connection.execute("""
+            INSERT INTO worker_health (
+                id, status, started_at, last_cycle_at,
+                last_success_at, last_error,
+                consecutive_failures, updated_at
+            )
+            VALUES (
+                1, ?, ?, ?, ?, ?,
+                CASE WHEN ? IS NULL THEN 0 ELSE 1 END, ?
+            )
+            ON CONFLICT(id) DO UPDATE SET
+                status = excluded.status,
+                started_at = COALESCE(
+                worker_health.started_at, excluded.started_at
+                ),
+                last_cycle_at = COALESCE(
+                    excluded.last_cycle_at, worker_health.last_cycle_at
+                ),
+                last_success_at = COALESCE(
+                    excluded.last_success_at, worker_health.last_success_at
+                ),
+                last_error = excluded.last_error,
+                consecutive_failures = CASE
+                    WHEN excluded.last_error IS NULL THEN 0
+                    ELSE worker_health.consecutive_failures + 1
+                END,
+                updated_at = excluded.updated_at
+        """, (
+            status, now if status == "RUNNING" else None,
+            last_cycle_at, last_success_at, last_error,
+            last_error, now,
+        ))
+
+
+def get_worker_health(db_path=DEFAULT_DB_PATH):
+    """Retrieve the latest worker health record."""
+    with get_connection(db_path) as connection:
+        row = connection.execute(
+            "SELECT * FROM worker_health WHERE id = 1"
+        ).fetchone()
+
+    return dict(row) if row else None
+
+========== brokers\zerodha\sync_worker.py ==========
+
+"""Read-only background synchronisation worker for Zerodha."""
+
+import logging
+import time
+
+from brokers.zerodha.worker_lock import worker_lock
+from brokers.zerodha.client import get_authenticated_client
+from brokers.zerodha.snapshot_store import (
+    initialize_database,
+    save_failure,
+    save_success,
+)
+
+logger = logging.getLogger(__name__)
+
+# Dataset name -> (client method, polling interval in seconds)
+SYNC_SCHEDULE = {
+    "positions": ("positions", 5),
+    "orders": ("orders", 5),
+    "trades": ("trades", 5),
+    "margins": ("margins", 30),
+    "holdings": ("holdings", 60),
+    "profile": ("profile", 900),
+}
+
+RATE_LIMIT_COOLDOWN_SECONDS = 10
+
+
+def _is_session_error(error):
+    """Identify errors that usually require a fresh Zerodha login."""
+    status_code = getattr(error, "status_code", None)
+    error_name = type(error).__name__.lower()
+
+    return status_code == 403 or "token" in error_name
+
+
+def _is_rate_limit_error(error):
+    """Identify Zerodha HTTP 429 responses."""
+    return getattr(error, "status_code", None) == 429
+
+
+
+def run_sync_cycle(client, db_path=None, datasets=None):
+    """
+    Execute one synchronisation cycle.
+
+    A rate-limit response stops the cycle immediately.
+    Remaining datasets are marked SKIPPED.
+    """
+    selected = datasets if datasets is not None else list(SYNC_SCHEDULE)
+    results = {}
+
+    for index, dataset in enumerate(selected):
+        if dataset not in SYNC_SCHEDULE:
+            raise ValueError(f"Unknown sync dataset: {dataset}")
+
+        method_name, _interval = SYNC_SCHEDULE[dataset]
+
+        try:
+            payload = getattr(client, method_name)()
+
+            if db_path is None:
+                save_success(dataset, payload)
+            else:
+                save_success(dataset, payload, db_path)
+
+            results[dataset] = "OK"
+            logger.info("Synced %s successfully", dataset)
+
+        except Exception as error:
+            if db_path is None:
+                save_failure(dataset, error)
+            else:
+                save_failure(dataset, error, db_path)
+
+            results[dataset] = "ERROR"
+            logger.exception("Failed to sync %s", dataset)
+
+            if _is_session_error(error):
+                results["stop_worker"] = True
+                for remaining in selected[index + 1:]:
+                    results[remaining] = "SKIPPED"
+                break
+
+            if _is_rate_limit_error(error):
+                results["rate_limited"] = True
+
+                for remaining in selected[index + 1:]:
+                    results[remaining] = "SKIPPED"
+
+                break
+
+    return results
+
+
+def _run_worker():
+    """Run the scheduled synchronisation loop until stopped."""
+    initialize_database()
+
+    logger.info("Starting WealthPilot Zerodha sync worker")
+
+    try:
+        client = get_authenticated_client()
+    except Exception:
+        logger.exception(
+            "Could not authenticate. Complete Zerodha login before starting."
+        )
+        return
+
+    next_run = {
+        dataset: 0.0 for dataset in SYNC_SCHEDULE
+    }
+
+    while True:
+        now = time.monotonic()
+
+        due_datasets = [
+            dataset
+            for dataset in SYNC_SCHEDULE
+            if now >= next_run[dataset]
+        ]
+
+        if not due_datasets:
+            time.sleep(0.5)
+            continue
+
+        results = run_sync_cycle(
+            client,
+            datasets=due_datasets,
+        )
+
+        if results.get("stop_worker"):
+            logger.error(
+                "Zerodha session appears invalid or expired. "
+                "Worker stopped; log in again before restarting."
+            )
+            break
+
+        completed_at = time.monotonic()
+
+        if results.get("rate_limited"):
+            logger.warning(
+                "Zerodha rate limit reached. Cooling down for %s seconds.",
+                RATE_LIMIT_COOLDOWN_SECONDS,
+            )
+
+            for dataset in due_datasets:
+                next_run[dataset] = (
+                    completed_at + RATE_LIMIT_COOLDOWN_SECONDS
+                )
+
+            time.sleep(RATE_LIMIT_COOLDOWN_SECONDS)
+            continue
+
+        for dataset in due_datasets:
+            if results.get(dataset) in ("OK", "ERROR"):
+                interval = SYNC_SCHEDULE[dataset][1]
+                next_run[dataset] = completed_at + interval
+
+
+if __name__ == "__main__":
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s | %(levelname)s | %(message)s",
+    )
+
+    try:
+        with worker_lock():
+            _run_worker()
+    except RuntimeError as error:
+        logger.error("%s", error)
+    
+
+========== brokers\zerodha\worker_lock.py ==========
+
+"""Cross-platform single-instance lock for the Zerodha sync worker."""
+
+from contextlib import contextmanager
+from pathlib import Path
+
+
+@contextmanager
+def worker_lock(lock_path="data/wealthpilot_sync.lock"):
+    path = Path(lock_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+
+    with path.open("a+b") as lock_file:
+        lock_file.seek(0, 2)
+
+        if lock_file.tell() == 0:
+            lock_file.write(b"\0")
+            lock_file.flush()
+
+        lock_file.seek(0)
+
+        try:
+            if __import__("os").name == "nt":
+                import msvcrt
+                msvcrt.locking(
+                    lock_file.fileno(), msvcrt.LK_NBLCK, 1
+                )
+            else:
+                import fcntl
+                fcntl.flock(
+                    lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB
+                )
+        except (OSError, BlockingIOError) as error:
+            raise RuntimeError(
+                "Another WealthPilot sync worker is already running."
+            ) from error
+
+        try:
+            yield
+        finally:
+            lock_file.seek(0)
+
+            if __import__("os").name == "nt":
+                import msvcrt
+                msvcrt.locking(
+                    lock_file.fileno(), msvcrt.LK_UNLCK, 1
+                )
+            else:
+                import fcntl
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+========== brokers\zerodha\monitoring.py ==========
+
+"""Freshness calculations for WealthPilot account snapshots."""
+
+from datetime import datetime, timezone
+
+from brokers.zerodha.sync_worker import SYNC_SCHEDULE
+
+
+def get_freshness_status(snapshot, now=None):
+    """
+    Classify snapshot freshness using its dataset polling interval.
+
+    FRESH:   age <= 2 polling intervals
+    DELAYED: age <= 4 polling intervals
+    STALE:   age > 4 polling intervals
+    NO DATA: no successful snapshot exists
+    """
+    if not snapshot or not snapshot.get("last_good_at"):
+        return {
+            "status": "NO DATA",
+            "age_seconds": None,
+        }
+
+    dataset = snapshot["dataset"]
+
+    if dataset not in SYNC_SCHEDULE:
+        raise ValueError(f"Unknown dataset: {dataset}")
+
+    interval = SYNC_SCHEDULE[dataset][1]
+
+    fetched_at = datetime.fromisoformat(
+        snapshot["last_good_at"]
+    )
+
+    current_time = now or datetime.now(timezone.utc)
+
+    if fetched_at.tzinfo is None:
+        fetched_at = fetched_at.replace(tzinfo=timezone.utc)
+
+    if current_time.tzinfo is None:
+        current_time = current_time.replace(tzinfo=timezone.utc)
+
+    age_seconds = max(
+        0,
+        (current_time - fetched_at).total_seconds(),
+    )
+
+    if age_seconds <= interval * 2:
+        status = "FRESH"
+    elif age_seconds <= interval * 4:
+        status = "DELAYED"
+    else:
+        status = "STALE"
+
+    return {
+        "status": status,
+        "age_seconds": round(age_seconds, 1),
+    }
+
+========== tests\test_zerodha_snapshot_store.py ==========
+
+from brokers.zerodha.snapshot_store import (
+    initialize_database,
+    save_success,
+    save_failure,
+    get_snapshot,
+    get_all_snapshots,
+)
+
+
+def test_successful_snapshot_can_be_saved_and_read(tmp_path):
+    db_path = tmp_path / "test.db"
+    initialize_database(db_path)
+
+    save_success("positions", {"net": [{"symbol": "INFY"}]}, db_path)
+    result = get_snapshot("positions", db_path)
+
+    assert result["status"] == "OK"
+    assert result["payload"]["net"][0]["symbol"] == "INFY"
+    assert result["fetched_at"] is not None
+    assert result["last_good_at"] is not None
+
+
+def test_failure_does_not_overwrite_last_good_snapshot(tmp_path):
+    db_path = tmp_path / "test.db"
+    initialize_database(db_path)
+
+    original_payload = {"net": [{"symbol": "TCS"}]}
+    save_success("positions", original_payload, db_path)
+
+    save_failure("positions", "Temporary API error", db_path)
+    result = get_snapshot("positions", db_path)
+
+    assert result["status"] == "ERROR"
+    assert result["payload"] == original_payload
+    assert result["error_message"] == "Temporary API error"
+    assert result["consecutive_failures"] == 1
+    assert result["last_good_at"] is not None
+
+
+def test_consecutive_failures_are_counted(tmp_path):
+    db_path = tmp_path / "test.db"
+    initialize_database(db_path)
+
+    save_failure("orders", "Timeout", db_path)
+    save_failure("orders", "Timeout again", db_path)
+
+    result = get_snapshot("orders", db_path)
+
+    assert result["consecutive_failures"] == 2
+
+def test_all_snapshots_can_be_retrieved(tmp_path):
+    db_path = tmp_path / "test.db"
+    initialize_database(db_path)
+
+    save_success("positions", {"net": []}, db_path)
+    save_success("orders", [], db_path)
+
+    results = get_all_snapshots(db_path)
+
+    assert set(results.keys()) == {"positions", "orders"}
+    assert results["positions"]["payload"] == {"net": []}
+    assert results["orders"]["payload"] == []
+
+========== tests\test_zerodha_sync_worker.py ==========
+
+from brokers.zerodha.sync_worker import (
+    SYNC_SCHEDULE,
+    run_sync_cycle,
+)
+from brokers.zerodha.snapshot_store import (
+    initialize_database,
+    save_success,
+    get_snapshot,
+)
+
+
+class FakeKiteClient:
+    def positions(self):
+        return {"net": [{"tradingsymbol": "INFY"}], "day": []}
+
+    def orders(self):
+        return [{"order_id": "ORDER123", "status": "COMPLETE"}]
+
+    def trades(self):
+        return [{"trade_id": "TRADE123"}]
+
+    def margins(self):
+        return {"equity": {"available": {"live_balance": 10000}}}
+
+    def holdings(self):
+        return [{"tradingsymbol": "TCS", "quantity": 2}]
+
+    def profile(self):
+        return {"user_name": "Test User"}
+
+
+class PartiallyFailingClient(FakeKiteClient):
+    def orders(self):
+        raise RuntimeError("Temporary API error")
+
+
+def test_sync_cycle_saves_requested_datasets(tmp_path):
+    db_path = tmp_path / "test.db"
+    initialize_database(db_path)
+
+    result = run_sync_cycle(
+        FakeKiteClient(),
+        db_path,
+        datasets=["positions", "orders"],
+    )
+
+    assert result == {"positions": "OK", "orders": "OK"}
+    assert get_snapshot("positions", db_path)["status"] == "OK"
+    assert get_snapshot("orders", db_path)["status"] == "OK"
+    assert get_snapshot("trades", db_path) is None
+
+
+def test_one_endpoint_failure_does_not_stop_other_datasets(tmp_path):
+    db_path = tmp_path / "test.db"
+    initialize_database(db_path)
+
+    result = run_sync_cycle(
+        PartiallyFailingClient(),
+        db_path,
+        datasets=["positions", "orders", "trades"],
+    )
+
+    assert result["positions"] == "OK"
+    assert result["orders"] == "ERROR"
+    assert result["trades"] == "OK"
+
+
+def test_failed_sync_preserves_previous_snapshot(tmp_path):
+    db_path = tmp_path / "test.db"
+    initialize_database(db_path)
+
+    save_success("orders", [{"order_id": "OLD"}], db_path)
+
+    run_sync_cycle(
+        PartiallyFailingClient(),
+        db_path,
+        datasets=["orders"],
+    )
+
+    result = get_snapshot("orders", db_path)
+
+    assert result["status"] == "ERROR"
+    assert result["payload"] == [{"order_id": "OLD"}]
+
+
+def test_sync_schedule_has_expected_intervals():
+    assert SYNC_SCHEDULE["positions"][1] == 5
+    assert SYNC_SCHEDULE["orders"][1] == 5
+    assert SYNC_SCHEDULE["trades"][1] == 5
+    assert SYNC_SCHEDULE["margins"][1] == 30
+    assert SYNC_SCHEDULE["holdings"][1] == 60
+    assert SYNC_SCHEDULE["profile"][1] == 900
+
+class FakeRateLimitError(Exception):
+    status_code = 429
+
+
+class RateLimitedClient(FakeKiteClient):
+    def positions(self):
+        raise FakeRateLimitError("Too many requests")
+
+
+def test_rate_limit_skips_remaining_datasets(tmp_path):
+    db_path = tmp_path / "test.db"
+    initialize_database(db_path)
+
+    result = run_sync_cycle(
+        RateLimitedClient(),
+        db_path,
+        datasets=["positions", "orders", "trades"],
+    )
+
+    assert result["positions"] == "ERROR"
+    assert result["rate_limited"] is True
+    assert result["orders"] == "SKIPPED"
+    assert result["trades"] == "SKIPPED"
+
+    assert get_snapshot("orders", db_path) is None
+    assert get_snapshot("trades", db_path) is None
+
+========== tests\test_zerodha_worker_lock.py ==========
+
+import pytest
+
+from brokers.zerodha.worker_lock import worker_lock
+
+
+def test_worker_lock_can_be_acquired_and_released(tmp_path):
+    lock_path = tmp_path / "worker.lock"
+
+    with worker_lock(lock_path):
+        assert lock_path.exists()
+
+    # Lock should be released after leaving the context.
+    with worker_lock(lock_path):
+        assert lock_path.exists()
+
+
+def test_second_worker_cannot_acquire_existing_lock(tmp_path):
+    lock_path = tmp_path / "worker.lock"
+
+    with worker_lock(lock_path):
+        with pytest.raises(RuntimeError, match="already running"):
+            with worker_lock(lock_path):
+                pass
+
+========== tests\test_zerodha_worker_health.py ==========
+
+from brokers.zerodha.snapshot_store import (
+    initialize_database,
+    update_worker_health,
+    get_worker_health,
+)
+
+
+def test_worker_health_can_be_created(tmp_path):
+    db_path = tmp_path / "test.db"
+    initialize_database(db_path)
+
+    update_worker_health("RUNNING", db_path=db_path)
+    result = get_worker_health(db_path)
+
+    assert result["status"] == "RUNNING"
+    assert result["started_at"] is not None
+    assert result["consecutive_failures"] == 0
+
+
+def test_worker_failure_is_recorded(tmp_path):
+    db_path = tmp_path / "test.db"
+    initialize_database(db_path)
+
+    update_worker_health(
+        "ERROR",
+        last_error="Temporary connection failure",
+        db_path=db_path,
+    )
+
+    result = get_worker_health(db_path)
+
+    assert result["status"] == "ERROR"
+    assert result["last_error"] == "Temporary connection failure"
+    assert result["consecutive_failures"] == 1
+
+
+def test_worker_success_resets_failure_count(tmp_path):
+    db_path = tmp_path / "test.db"
+    initialize_database(db_path)
+
+    update_worker_health(
+        "ERROR",
+        last_error="Temporary failure",
+        db_path=db_path,
+    )
+
+    update_worker_health(
+        "RUNNING",
+        db_path=db_path,
+    )
+
+    result = get_worker_health(db_path)
+
+    assert result["status"] == "RUNNING"
+    assert result["consecutive_failures"] == 0
+    assert result["last_error"] is None
+
+def test_worker_started_at_is_preserved(tmp_path):
+    db_path = tmp_path / "test.db"
+    initialize_database(db_path)
+
+    update_worker_health("RUNNING", db_path=db_path)
+    first = get_worker_health(db_path)
+
+    update_worker_health("RUNNING", db_path=db_path)
+    second = get_worker_health(db_path)
+
+    assert second["started_at"] == first["started_at"]
+
+========== tests\test_zerodha_monitoring.py ==========
+
+from datetime import datetime, timedelta, timezone
+
+from brokers.zerodha.monitoring import get_freshness_status
+
+
+def test_missing_snapshot_returns_no_data():
+    result = get_freshness_status(None)
+
+    assert result["status"] == "NO DATA"
+    assert result["age_seconds"] is None
+
+
+def test_recent_positions_snapshot_is_fresh():
+    now = datetime.now(timezone.utc)
+
+    snapshot = {
+        "dataset": "positions",
+        "last_good_at": (now - timedelta(seconds=8)).isoformat(),
+    }
+
+    result = get_freshness_status(snapshot, now)
+
+    assert result["status"] == "FRESH"
+
+
+def test_positions_snapshot_can_be_delayed():
+    now = datetime.now(timezone.utc)
+
+    snapshot = {
+        "dataset": "positions",
+        "last_good_at": (now - timedelta(seconds=20)).isoformat(),
+    }
+
+    result = get_freshness_status(snapshot, now)
+
+    assert result["status"] == "DELAYED"
+
+
+def test_old_positions_snapshot_is_stale():
+    now = datetime.now(timezone.utc)
+
+    snapshot = {
+        "dataset": "positions",
+        "last_good_at": (now - timedelta(seconds=31)).isoformat(),
+    }
+
+    result = get_freshness_status(snapshot, now)
+
+    assert result["status"] == "STALE"
+
+
+def test_holdings_uses_its_own_polling_interval():
+    now = datetime.now(timezone.utc)
+
+    snapshot = {
+        "dataset": "holdings",
+        "last_good_at": (now - timedelta(seconds=90)).isoformat(),
+    }
+
+    result = get_freshness_status(snapshot, now)
+
+    assert result["status"] == "FRESH"
