@@ -1,6 +1,9 @@
-﻿import pandas as pd
-from data.market_data import fetch_history
-from data.providers.base import validate_candles
+﻿
+"""Backward-compatible Yahoo Finance provider adapter."""
+
+import pandas as pd
+
+from data.providers.yfinance_provider import YFinanceProvider
 
 
 class YahooFinanceProvider:
@@ -9,5 +12,8 @@ class YahooFinanceProvider:
     def get_historical_candles(
         self, symbol: str, period: str = "6mo", interval: str = "1d"
     ) -> pd.DataFrame:
-        raw = fetch_history(symbol=symbol, period=period, interval=interval)
-        return validate_candles(raw)
+        return YFinanceProvider().get_historical_candles(
+            symbol=symbol,
+            period=period,
+            interval=interval,
+        )
