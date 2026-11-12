@@ -1,0 +1,45 @@
+﻿import pandas as pd
+import pytest
+
+from data.market_data import fetch_history
+from data.normalizer import normalize_ohlcv
+
+def sample_frame():
+    dates = pd.date_range("2024-01-01", periods=3, freq="B")
+    return pd.DataFrame({
+        "Open": [10, 11, 12],
+        "High": [12, 13, 14],
+        "Low": [9, 10, 11],
+        "Close": [11, 12, 13],
+        "Volume": [100, 200, 300],
+    }, index=dates)
+
+def test_normalizer_preserves_columns_and_sorts_rows():
+    result = normalize_ohlcv(sample_frame().iloc[::-1], symbol="TEST")
+    assert list(result.columns) == ["Open", "High", "Low", "Close", "Volume"]
+    assert result.index.is_monotonic_increasing
+    assert result.index.name == "Date"
+
+def test_normalizer_rejects_missing_columns():
+    with pytest.raises(ValueError, match="missing columns"):
+        normalize_ohlcv(pd.DataFrame({"Close": [10]}), symbol="TEST")
+
+def test_normalizer_rejects_empty_data():
+    with pytest.raises(ValueError, match="No market data"):
+        normalize_ohlcv(pd.DataFrame(), symbol="TEST")
+
+def test_fetch_history_supports_injected_provider():
+    class FakeProvider:
+        name = "fake"
+
+        def fetch_history(self, symbol, period="6mo", interval="1d"):
+            assert (symbol, period, interval) == ("TEST", "1mo", "1d")
+            return sample_frame()
+
+    result = fetch_history(" TEST ", period="1mo", provider=FakeProvider())
+    assert len(result) == 3
+    assert result.iloc[-1]["Close"] == 13
+
+def test_fetch_history_rejects_blank_symbol():
+    with pytest.raises(ValueError, match="symbol is required"):
+        fetch_history("   ")

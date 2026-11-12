@@ -1,0 +1,40 @@
+
+"""Central configuration for WealthPilot."""
+
+from dataclasses import dataclass
+import os
+from dotenv import load_dotenv
+
+load_dotenv()
+
+
+@dataclass(frozen=True)
+class Settings:
+    project_name: str = "WealthPilot"
+    app_env: str = os.getenv("APP_ENV", "development")
+
+    initial_capital_inr: float = float(
+        os.getenv("INITIAL_CAPITAL_INR", "50000")
+    )
+
+    trading_mode: str = "PAPER"
+    live_trading_enabled: bool = False
+    require_order_approval: bool = True
+
+    risk_per_trade: float = 0.005
+    max_daily_loss: float = 0.01
+
+    default_period: str = "6mo"
+    default_interval: str = "1d"
+
+
+settings = Settings()
+
+if settings.trading_mode != "PAPER":
+    raise RuntimeError("Only PAPER mode is supported currently.")
+
+if settings.live_trading_enabled:
+    raise RuntimeError("Live trading is disabled in this version.")
+
+if settings.initial_capital_inr <= 0:
+    raise ValueError("Initial capital must be positive.")

@@ -218,3 +218,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# WealthPilot local data and IDE settings
+data/cache/
+data/*.db
+data/*.csv
+.vscode/
+.secrets/
