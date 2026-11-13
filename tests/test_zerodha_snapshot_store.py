@@ -61,3 +61,20 @@ def test_all_snapshots_can_be_retrieved(tmp_path):
     assert set(results.keys()) == {"positions", "orders"}
     assert results["positions"]["payload"] == {"net": []}
     assert results["orders"]["payload"] == []
+
+def test_initialize_database_creates_archive_tables_idempotently(tmp_path):
+    import sqlite3
+
+    db_path = tmp_path / "fresh.db"
+    initialize_database(db_path)
+    initialize_database(db_path)
+
+    with sqlite3.connect(db_path) as connection:
+        tables = {
+            row[0]
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+
+    assert {"account_snapshots", "live_orders", "live_trades", "worker_health"} <= tables
