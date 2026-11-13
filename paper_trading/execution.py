@@ -73,6 +73,7 @@ def _execute_paper_order(
     fee_rate=0.001,
     db_path=DEFAULT_DB_PATH,
     connection=None,
+    stop_price=None,
 ):
     """Internal ledger primitive; application code must use safe execution.
 
@@ -95,6 +96,12 @@ def _execute_paper_order(
         price,
         fee_rate,
     )
+
+    stop_price_paise = None
+    if stop_price is not None:
+        stop_price_paise = _to_paise(stop_price)
+        if stop_price_paise <= 0 or stop_price_paise >= price_paise:
+            raise ValueError("Stop price must be positive and below execution price.")
 
     quantity_decimal = Decimal(quantity)
     gross_paise = price_paise * quantity
@@ -186,6 +193,22 @@ def _execute_paper_order(
                 )
             )
 
+            existing_stop = (
+                position["stop_price_paise"]
+                if position is not None and "stop_price_paise" in position.keys()
+                else None
+            )
+            if stop_price_paise is None:
+                selected_stop = existing_stop
+            elif existing_stop is None:
+                selected_stop = stop_price_paise
+            else:
+                selected_stop = max(existing_stop, stop_price_paise)
+            if selected_stop is not None and selected_stop >= new_average_price:
+                raise ValueError(
+                    "The retained position stop must remain below the new average cost."
+                )
+
             new_cash = current_cash - total_debit
             realized_pnl_change = 0
 
@@ -194,18 +217,21 @@ def _execute_paper_order(
                     symbol,
                     exchange,
                     quantity,
-                    average_price_paise
+                    average_price_paise,
+                    stop_price_paise
                 )
-                VALUES (?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT(symbol, exchange) DO UPDATE SET
                     quantity = excluded.quantity,
                     average_price_paise = excluded.average_price_paise,
+                    stop_price_paise = excluded.stop_price_paise,
                     updated_at = CURRENT_TIMESTAMP
             """, (
                 symbol,
                 exchange,
                 float(new_quantity),
                 new_average_price,
+                selected_stop,
             ))
 
         else:
@@ -346,6 +372,12 @@ def get_paper_positions(db_path=DEFAULT_DB_PATH):
             "exchange": row["exchange"],
             "quantity": row["quantity"],
             "average_price": row["average_price_paise"] / 100,
+            "stop_price": (
+                row["stop_price_paise"] / 100
+                if "stop_price_paise" in row.keys()
+                and row["stop_price_paise"] is not None
+                else None
+            ),
         }
         for row in rows
     ]
@@ -373,3 +405,50 @@ def get_paper_trades(db_path=DEFAULT_DB_PATH):
         """).fetchall()
 
     return [dict(row) for row in rows]
+
+
+
+def get_aggregate_open_risk(db_path=DEFAULT_DB_PATH):
+    """Report planned stop risk across Paper positions; unknown stops stay explicit.
+
+    This is an estimate, not a guaranteed loss cap (gaps/slippage can exceed stops).
+    """
+    with _connect(db_path) as connection:
+        rows = connection.execute("""
+            SELECT symbol, exchange, quantity, average_price_paise,
+                   stop_price_paise
+            FROM paper_positions
+            ORDER BY symbol, exchange
+        """).fetchall()
+
+    total_risk_paise = 0
+    unknown_positions = []
+    position_risks = []
+    for row in rows:
+        if row["stop_price_paise"] is None:
+            unknown_positions.append({
+                "symbol": row["symbol"],
+                "exchange": row["exchange"],
+            })
+            continue
+        risk_paise = max(
+            0,
+            (row["average_price_paise"] - row["stop_price_paise"])
+            * int(row["quantity"]),
+        )
+        total_risk_paise += risk_paise
+        position_risks.append({
+            "symbol": row["symbol"],
+            "exchange": row["exchange"],
+            "estimated_stop_risk": risk_paise / 100,
+        })
+
+    return {
+        "estimated_total_open_risk": total_risk_paise / 100,
+        "positions_with_known_stop": position_risks,
+        "positions_with_unknown_stop": unknown_positions,
+        "risk_complete": not unknown_positions,
+        "warning": (
+            "Planned stop risk is an estimate, not a guaranteed maximum loss."
+        ),
+    }
