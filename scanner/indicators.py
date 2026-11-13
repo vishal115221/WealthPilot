@@ -15,8 +15,13 @@ def add_indicators(frame: pd.DataFrame) -> pd.DataFrame:
     result["EMA_20"] = close.ewm(span=20, adjust=False).mean()
 
     delta = close.diff()
-    gain = delta.clip(lower=0).rolling(14).mean()
-    loss = (-delta.clip(upper=0)).rolling(14).mean()
+    # Wilder smoothing matches the intraday RSI implementation.
+    gain = delta.clip(lower=0).ewm(
+        alpha=1 / 14, adjust=False, min_periods=14
+    ).mean()
+    loss = (-delta.clip(upper=0)).ewm(
+        alpha=1 / 14, adjust=False, min_periods=14
+    ).mean()
     rs = gain / loss.replace(0, float("nan"))
     rsi = 100 - (100 / (1 + rs))
     # A zero average loss means RSI is 100 when gains exist; a flat
@@ -35,7 +40,8 @@ def add_indicators(frame: pd.DataFrame) -> pd.DataFrame:
 
     if "Volume" in result.columns:
         volume = pd.to_numeric(result["Volume"], errors="coerce")
-        result["VOLUME_AVG_20"] = volume.rolling(20).mean()
+        # Compare the current bar with the preceding 20 completed bars.
+        result["VOLUME_AVG_20"] = volume.shift(1).rolling(20).mean()
         result["RELATIVE_VOLUME"] = volume / result["VOLUME_AVG_20"].replace(
             0, float("nan")
         )
@@ -52,7 +58,10 @@ def add_indicators(frame: pd.DataFrame) -> pd.DataFrame:
             ],
             axis=1,
         ).max(axis=1)
-        result["ATR_14"] = true_range.rolling(14).mean()
+        # Wilder ATR smoothing, consistent with the intraday engine.
+        result["ATR_14"] = true_range.ewm(
+            alpha=1 / 14, adjust=False, min_periods=14
+        ).mean()
         result["PRIOR_20_HIGH"] = high.shift(1).rolling(20).max()
         result["PRIOR_20_LOW"] = low.shift(1).rolling(20).min()
 
