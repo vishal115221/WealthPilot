@@ -10,7 +10,6 @@ from decimal import Decimal
 from paper_trading.ledger import (
     DEFAULT_DB_PATH,
     _connect,
-    get_paper_kill_switch,
 )
 from paper_trading.execution import (
     _execute_paper_order,
