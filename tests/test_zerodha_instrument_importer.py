@@ -59,6 +59,34 @@ def test_parse_nse_equity_row():
     assert instrument.tick_size == Decimal("0.05")
 
 
+def test_non_tradable_nse_index_reference_row_is_skipped():
+    row = nse_equity(
+        instrument_token=256265,
+        tradingsymbol="NIFTY 50",
+        name="NIFTY 50",
+        tick_size=0.0,
+    )
+    with pytest.raises(UnsupportedInstrumentRow, match="Non-tradable NSE index"):
+        ZerodhaInstrumentImporter.parse_row(row)
+
+
+def test_nse_snapshot_refresh_skips_zero_tick_index_reference_rows(tmp_path):
+    store = InstrumentStore(tmp_path / "instruments.db")
+    report = ZerodhaInstrumentImporter.refresh_rows(
+        [nse_equity(), nse_equity(
+            instrument_token=256265,
+            tradingsymbol="NIFTY 50",
+            name="NIFTY 50",
+            tick_size=0.0,
+        )],
+        store,
+        exchange="NSE",
+    )
+    assert report.imported_count == 1
+    assert report.skipped_count == 1
+    assert store.find("INDIA:NSE:CASH:INFY").active
+
+
 def test_parse_nfo_option_row():
     instrument = ZerodhaInstrumentImporter.parse_row(nfo_option())
 
