@@ -12,7 +12,7 @@ from paper_trading.ledger import (
     _connect,
 )
 from paper_trading.execution import (
-    execute_paper_order,
+    _execute_paper_order,
 )
 from paper_trading.daily_pnl_tracker import update_daily_pnl
 from data.zerodha_quote_service import fetch_paper_position_quotes
@@ -170,7 +170,7 @@ def execute_approved_paper_order(
         )
 
         # Reuse this connection: execution does not start another transaction.
-        execution_result = execute_paper_order(
+        execution_result = _execute_paper_order(
             symbol=symbol,
             exchange=exchange,
             side="BUY",
