@@ -668,9 +668,21 @@ def render_markets():
                 st.warning("The stored NSE catalogue has no instrument tokens. Refresh it before requesting candles.")
             else:
                 left, middle, right = st.columns([2, 1, 1])
+                instrument_labels = list(instrument_by_label)
+                preferred_symbols = ["RELIANCE", "HDFCBANK", "ICICIBANK", "INFY", "TCS"]
+                default_label = next(
+                    (
+                        label for symbol in preferred_symbols
+                        for label, item in instrument_by_label.items()
+                        if item.symbol.upper() == symbol
+                    ),
+                    instrument_labels[0],
+                )
                 selected_label = left.selectbox(
-                    "NSE instrument", list(instrument_by_label),
+                    "NSE instrument", instrument_labels,
+                    index=instrument_labels.index(default_label),
                     key="wp_intraday_instrument",
+                    help="Type a symbol such as RELIANCE to search. Some NSE-listed instruments may not have a Yahoo Finance ticker.",
                 )
                 selected_interval = middle.selectbox(
                     "Candle interval", ["1 minute", "5 minutes", "15 minutes"],
@@ -688,8 +700,14 @@ def render_markets():
                         f"Maximum lookback for {selected_interval} in this view is "
                         f"{interval_limits[selected_interval]} days."
                     )
+                yahoo_symbol_input = st.text_input(
+                    "Yahoo Finance symbol (fallback)",
+                    value=f"{instrument_by_label[selected_label].symbol}.NS",
+                    help="Used only if Zerodha candle access fails. Correct this ticker if Yahoo uses a different symbol.",
+                    key="wp_intraday_yahoo_symbol",
+                )
                 if st.button(
-                    "Load Zerodha intraday candles", type="primary",
+                    "Load intraday candles", type="primary",
                     key="wp_load_zerodha_intraday",
                     disabled=lookback > interval_limits[selected_interval],
                 ):
@@ -716,7 +734,11 @@ def render_markets():
                     except Exception as zerodha_exc:
                         try:
                             from data.yahoo_intraday import fetch_yahoo_intraday_candles
-                            yahoo_symbol = f"{selected_instrument.symbol}.NS"
+                            yahoo_symbol = yahoo_symbol_input.strip()
+                            if not yahoo_symbol:
+                                raise ValueError("Enter a Yahoo Finance symbol for fallback data.")
+                            if not yahoo_symbol.upper().endswith(".NS"):
+                                yahoo_symbol = f"{yahoo_symbol}.NS"
                             with st.spinner(
                                 f"Zerodha candles unavailable. Trying Yahoo Finance for {yahoo_symbol}..."
                             ):
