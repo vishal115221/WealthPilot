@@ -18,6 +18,8 @@ try:
         DEFAULT_DB_PATH,
         get_all_snapshots,
         get_worker_health,
+        get_archived_live_orders,
+        get_archived_live_trades,
     )
     from brokers.zerodha.monitoring import get_freshness_status
     MONITORING_AVAILABLE = True
@@ -715,20 +717,38 @@ def render_orders():
     if error:
         st.error(error)
         return
-    portfolio = get_live_portfolio(snapshots)
+
+    # Retained broker history survives replacement of the latest snapshots
+    # and remains viewable even when live execution is disabled.
+    archived_orders = get_archived_live_orders()
+    archived_trades = get_archived_live_trades()
+    portfolio = get_live_portfolio(
+        snapshots,
+        archived_orders=archived_orders,
+        archived_trades=archived_trades,
+    )
+
     if not portfolio["available"]:
         st.warning(portfolio["reason"])
-        st.caption("No paper orders or trades are substituted in Live mode.")
-        return
+        if not portfolio["history_available"]:
+            st.caption("No paper orders or trades are substituted in Live mode.")
+            return
+        st.info(
+            "Current live account snapshots are unavailable. The following "
+            "records are retained historical Zerodha orders and trades."
+        )
 
     for dataset, title in [
         ("orders", "Live broker orders"),
         ("trades", "Live broker trades"),
     ]:
         state = portfolio["datasets"][dataset]
+        records = portfolio[dataset]
         st.subheader(title)
-        if isinstance(state["payload"], list):
-            display_table(state["payload"])
+        if isinstance(records, list) and records:
+            display_table(records)
+        elif isinstance(records, list):
+            st.info(f"No {title.lower()} are recorded.")
         else:
             st.info(f"No successful {title.lower()} snapshot is available.")
         st.caption(
