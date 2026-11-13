@@ -176,3 +176,32 @@ def test_empty_batch_is_allowed(tmp_path):
     store = InstrumentStore(tmp_path / "instruments.db")
     store.save_many([])
     assert len(store) == 0
+
+
+def test_store_search_and_paginate_instruments_in_sql(tmp_path):
+    store = InstrumentStore(tmp_path / "instruments.db")
+    store.save_many([
+        equity(),
+        equity(
+            instrument_id="IN-NSE-EQ-TCS", symbol="TCS",
+            provider_symbol="TCS", provider_token="123",
+        ),
+        equity(
+            instrument_id="IN-NSE-EQ-RELIANCE", symbol="RELIANCE",
+            provider_symbol="RELIANCE", provider_token="456",
+        ),
+    ])
+
+    assert store.count_instruments(
+        market="INDIA", exchange="NSE", active_only=True
+    ) == 3
+    assert store.count_instruments(search="rel", active_only=True) == 1
+    page = store.list_instruments(
+        market="INDIA", exchange="NSE", active_only=True,
+        limit=1, offset=1,
+    )
+    assert len(page) == 1
+    assert page[0].symbol == "RELIANCE"
+    assert [item.symbol for item in store.list_instruments(
+        search="inf", active_only=True
+    )] == ["INFY"]
