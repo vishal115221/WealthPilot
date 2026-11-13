@@ -3,8 +3,12 @@
 
 Version 1 supports Indian cash equity with whole-share quantities.
 No broker API is imported or called.
+
+An optional existing SQLite connection allows callers to combine
+risk validation and paper execution inside one transaction.
 """
 
+from contextlib import nullcontext
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from paper_trading.ledger import DEFAULT_DB_PATH, _connect, _to_paise
@@ -68,8 +72,13 @@ def execute_paper_order(
     price,
     fee_rate=0.001,
     db_path=DEFAULT_DB_PATH,
+    connection=None,
 ):
-    """Execute a simulated market order against the paper account."""
+    """Execute a simulated order against the paper account.
+
+    If connection is supplied, the caller owns the transaction.
+    Otherwise, this function opens and manages its own transaction.
+    """
 
     (
         symbol,
@@ -97,8 +106,17 @@ def execute_paper_order(
         )
     )
 
-    with _connect(db_path) as connection:
-        connection.execute("BEGIN IMMEDIATE")
+    owns_connection = connection is None
+
+    connection_context = (
+        _connect(db_path)
+        if owns_connection
+        else nullcontext(connection)
+    )
+
+    with connection_context as connection:
+        if owns_connection:
+            connection.execute("BEGIN IMMEDIATE")
 
         table_exists = connection.execute("""
             SELECT name
@@ -200,7 +218,7 @@ def execute_paper_order(
 
             if quantity_decimal > held_quantity:
                 raise ValueError(
-                    f"Insufficient holdings. "
+                    "Insufficient holdings. "
                     f"Available: {held_quantity}, Requested: {quantity}"
                 )
 
@@ -239,7 +257,6 @@ def execute_paper_order(
                     exchange,
                 ))
 
-        # Record the order.
         cursor = connection.execute("""
             INSERT INTO paper_orders (
                 symbol,
@@ -261,7 +278,6 @@ def execute_paper_order(
 
         order_id = cursor.lastrowid
 
-        # Record each trade's own realized P&L.
         connection.execute("""
             INSERT INTO paper_trades (
                 order_id,

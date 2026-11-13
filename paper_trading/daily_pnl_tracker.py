@@ -1,8 +1,7 @@
 
 """Daily P&L tracking for the WealthPilot paper portfolio.
 
-NSE cash-equity v1. This module is read-only with respect to Zerodha:
-it uses an injected quote client and never places broker orders.
+NSE cash-equity v1. Read-only with respect to Zerodha.
 """
 
 from datetime import datetime, time, timezone
@@ -26,7 +25,6 @@ BASELINE_CUTOFF = time(9, 16)
 
 
 def _market_time(now=None):
-    """Return an aware NSE-local timestamp."""
     if now is None:
         return datetime.now(IST)
 
@@ -44,7 +42,6 @@ def _trading_day(now):
 
 
 def _utc_sql_timestamp(value):
-    """Format an aware timestamp as SQLite's UTC timestamp format."""
     return (
         value.astimezone(UTC)
         .replace(tzinfo=None, microsecond=0)
@@ -53,7 +50,6 @@ def _utc_sql_timestamp(value):
 
 
 def _ensure_daily_pnl_schema(connection):
-    """Create or safely upgrade the daily P&L table."""
     connection.execute("""
         CREATE TABLE IF NOT EXISTS paper_daily_pnl (
             trading_day TEXT PRIMARY KEY,
@@ -78,8 +74,22 @@ def _ensure_daily_pnl_schema(connection):
         """)
 
 
+def _position_snapshot(positions):
+    """Return a stable representation of the positions."""
+    return tuple(
+        sorted(
+            (
+                str(position["symbol"]).upper(),
+                str(position["exchange"]).upper(),
+                int(position["quantity"]),
+                _to_paise(position["average_price"]),
+            )
+            for position in positions
+        )
+    )
+
+
 def _portfolio_equity_paise(client, positions, available_cash, now):
-    """Calculate cash plus current market value of open NSE positions."""
     quotes = fetch_paper_position_quotes(
         client,
         positions,
@@ -96,12 +106,14 @@ def _portfolio_equity_paise(client, positions, available_cash, now):
         quote = quotes[instrument]
 
         quantity = float(position["quantity"])
+
         if not isfinite(quantity) or quantity <= 0:
             raise RuntimeError(
                 f"Invalid paper position quantity for {instrument}."
             )
 
         quantity_int = int(quantity)
+
         if quantity_int != quantity:
             raise RuntimeError(
                 f"Fractional quantity found for {instrument}."
@@ -120,11 +132,7 @@ def capture_opening_baseline(
     now=None,
     db_path=DEFAULT_DB_PATH,
 ):
-    """Capture opening equity once, shortly after the NSE open.
-
-    This must be run by a scheduler near 09:15 IST. It deliberately
-    refuses to create a baseline later in the session.
-    """
+    """Capture opening equity once between 09:15 and 09:16 IST."""
 
     current_time = _market_time(now)
 
@@ -155,6 +163,7 @@ def capture_opening_baseline(
     baseline_at = _utc_sql_timestamp(current_time)
 
     with _connect(db_path) as connection:
+        connection.execute("BEGIN IMMEDIATE")
         _ensure_daily_pnl_schema(connection)
 
         existing = connection.execute("""
@@ -196,21 +205,21 @@ def update_daily_pnl(
     now=None,
     db_path=DEFAULT_DB_PATH,
 ):
-    """Update today's equity-based P&L using fresh NSE quotes.
-
-    Daily P&L = current equity - opening equity.
-    Realized P&L = SELL trade P&L since the baseline timestamp.
-    The remaining component is the mark-to-market contribution.
-    """
+    """Update daily equity-based P&L using fresh NSE quotes."""
 
     current_time = _market_time(now)
     trading_day = _trading_day(current_time)
 
     account = get_account(db_path)
+
     if account is None:
         raise RuntimeError("Paper account is not initialized.")
 
     positions = get_paper_positions(db_path)
+
+    # Preserve the exact account state used by this P&L calculation.
+    snapshot_cash_paise = _to_paise(account["available_cash"])
+    snapshot_positions = _position_snapshot(positions)
 
     current_equity_paise = _portfolio_equity_paise(
         client,
@@ -220,6 +229,7 @@ def update_daily_pnl(
     )
 
     with _connect(db_path) as connection:
+        connection.execute("BEGIN IMMEDIATE")
         _ensure_daily_pnl_schema(connection)
 
         baseline = connection.execute("""
@@ -282,4 +292,6 @@ def update_daily_pnl(
         ),
         "baseline_at": baseline_at,
         "updated_at": current_timestamp,
+        "snapshot_cash_paise": snapshot_cash_paise,
+        "snapshot_positions": snapshot_positions,
     }

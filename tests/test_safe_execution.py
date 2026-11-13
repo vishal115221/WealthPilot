@@ -1,33 +1,87 @@
 
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 import pytest
 
-from paper_trading.ledger import initialize_ledger, get_account
+from paper_trading.ledger import initialize_ledger, get_account, _connect
 from paper_trading.execution import get_paper_positions
+from paper_trading.daily_pnl_tracker import capture_opening_baseline
 from paper_trading.safe_execution import execute_approved_paper_order
+
+
+IST = ZoneInfo("Asia/Kolkata")
+
+TEST_BASELINE_TIME = datetime(
+    2026, 11, 13, 9, 15, 30, tzinfo=IST
+)
+
+TEST_NOW = datetime(
+    2026, 11, 13, 9, 16, 30, tzinfo=IST
+)
+
+
+class FakeKiteClient:
+    """Fake read-only quote client for isolated tests."""
+
+    def quote(self, instruments):
+        return {
+            instrument: {
+                "last_price": 100,
+                "timestamp": "2026-11-13 09:16:20",
+            }
+            for instrument in instruments
+        }
 
 
 @pytest.fixture
 def paper_db(tmp_path):
     db_path = tmp_path / "safe_execution.db"
+
     initialize_ledger(50_000, db_path=db_path)
+
+    # Capture today's opening baseline before attempting trades.
+    capture_opening_baseline(
+        FakeKiteClient(),
+        now=TEST_BASELINE_TIME,
+        db_path=db_path,
+    )
+
     return db_path
 
 
-def test_approved_order_executes(paper_db):
-    result = execute_approved_paper_order(
-        symbol="INFY",
+def execute_order(
+    db_path,
+    symbol="INFY",
+    quantity=10,
+    entry_price=100,
+    stop_price=95,
+):
+    """Common helper using the fake quote client."""
+
+    return execute_approved_paper_order(
+        symbol=symbol,
         exchange="NSE",
-        quantity=50,
-        entry_price=100,
-        stop_price=95,
-        daily_pnl=0,
+        quantity=quantity,
+        entry_price=entry_price,
+        stop_price=stop_price,
+        quote_client=FakeKiteClient(),
         fee_rate=0,
-        db_path=paper_db,
+        db_path=db_path,
+        now=TEST_NOW,
+    )
+
+
+def test_approved_order_executes(paper_db):
+    result = execute_order(
+        paper_db,
+        quantity=50,
     )
 
     assert result["status"] == "FILLED"
     assert result["quantity"] == 50
     assert result["risk_check"]["approved"] is True
+    assert result["daily_pnl_snapshot"]["daily_pnl"] == 0
 
     account = get_account(paper_db)
     assert account["available_cash"] == 45_000
@@ -35,10 +89,9 @@ def test_approved_order_executes(paper_db):
 
 def test_excessive_quantity_is_rejected(paper_db):
     with pytest.raises(ValueError, match="exceeds risk limit"):
-        execute_approved_paper_order(
-            "INFY", "NSE", 51, 100, 95,
-            daily_pnl=0,
-            db_path=paper_db,
+        execute_order(
+            paper_db,
+            quantity=51,
         )
 
     assert get_account(paper_db)["available_cash"] == 50_000
@@ -46,62 +99,55 @@ def test_excessive_quantity_is_rejected(paper_db):
 
 
 def test_daily_loss_limit_rejects_order(paper_db):
+    # Artificially set opening equity ₹500 above current equity.
+    # This simulates the account reaching its 1% daily loss limit.
+    with _connect(paper_db) as connection:
+        connection.execute("""
+            UPDATE paper_daily_pnl
+            SET opening_equity_paise = 5050000
+            WHERE trading_day = '2026-11-13'
+        """)
+
     with pytest.raises(ValueError, match="daily loss limit"):
-        execute_approved_paper_order(
-            "INFY", "NSE", 10, 100, 95,
-            daily_pnl=-500,
-            db_path=paper_db,
+        execute_order(
+            paper_db,
+            quantity=10,
         )
 
     assert get_paper_positions(paper_db) == []
+    assert get_account(paper_db)["available_cash"] == 50_000
 
 
 def test_fourth_open_position_is_rejected(paper_db):
     for symbol in ("INFY", "TCS", "RELIANCE"):
-        execute_approved_paper_order(
-            symbol, "NSE", 1, 100, 95,
-            daily_pnl=0,
-            fee_rate=0,
-            db_path=paper_db,
+        execute_order(
+            paper_db,
+            symbol=symbol,
+            quantity=1,
         )
 
     with pytest.raises(ValueError, match="Maximum concurrent"):
-        execute_approved_paper_order(
-            "HDFCBANK", "NSE", 1, 100, 95,
-            daily_pnl=0,
-            db_path=paper_db,
+        execute_order(
+            paper_db,
+            symbol="HDFCBANK",
+            quantity=1,
         )
 
     assert len(get_paper_positions(paper_db)) == 3
 
 
 def test_adding_to_existing_position_is_allowed(paper_db):
-    execute_approved_paper_order(
-        "INFY", "NSE", 10, 100, 95,
-        daily_pnl=0,
-        fee_rate=0,
-        db_path=paper_db,
-    )
+    for symbol in ("INFY", "TCS", "RELIANCE"):
+        execute_order(
+            paper_db,
+            symbol=symbol,
+            quantity=10,
+        )
 
-    execute_approved_paper_order(
-        "TCS", "NSE", 10, 100, 95,
-        daily_pnl=0,
-        fee_rate=0,
-        db_path=paper_db,
-    )
-
-    execute_approved_paper_order(
-        "RELIANCE", "NSE", 10, 100, 95,
-        daily_pnl=0,
-        fee_rate=0,
-        db_path=paper_db,
-    )
-
-    result = execute_approved_paper_order(
-        "INFY", "NSE", 5, 100, 95,
-        daily_pnl=0,
-        fee_rate=0,
-        db_path=paper_db,
+    result = execute_order(
+        paper_db,
+        symbol="INFY",
+        quantity=5,
     )
 
     assert result["status"] == "FILLED"
@@ -112,17 +158,37 @@ def test_uninitialized_account_is_rejected(tmp_path):
     db_path = tmp_path / "empty.db"
 
     with pytest.raises(RuntimeError, match="not initialized"):
+        execute_order(
+            db_path,
+            quantity=1,
+        )
+
+
+def test_missing_opening_baseline_rejects_order(tmp_path):
+    db_path = tmp_path / "no_baseline.db"
+    initialize_ledger(50_000, db_path=db_path)
+
+    with pytest.raises(RuntimeError, match="baseline is unavailable"):
+        execute_order(
+            db_path,
+            quantity=1,
+        )
+
+    assert get_paper_positions(db_path) == []
+
+
+def test_daily_pnl_cannot_be_overridden_by_caller(paper_db):
+    with pytest.raises(TypeError, match="daily_pnl"):
         execute_approved_paper_order(
-            "INFY", "NSE", 1, 100, 95,
+            symbol="INFY",
+            exchange="NSE",
+            quantity=1,
+            entry_price=100,
+            stop_price=95,
+            quote_client=FakeKiteClient(),
             daily_pnl=0,
-            db_path=db_path,
-        )
-
-
-def test_invalid_daily_pnl_is_rejected(paper_db):
-    with pytest.raises(ValueError):
-        execute_approved_paper_order(
-            "INFY", "NSE", 1, 100, 95,
-            daily_pnl=float("nan"),
             db_path=paper_db,
+            now=TEST_NOW,
         )
+
+    assert get_paper_positions(paper_db) == []
