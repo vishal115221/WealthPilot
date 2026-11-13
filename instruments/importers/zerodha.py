@@ -24,6 +24,10 @@ class UnsupportedInstrumentRow(ValueError):
     """Raised when a valid source row belongs to an unsupported contract type."""
 
 
+class NonTradableInstrumentRow(UnsupportedInstrumentRow):
+    """Raised for exchange reference rows that are not tradable contracts."""
+
+
 @dataclass(frozen=True)
 class InstrumentImportReport:
     source: str
@@ -132,9 +136,6 @@ class ZerodhaInstrumentImporter:
         source_segment = _required_text(row, "segment").upper()
         symbol = _required_text(row, "tradingsymbol")
         token = _required_text(row, "instrument_token")
-        tick_size = _positive_decimal(row, "tick_size")
-        lot_size = _positive_integer(row, "lot_size")
-
         expiry = None
         strike = None
         option_type = None
@@ -175,6 +176,25 @@ class ZerodhaInstrumentImporter:
                 "Unsupported Zerodha instrument: "
                 f"{exchange}/{source_segment}/{source_type}."
             )
+
+        # NSE's instrument dump can also contain index/reference rows (for
+        # example, "NIFTY 50") that are not tradable cash-equity contracts.
+        # These may carry a zero tick size. Exclude these reference rows rather
+        # than weakening the positive tick-size invariant for tradable assets.
+        raw_tick_size = row.get("tick_size")
+        if (
+            exchange == "NSE"
+            and source_segment == "NSE"
+            and source_type == "EQ"
+            and any(char.isspace() for char in symbol.strip())
+            and (raw_tick_size is None or Decimal(str(raw_tick_size)) <= 0)
+        ):
+            raise NonTradableInstrumentRow(
+                f"Non-tradable NSE index/reference row {symbol!r}."
+            )
+
+        tick_size = _positive_decimal(row, "tick_size")
+        lot_size = _positive_integer(row, "lot_size")
 
         return Instrument(
             instrument_id="WP:" + ":".join([
@@ -253,6 +273,8 @@ class ZerodhaInstrumentImporter:
             row_segment = str(row.get("segment", "")).strip().upper()
             try:
                 instruments.append(cls.parse_row(row))
+            except NonTradableInstrumentRow as exc:
+                skipped[str(exc)] += 1
             except UnsupportedInstrumentRow as exc:
                 if row_exchange == exchange_value and row_segment in source_segments:
                     raise ValueError(
