@@ -12,6 +12,8 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
+from data.market_calendar import is_trading_day
+
 
 @dataclass(frozen=True)
 class SessionWindow:
@@ -84,7 +86,10 @@ def generate_expected_sessions(
     current = start
 
     while current <= end:
-        if current.weekday() < 5 and current not in holiday_dates:
+        if (
+            current not in holiday_dates
+            and is_trading_day(market_key, current)
+        ):
             for session in sessions:
                 is_auction = not session.continuous
                 if is_auction and not include_auctions:
