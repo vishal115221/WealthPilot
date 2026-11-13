@@ -91,10 +91,10 @@ def test_duplicate_contract_key_is_rejected(tmp_path):
         store.save(equity(instrument_id="different-id"))
 
 
-def test_batch_insert_is_atomic_on_duplicate(tmp_path):
+def test_batch_insert_rejects_duplicate_contracts_before_writing(tmp_path):
     store = InstrumentStore(tmp_path / "instruments.db")
 
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(ValueError, match="duplicate instrument contracts"):
         store.save_many([
             equity(),
             equity(instrument_id="second-id", symbol="TCS"),
@@ -102,6 +102,22 @@ def test_batch_insert_is_atomic_on_duplicate(tmp_path):
         ])
 
     assert len(store) == 0
+
+
+def test_batch_insert_rolls_back_on_existing_database_conflict(tmp_path):
+    store = InstrumentStore(tmp_path / "instruments.db")
+    store.save(equity())
+
+    with pytest.raises(sqlite3.IntegrityError):
+        store.save_many([
+            equity(instrument_id="second-id", symbol="TCS"),
+            equity(instrument_id="third-id"),
+        ])
+
+    # The first row in the batch must also be rolled back.
+    assert len(store) == 1
+    with pytest.raises(KeyError, match="Unknown instrument_id"):
+        store.get("second-id")
 
 
 def test_update_changes_provider_mapping_without_changing_internal_id(tmp_path):
