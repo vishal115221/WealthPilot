@@ -385,7 +385,7 @@ def render_dashboard():
         c.metric("Live position P&L", money(live_view["position_pnl"]["total"]))
     d.metric("Broker datasets", f"{len(snapshots)} / 6")
     e.metric("Worker status", (health or {}).get("status", "NO DATA"))
-    e.caption(f'Worker failures: {(health or {}).get("consecutive_failures", "—')}')
+    e.caption("Worker failures: " + str((health or {}).get("consecutive_failures", "—")))
 
     st.subheader("Zerodha synchronisation")
     if error:
