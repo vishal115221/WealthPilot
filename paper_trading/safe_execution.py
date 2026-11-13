@@ -16,7 +16,7 @@ from paper_trading.execution import (
 )
 from paper_trading.daily_pnl_tracker import update_daily_pnl
 from data.zerodha_quote_service import fetch_paper_position_quotes
-from risk_manager.risk_controls import validate_paper_trade
+from risk_manager.engine import evaluate_paper_trade
 
 
 def execute_approved_paper_order(
@@ -160,7 +160,7 @@ def execute_approved_paper_order(
         if existing_position:
             effective_position_count -= 1
 
-        risk_result = validate_paper_trade(
+        risk_result = evaluate_paper_trade(
             capital=float(available_cash),
             entry_price=entry_price,
             stop_price=stop_price,
