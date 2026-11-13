@@ -278,3 +278,16 @@ def test_baseline_rejects_position_change_during_quote_fetch(
         """).fetchone()[0]
 
     assert count == 0
+
+
+
+def test_nse_holiday_baseline_is_rejected(tmp_path):
+    db_path = tmp_path / "paper.db"
+    initialize_ledger(50_000, db_path)
+
+    with pytest.raises(ValueError, match="exchange calendar"):
+        capture_opening_baseline(
+            FakeKiteClient({}),
+            now=datetime(2026, 11, 10, 9, 15, 30, tzinfo=IST),
+            db_path=db_path,
+        )
