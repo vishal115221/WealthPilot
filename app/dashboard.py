@@ -21,6 +21,7 @@ from paper_trading.ledger import (
 from paper_trading.execution import get_aggregate_open_risk
 from instruments.store import InstrumentStore
 from instruments.importers.zerodha import ZerodhaInstrumentImporter
+from data.zerodha_intraday import fetch_intraday_candles
 
 try:
     from brokers.zerodha.snapshot_store import (
@@ -501,7 +502,9 @@ def render_markets():
         "Markets & Opportunities",
         "Explore supported instruments, then apply a trading style. Catalogue data is separate from live prices.",
     )
-    tab_catalogue, tab_history = st.tabs(["Instrument Explorer", "Historical Chart"])
+    tab_catalogue, tab_intraday, tab_history = st.tabs([
+        "Instrument Explorer", "Intraday Research", "Historical Chart"
+    ])
 
     with tab_catalogue:
         st.subheader("Market and trading style")
@@ -643,6 +646,103 @@ def render_markets():
             "MCX commodities, BSE and US instrument catalogues are not enabled yet. "
             "Contract metadata is not a live quote or option chain."
         )
+
+    with tab_intraday:
+        st.subheader("Zerodha Intraday Candles")
+        st.caption(
+            "Read-only NSE candle data from your Zerodha session. "
+            "This is historical candle retrieval, not a continuous live stream."
+        )
+        nse_instruments = store.list_instruments(
+            market="INDIA", exchange="NSE", segment="CASH", active_only=True,
+        )
+        if not nse_instruments:
+            st.info("Refresh the NSE cash catalogue first to load tradable symbols and instrument tokens.")
+        else:
+            instrument_by_label = {
+                f"{item.symbol} · token {item.provider_token}": item
+                for item in nse_instruments if item.provider_token
+            }
+            if not instrument_by_label:
+                st.warning("The stored NSE catalogue has no instrument tokens. Refresh it before requesting candles.")
+            else:
+                left, middle, right = st.columns([2, 1, 1])
+                selected_label = left.selectbox(
+                    "NSE instrument", list(instrument_by_label),
+                    key="wp_intraday_instrument",
+                )
+                selected_interval = middle.selectbox(
+                    "Candle interval", ["1 minute", "5 minutes", "15 minutes"],
+                    index=1, key="wp_intraday_interval",
+                )
+                lookback = right.selectbox(
+                    "Lookback (days)", [1, 2, 5, 10, 20, 30],
+                    index=2, key="wp_intraday_lookback",
+                )
+                interval_limits = {
+                    "1 minute": 30, "5 minutes": 90, "15 minutes": 180,
+                }
+                if lookback > interval_limits[selected_interval]:
+                    st.info(
+                        f"Maximum lookback for {selected_interval} in this view is "
+                        f"{interval_limits[selected_interval]} days."
+                    )
+                if st.button(
+                    "Load Zerodha intraday candles", type="primary",
+                    key="wp_load_zerodha_intraday",
+                    disabled=lookback > interval_limits[selected_interval],
+                ):
+                    selected_instrument = instrument_by_label[selected_label]
+                    try:
+                        from brokers.zerodha.client import get_authenticated_client
+                        with st.spinner(
+                            f"Loading {selected_interval} candles for {selected_instrument.symbol}..."
+                        ):
+                            candles = fetch_intraday_candles(
+                                get_authenticated_client(),
+                                selected_instrument.provider_token,
+                                interval=selected_interval,
+                                lookback_days=lookback,
+                            )
+                        st.session_state["wp_intraday_candles"] = candles
+                        st.session_state["wp_intraday_symbol"] = selected_instrument.symbol
+                        st.session_state["wp_intraday_interval"] = selected_interval
+                        st.session_state["wp_intraday_loaded_at"] = pd.Timestamp.now(tz="Asia/Kolkata")
+                    except Exception as exc:
+                        st.error(
+                            f"Could not load Zerodha intraday candles: {exc}. "
+                            "Check that today's Zerodha login session is valid."
+                        )
+
+                candles = st.session_state.get("wp_intraday_candles")
+                if candles is not None and not candles.empty:
+                    st.caption(
+                        f'{st.session_state.get("wp_intraday_symbol")} · '
+                        f'{st.session_state.get("wp_intraday_interval")} · '
+                        f'{len(candles):,} candles · latest {candles.index[-1]}'
+                    )
+                    price_fig = go.Figure([go.Candlestick(
+                        x=candles.index,
+                        open=candles["Open"], high=candles["High"],
+                        low=candles["Low"], close=candles["Close"],
+                        name="Price",
+                    )])
+                    st.plotly_chart(
+                        plot_style(price_fig, 460), use_container_width=True,
+                    )
+                    volume_fig = go.Figure([go.Bar(
+                        x=candles.index, y=candles["Volume"], name="Volume",
+                    )])
+                    volume_fig.update_layout(title="Traded volume")
+                    st.plotly_chart(
+                        plot_style(volume_fig, 220), use_container_width=True,
+                    )
+                    display_table(candles.tail(20).reset_index())
+                else:
+                    st.info(
+                        "Choose an NSE instrument, interval and lookback, then load candles. "
+                        "Zerodha historical data is subject to your Kite Connect plan and API limits."
+                    )
 
     with tab_history:
         st.subheader("Historical Market Research")
