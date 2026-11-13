@@ -807,8 +807,14 @@ def render_risk_management():
         for position in positions
     )
     available_cash = float(account["available_cash"])
+    current_trading_day = pd.Timestamp.now(
+        tz="Asia/Kolkata"
+    ).date().isoformat()
+    daily_is_current = bool(
+        daily and daily["trading_day"] == current_trading_day
+    )
     daily_pnl = None
-    if daily:
+    if daily_is_current:
         daily_pnl = (
             float(daily["realized_pnl"])
             + float(daily["daily_mark_to_market_pnl"])
@@ -883,9 +889,14 @@ def render_risk_management():
     )
     if daily_pnl is None:
         right.metric("Today's Paper P&L", "Unavailable")
+        if daily:
+            st.caption(
+                f'Latest recorded P&L is for {daily["trading_day"]}; '
+                "it is not shown as today's result."
+            )
         st.warning(
-            "No valid daily P&L baseline is recorded. Daily loss usage and "
-            "remaining budget cannot be verified."
+            "No valid daily P&L baseline is recorded for the current IST "
+            "trading date. Daily loss usage and remaining budget cannot be verified."
         )
     else:
         remaining_budget = max(0.0, daily_limit + daily_pnl)
@@ -921,7 +932,7 @@ def render_risk_management():
         )
         confirm_resume = st.checkbox(
             "I have reviewed the Paper portfolio and explicitly want to resume new entries.",
-            key="wp_confirm_resume_paper_entries",
+            key=f'wp_confirm_resume_paper_entries_{safety["updated_at"] or "initial"}',
         )
         if st.button(
             "Confirm and resume Paper entries",
