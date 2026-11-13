@@ -10,6 +10,7 @@ from decimal import Decimal
 from paper_trading.ledger import (
     DEFAULT_DB_PATH,
     _connect,
+    get_paper_kill_switch,
 )
 from paper_trading.execution import (
     _execute_paper_order,
@@ -111,10 +112,20 @@ def execute_approved_paper_order(
                 "Call initialize_ledger() first."
             )
 
+        kill_switch = connection.execute("""
+            SELECT entries_halted, reason
+            FROM paper_safety_controls
+            WHERE id = 1
+        """).fetchone()
+        if kill_switch is not None and bool(kill_switch["entries_halted"]):
+            detail = f" Reason: {kill_switch['reason']}" if kill_switch["reason"] else ""
+            raise RuntimeError("Paper entries are halted by the emergency kill switch." + detail)
+
         current_cash_paise = account["available_cash_paise"]
 
         position_rows = connection.execute("""
-            SELECT symbol, exchange, quantity, average_price_paise
+            SELECT symbol, exchange, quantity, average_price_paise,
+                   stop_price_paise
             FROM paper_positions
             ORDER BY symbol, exchange
         """).fetchall()
@@ -130,6 +141,18 @@ def execute_approved_paper_order(
                 for row in position_rows
             )
         )
+
+        unknown_stop_positions = [
+            f"{row['exchange']}:{row['symbol']}"
+            for row in position_rows
+            if row["stop_price_paise"] is None
+        ]
+        if unknown_stop_positions:
+            raise RuntimeError(
+                "Cannot add a Paper position while existing positions have "
+                "no saved stop-loss. Set stops first: "
+                + ", ".join(unknown_stop_positions)
+            )
 
         # Reject the order if the account changed after quotes were fetched.
         if current_cash_paise != pnl_snapshot["snapshot_cash_paise"]:
@@ -179,6 +202,7 @@ def execute_approved_paper_order(
             fee_rate=fee_rate,
             db_path=db_path,
             connection=connection,
+            stop_price=stop_price,
         )
 
         execution_result["risk_check"] = risk_result
