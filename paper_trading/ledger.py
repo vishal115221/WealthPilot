@@ -131,6 +131,32 @@ def initialize_ledger(
             )
         """)
 
+        position_columns = {
+            row["name"]
+            for row in connection.execute(
+                "PRAGMA table_info(paper_positions)"
+            ).fetchall()
+        }
+        if "stop_price_paise" not in position_columns:
+            connection.execute("""
+                ALTER TABLE paper_positions
+                ADD COLUMN stop_price_paise INTEGER
+            """)
+
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS paper_safety_controls (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                entries_halted INTEGER NOT NULL DEFAULT 0
+                    CHECK (entries_halted IN (0, 1)),
+                reason TEXT,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        connection.execute("""
+            INSERT OR IGNORE INTO paper_safety_controls (id, entries_halted)
+            VALUES (1, 0)
+        """)
+
         connection.execute("""
             CREATE TABLE IF NOT EXISTS paper_daily_pnl (
                 trading_day TEXT PRIMARY KEY,
@@ -185,3 +211,67 @@ def get_account(db_path=DEFAULT_DB_PATH):
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
+
+
+
+def get_paper_kill_switch(db_path=DEFAULT_DB_PATH):
+    """Return the persistent Paper entry kill-switch state."""
+    with _connect(db_path) as connection:
+        row = connection.execute("""
+            SELECT entries_halted, reason, updated_at
+            FROM paper_safety_controls
+            WHERE id = 1
+        """).fetchone()
+    if row is None:
+        return {"entries_halted": False, "reason": None, "updated_at": None}
+    return {
+        "entries_halted": bool(row["entries_halted"]),
+        "reason": row["reason"],
+        "updated_at": row["updated_at"],
+    }
+
+
+def set_paper_kill_switch(enabled, reason=None, db_path=DEFAULT_DB_PATH):
+    """Persistently halt or resume new Paper BUY entries."""
+    if not isinstance(enabled, bool):
+        raise ValueError("enabled must be a boolean.")
+    if reason is not None:
+        reason = str(reason).strip() or None
+        if len(reason or "") > 250:
+            raise ValueError("Kill-switch reason must be at most 250 characters.")
+    with _connect(db_path) as connection:
+        connection.execute("""
+            INSERT INTO paper_safety_controls (id, entries_halted, reason)
+            VALUES (1, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                entries_halted = excluded.entries_halted,
+                reason = excluded.reason,
+                updated_at = CURRENT_TIMESTAMP
+        """, (int(enabled), reason if enabled else None))
+    return get_paper_kill_switch(db_path)
+
+
+def set_position_stop_loss(symbol, exchange, stop_price, db_path=DEFAULT_DB_PATH):
+    """Set or update a long Paper position stop below its average cost."""
+    symbol = str(symbol).strip().upper()
+    exchange = str(exchange).strip().upper()
+    stop_paise = _to_paise(stop_price)
+    if not symbol or not exchange or stop_paise <= 0:
+        raise ValueError("A valid symbol, exchange and positive stop are required.")
+    with _connect(db_path) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute("""
+            SELECT average_price_paise
+            FROM paper_positions
+            WHERE symbol = ? AND exchange = ?
+        """, (symbol, exchange)).fetchone()
+        if row is None:
+            raise ValueError("Paper position does not exist.")
+        if stop_paise >= row["average_price_paise"]:
+            raise ValueError("Stop price must be below the position average cost.")
+        connection.execute("""
+            UPDATE paper_positions
+            SET stop_price_paise = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE symbol = ? AND exchange = ?
+        """, (stop_paise, symbol, exchange))
+    return True
