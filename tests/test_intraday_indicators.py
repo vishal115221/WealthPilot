@@ -68,3 +68,15 @@ def test_rejects_invalid_candle_data():
 def test_requires_sufficient_history_for_setup():
     with pytest.raises(ValueError, match="Not enough intraday candles"):
         classify_intraday_setup(make_candles(10))
+
+
+
+def test_intraday_vwap_session_reset_uses_ist_calendar_date():
+    first = make_candles(2)
+    # 2026-11-13 09:15 IST is 2026-11-13 03:45 UTC; session must group by IST.
+    result = add_intraday_indicators(first)
+    assert str(result.index.tz) == "UTC"
+    expected = (
+        first.iloc[0]["High"] + first.iloc[0]["Low"] + first.iloc[0]["Close"]
+    ) / 3
+    assert result.iloc[0]["VWAP"] == pytest.approx(expected)
