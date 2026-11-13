@@ -18,17 +18,28 @@ The initial implementation provides:
 - Currency and exchange timezone metadata.
 - Positive tick size, lot size, and contract multiplier validation.
 - Expiry, strike, option-right, and underlying validation for derivatives.
-- A registry with duplicate internal-ID and duplicate-contract protection.
+- An in-memory registry with duplicate-identity protection.
 - Filters by market, exchange, segment, asset class, and instrument type.
 
-The registry is in-memory in this milestone. It does not download exchange
-scrip masters, persist instruments, or imply that any exchange is ready for
-paper trading.
+## Persistent storage
+
+The SQLite `InstrumentStore` provides durable storage in
+`data/instruments.db` by default. It supports:
+
+- Insert one instrument or an atomic batch.
+- Look up by internal ID or canonical contract key.
+- Filter by market, exchange, segment, asset class, and instrument type.
+- Explicitly update an existing instrument's metadata/provider mapping.
+- Keep instrument definitions separate from paper-trading and broker-account
+  databases.
+
+Duplicate identities are rejected rather than silently overwritten. A batch
+insert is atomic: if one item conflicts, the whole batch is rolled back.
 
 ## Planned extensions
 
 1. Exchange-specific instrument-master importers and source timestamps.
-2. Persistent storage, versioning, and stale-master detection.
+2. Persistent master versions, source provenance, and stale-master detection.
 3. Provider-symbol/token mappings without changing internal identity.
 4. Exchange and product-specific session/calendar validation.
 5. Contract-specification validation for futures, options, and commodities.
@@ -36,8 +47,8 @@ paper trading.
 
 ## Safety boundary
 
-Registering an instrument means only that its metadata passed structural
-validation. It does not enable scanning, paper trading, or live trading.
-Paper-trading eligibility requires validated market data, sessions, fees,
-contract rules, risk checks, and simulator tests. Live trading remains
+Registering or storing an instrument means only that its metadata passed
+structural validation. It does not enable scanning, paper trading, or live
+trading. Paper-trading eligibility requires validated market data, sessions,
+fees, contract rules, risk checks, and simulator tests. Live trading remains
 disabled by the separate product policy.
