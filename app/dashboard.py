@@ -790,11 +790,16 @@ def render_markets():
                         source=source_label,
                         exchange_timezone="UTC",
                     )
-                    latest_utc = candles.index[-1]
+                    latest_utc = pd.Timestamp(candles.index[-1])
+                    # Older cached/session-state frames may still have naive
+                    # timestamps; the shared normalizer defines these as UTC.
+                    if latest_utc.tzinfo is None:
+                        latest_utc = latest_utc.tz_localize("UTC")
+                    else:
+                        latest_utc = latest_utc.tz_convert("UTC")
                     age_minutes = max(
                         (
-                            pd.Timestamp.now(tz="UTC")
-                            - latest_utc.tz_convert("UTC")
+                            pd.Timestamp.now(tz="UTC") - latest_utc
                         ).total_seconds() / 60,
                         0.0,
                     )
