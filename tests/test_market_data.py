@@ -43,3 +43,18 @@ def test_fetch_history_supports_injected_provider():
 def test_fetch_history_rejects_blank_symbol():
     with pytest.raises(ValueError, match="symbol is required"):
         fetch_history("   ")
+
+
+
+def test_normalizer_returns_utc_aware_timestamps_for_naive_input():
+    result = normalize_ohlcv(sample_frame(), symbol="TEST")
+    assert str(result.index.tz) == "UTC"
+    assert result.index[0] == pd.Timestamp("2024-01-01", tz="UTC")
+
+
+def test_normalizer_converts_exchange_timezone_to_utc():
+    frame = sample_frame()
+    frame.index = frame.index.tz_localize("Asia/Kolkata")
+    result = normalize_ohlcv(frame, symbol="TEST")
+    assert str(result.index.tz) == "UTC"
+    assert result.index[0] == pd.Timestamp("2023-12-31 18:30:00", tz="UTC")
