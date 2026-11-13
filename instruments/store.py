@@ -387,7 +387,11 @@ class InstrumentStore:
         asset_class=None,
         instrument_type=None,
         active_only=False,
+        search=None,
+        limit=None,
+        offset=0,
     ):
+        """List instruments with optional SQL-side search and pagination."""
         filters = {
             "market": market,
             "exchange": exchange,
@@ -408,16 +412,72 @@ class InstrumentStore:
 
         if active_only:
             clauses.append("active=1")
+        if search and str(search).strip():
+            clauses.append("(UPPER(symbol) LIKE ? OR UPPER(COALESCE(underlying_symbol, '')) LIKE ?)")
+            pattern = f"%{str(search).strip().upper()}%"
+            values.extend([pattern, pattern])
+
+        if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+            raise ValueError("offset must be a non-negative integer.")
+        if limit is not None and (
+            isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0
+        ):
+            raise ValueError("limit must be a positive integer when provided.")
 
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
-        with _connect(self.db_path) as connection:
-            rows = connection.execute(
-                "SELECT * FROM instruments" + where
-                + " ORDER BY canonical_key",
-                values,
-            ).fetchall()
+        query = "SELECT * FROM instruments" + where + " ORDER BY canonical_key"
+        if limit is not None:
+            query += " LIMIT ? OFFSET ?"
+            values.extend([limit, offset])
+        elif offset:
+            query += " LIMIT -1 OFFSET ?"
+            values.append(offset)
 
+        with _connect(self.db_path) as connection:
+            rows = connection.execute(query, values).fetchall()
         return tuple(_from_row(row) for row in rows)
+
+    def count_instruments(
+        self,
+        *,
+        market=None,
+        exchange=None,
+        segment=None,
+        asset_class=None,
+        instrument_type=None,
+        active_only=False,
+        search=None,
+    ):
+        """Count matching instruments without loading their records."""
+        filters = {
+            "market": market,
+            "exchange": exchange,
+            "segment": segment,
+            "asset_class": asset_class,
+            "instrument_type": instrument_type,
+        }
+        clauses = []
+        values = []
+        for field, value in filters.items():
+            if value is not None:
+                normalized = (
+                    value.value if hasattr(value, "value")
+                    else str(value).strip().upper()
+                )
+                clauses.append(f"{field}=?")
+                values.append(normalized)
+        if active_only:
+            clauses.append("active=1")
+        if search and str(search).strip():
+            clauses.append("(UPPER(symbol) LIKE ? OR UPPER(COALESCE(underlying_symbol, '')) LIKE ?)")
+            pattern = f"%{str(search).strip().upper()}%"
+            values.extend([pattern, pattern])
+        where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        with _connect(self.db_path) as connection:
+            row = connection.execute(
+                "SELECT COUNT(*) AS count FROM instruments" + where, values
+            ).fetchone()
+        return int(row["count"])
 
     def list_refresh_runs(self, *, limit=20):
         """Return recent catalogue refresh audit records, newest first."""
