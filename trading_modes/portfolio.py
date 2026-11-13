@@ -32,9 +32,20 @@ def _latest_paper_daily_pnl(db_path):
         """).fetchone()
         if table is None:
             return None
-        row = connection.execute("""
+        columns = {
+            item["name"]
+            for item in connection.execute(
+                "PRAGMA table_info(paper_daily_pnl)"
+            ).fetchall()
+        }
+        baseline_at_column = "baseline_at" if "baseline_at" in columns else "NULL"
+        baseline_type_column = (
+            "baseline_type" if "baseline_type" in columns else "NULL"
+        )
+        row = connection.execute(f"""
             SELECT trading_day, opening_equity_paise, realized_pnl_paise,
-                   unrealized_pnl_paise, baseline_at, baseline_type, updated_at
+                   unrealized_pnl_paise, {baseline_at_column} AS baseline_at,
+                   {baseline_type_column} AS baseline_type, updated_at
             FROM paper_daily_pnl
             ORDER BY trading_day DESC
             LIMIT 1
