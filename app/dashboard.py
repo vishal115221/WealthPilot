@@ -863,7 +863,23 @@ def render_markets():
                     st.plotly_chart(
                         plot_style(volume_fig, 220), use_container_width=True,
                     )
-                    display_table(display_enriched.tail(20).reset_index())
+                    candle_table = display_enriched.tail(20).reset_index()
+                    if "Date" in candle_table.columns:
+                        candle_table = candle_table.rename(
+                            columns={"Date": "Time (IST)"}
+                        )
+                        candle_table["Time (IST)"] = pd.to_datetime(
+                            candle_table["Time (IST)"]
+                        ).dt.strftime("%Y-%m-%d %H:%M")
+                    if "ABOVE_VWAP" in candle_table.columns:
+                        candle_table["ABOVE_VWAP"] = candle_table[
+                            "ABOVE_VWAP"
+                        ].map({True: "YES", False: "NO"})
+                    display_table(candle_table)
+                    st.caption(
+                        "Table timestamps are Indian Standard Time (IST). "
+                        "ABOVE_VWAP shows YES when Close is above session VWAP, otherwise NO."
+                    )
                 else:
                     st.info(
                         "Choose an NSE instrument, interval and lookback, then load candles. "
