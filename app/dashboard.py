@@ -842,68 +842,117 @@ def render_markets():
                     except ValueError as exc:
                         st.info(f"Indicator warm-up: {exc}")
 
-                    # Break the VWAP trace at each new NSE session so Plotly
-                    # never draws a misleading line across an overnight gap.
+                    # Use a sequential trading-bar axis instead of Plotly date
+                    # rangebreaks. This removes overnight/weekend gaps reliably,
+                    # while retaining each candle's real IST timestamp in hover.
+                    bar_positions = list(range(len(display_enriched)))
                     session_dates = pd.Index(display_enriched.index.date)
-                    vwap_for_chart = display_enriched["VWAP"].copy()
-                    new_session = session_dates.to_series(index=display_enriched.index).ne(
-                        session_dates.to_series(index=display_enriched.index).shift(1)
-                    )
-                    if len(new_session):
-                        new_session.iloc[0] = True
-                    vwap_for_chart.loc[new_session] = float("nan")
+                    custom_times = [
+                        timestamp.strftime("%d %b %Y %H:%M IST")
+                        for timestamp in display_enriched.index
+                    ]
+                    session_tickvals = []
+                    session_ticktext = []
+                    session_start = 0
+                    for position in range(1, len(session_dates) + 1):
+                        if (
+                            position == len(session_dates)
+                            or session_dates[position] != session_dates[session_start]
+                        ):
+                            session_tickvals.append((session_start + position - 1) / 2)
+                            session_ticktext.append(
+                                display_enriched.index[session_start].strftime("%d %b")
+                            )
+                            session_start = position
 
-                    # Compress overnight and weekend closures; otherwise a
-                    # 20-day intraday chart wastes most of its width on empty time.
-                    market_time_axis = {
-                        "rangebreaks": [
-                            {"bounds": ["sat", "mon"]},
-                            {"pattern": "hour", "bounds": [15.5, 9.25]},
-                        ],
-                        "rangeslider": {"visible": False},
-                        "type": "date",
-                        "gridcolor": "#304155",
-                    }
+                    # Insert explicit gaps between VWAP sessions, but retain
+                    # the first VWAP value of each session.
+                    vwap_x = []
+                    vwap_y = []
+                    previous_session = None
+                    for position, (timestamp, value) in enumerate(
+                        zip(display_enriched.index, display_enriched["VWAP"])
+                    ):
+                        current_session = timestamp.date()
+                        if previous_session is not None and current_session != previous_session:
+                            vwap_x.append(None)
+                            vwap_y.append(None)
+                        vwap_x.append(position)
+                        vwap_y.append(value)
+                        previous_session = current_session
+
                     price_fig = go.Figure()
                     price_fig.add_trace(go.Candlestick(
-                        x=display_enriched.index,
+                        x=bar_positions,
                         open=display_enriched["Open"],
                         high=display_enriched["High"],
                         low=display_enriched["Low"],
                         close=display_enriched["Close"],
                         name="Price",
+                        customdata=custom_times,
                         increasing_line_color="#20b99a",
                         decreasing_line_color="#ff5b61",
+                        hovertemplate=(
+                            "%{customdata}<br>Open: %{open:.2f}"
+                            "<br>High: %{high:.2f}<br>Low: %{low:.2f}"
+                            "<br>Close: %{close:.2f}<extra></extra>"
+                        ),
                     ))
                     price_fig.add_trace(go.Scatter(
-                        x=display_enriched.index, y=vwap_for_chart,
+                        x=vwap_x, y=vwap_y,
                         name="Session VWAP", mode="lines",
                         line={"color": "#72c7ff", "width": 2},
                         connectgaps=False,
+                        hovertemplate="Session VWAP: %{y:.2f}<extra></extra>",
                     ))
+                    price_fig = plot_style(price_fig, 620)
                     price_fig.update_layout(
-                        title="Price and session VWAP · IST · market hours only",
-                        xaxis=market_time_axis,
+                        title="Price and session VWAP · IST · each trading bar equally spaced",
                         hovermode="x unified",
-                        margin={"l": 12, "r": 12, "t": 55, "b": 20},
+                        xaxis={
+                            "title": "Trading session (IST)",
+                            "tickmode": "array",
+                            "tickvals": session_tickvals,
+                            "ticktext": session_ticktext,
+                            "gridcolor": "#304155",
+                            "zerolinecolor": "#304155",
+                            "tickfont": {"color": "#dce6f2"},
+                            "showticklabels": True,
+                        },
+                        margin={"l": 12, "r": 12, "t": 55, "b": 45},
                     )
                     st.plotly_chart(
-                        plot_style(price_fig, 620), use_container_width=True,
+                        price_fig, use_container_width=True,
+                        key="wp_intraday_price_chart",
                     )
+
                     volume_fig = go.Figure([go.Bar(
-                        x=display_enriched.index,
+                        x=bar_positions,
                         y=display_enriched["Volume"],
                         name="Volume",
+                        customdata=custom_times,
                         marker_color="#2685d8",
+                        hovertemplate="%{customdata}<br>Volume: %{y:,.0f}<extra></extra>",
                     )])
+                    volume_fig = plot_style(volume_fig, 260)
                     volume_fig.update_layout(
-                        title="Traded volume · market hours only",
-                        xaxis=market_time_axis,
+                        title="Traded volume · aligned with price candles",
                         hovermode="x unified",
-                        margin={"l": 12, "r": 12, "t": 45, "b": 20},
+                        xaxis={
+                            "title": "Trading session (IST)",
+                            "tickmode": "array",
+                            "tickvals": session_tickvals,
+                            "ticktext": session_ticktext,
+                            "gridcolor": "#304155",
+                            "zerolinecolor": "#304155",
+                            "tickfont": {"color": "#dce6f2"},
+                            "showticklabels": True,
+                        },
+                        margin={"l": 12, "r": 12, "t": 45, "b": 45},
                     )
                     st.plotly_chart(
-                        plot_style(volume_fig, 300), use_container_width=True,
+                        volume_fig, use_container_width=True,
+                        key="wp_intraday_volume_chart",
                     )
                     candle_table = display_enriched.tail(20).reset_index()
                     if "Date" in candle_table.columns:
