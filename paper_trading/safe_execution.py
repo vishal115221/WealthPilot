@@ -14,10 +14,8 @@ from paper_trading.ledger import (
 from paper_trading.execution import (
     execute_paper_order,
 )
-from paper_trading.daily_pnl_tracker import (
-    update_daily_pnl,
-    _position_snapshot,
-)
+from paper_trading.daily_pnl_tracker import update_daily_pnl
+from data.zerodha_quote_service import fetch_paper_position_quotes
 from risk_manager.risk_controls import validate_paper_trade
 
 
@@ -31,6 +29,7 @@ def execute_approved_paper_order(
     fee_rate=0.001,
     db_path=DEFAULT_DB_PATH,
     now=None,
+    max_entry_deviation_fraction=0.01,
 ):
     """Validate and execute a paper BUY using tracker-derived daily P&L.
 
@@ -54,7 +53,43 @@ def execute_approved_paper_order(
             "Only NSE cash-equity paper orders are supported."
         )
 
-    # Fetch market data before acquiring the database write lock.
+    # Validate the proposed simulated fill against a fresh quote for this instrument.
+    try:
+        proposed_entry = Decimal(str(entry_price))
+        max_deviation = Decimal(str(max_entry_deviation_fraction))
+    except (ArithmeticError, TypeError, ValueError):
+        raise ValueError(
+            "Entry price and quote deviation tolerance must be numeric."
+        )
+
+    if (
+        not proposed_entry.is_finite()
+        or proposed_entry <= 0
+        or not max_deviation.is_finite()
+        or max_deviation < 0
+        or max_deviation > Decimal("0.05")
+    ):
+        raise ValueError(
+            "Entry price must be positive and deviation tolerance "
+            "must be between 0% and 5%."
+        )
+
+    order_quote = fetch_paper_position_quotes(
+        quote_client,
+        [{"symbol": symbol, "exchange": exchange}],
+        now=now,
+    )[f"{exchange}:{symbol}"]
+    market_price = Decimal(str(order_quote["last_price"]))
+    deviation = abs(proposed_entry - market_price) / market_price
+
+    if deviation > max_deviation:
+        raise ValueError(
+            "Proposed entry price deviates from the fresh market quote "
+            f"by {float(deviation) * 100:.2f}%; maximum allowed is "
+            f"{float(max_deviation) * 100:.2f}%."
+        )
+
+    # Fetch portfolio market data before acquiring the database write lock.
     pnl_snapshot = update_daily_pnl(
         quote_client,
         now=now,
