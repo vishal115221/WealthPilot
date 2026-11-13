@@ -1,7 +1,9 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 from typing import Protocol
 import pandas as pd
+
+from data.normalizer import normalize_datetime_index
 
 REQUIRED_COLUMNS = ["Open", "High", "Low", "Close", "Volume"]
 
@@ -51,7 +53,7 @@ def validate_candles(frame: pd.DataFrame) -> pd.DataFrame:
         raise ValueError("Invalid candle Low.")
 
     result["Volume"] = result["Volume"].fillna(0).clip(lower=0)
-    result.index = pd.to_datetime(result.index, errors="coerce")
+    result.index = normalize_datetime_index(result.index)
     result = result.loc[~result.index.isna()]
     result = result[~result.index.duplicated(keep="last")].sort_index()
 
