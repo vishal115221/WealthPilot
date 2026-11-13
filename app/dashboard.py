@@ -114,6 +114,14 @@ p, label, [data-testid="stMarkdownContainer"] {
 }
 [data-testid="stMetricLabel"] { color: var(--wp-muted) !important; }
 [data-testid="stMetricValue"] { color: var(--wp-text) !important; }
+/* Keep full currency balances visible in dashboard metric cards. */
+[data-testid="stMetricValue"] div {
+    font-size: clamp(1.25rem, 1.8vw, 1.75rem) !important;
+    line-height: 1.2 !important;
+    white-space: nowrap !important;
+    overflow: visible !important;
+    text-overflow: clip !important;
+}
 [data-testid="stMetricDelta"] { color: var(--wp-muted) !important; }
 
 /* Inputs and buttons. */
