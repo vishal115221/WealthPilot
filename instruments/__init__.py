@@ -8,11 +8,13 @@ from instruments.models import (
     OptionType,
 )
 from instruments.registry import InstrumentRegistry
+from instruments.store import InstrumentStore
 
 __all__ = [
     "AssetClass",
     "Instrument",
     "InstrumentRegistry",
+    "InstrumentStore",
     "InstrumentType",
     "Market",
     "OptionType",
