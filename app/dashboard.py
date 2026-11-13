@@ -12,6 +12,12 @@ from config.settings import settings
 from data.market_data import fetch_history
 from scanner.scanner import scan_watchlist
 from trading_modes.portfolio import get_live_portfolio, get_paper_portfolio
+from paper_trading.ledger import (
+    DEFAULT_DB_PATH as PAPER_DB_PATH,
+    get_aggregate_open_risk,
+    get_paper_kill_switch,
+    set_paper_kill_switch,
+)
 
 try:
     from brokers.zerodha.snapshot_store import (
@@ -767,6 +773,196 @@ def render_planned(title, subtitle, bullets):
         st.markdown(f"- {bullet}")
 
 
+
+def render_risk_management():
+    """Paper-only risk dashboard and persistent emergency entry halt."""
+    page_header(
+        "Risk Management",
+        "Deterministic safeguards for the isolated Paper portfolio. "
+        "This page never changes or reads Live trading positions.",
+    )
+
+    if selected_mode != "PAPER":
+        st.error(
+            "Risk controls on this page are Paper-only. Switch Portfolio view "
+            "to PAPER to inspect or change Paper safety controls. No Paper "
+            "data or controls are loaded while LIVE is selected."
+        )
+        return
+
+    portfolio = get_paper_portfolio()
+    if not portfolio["available"]:
+        st.warning(portfolio["reason"])
+        st.caption("Initialize the Paper ledger before using risk monitoring.")
+        return
+
+    account = portfolio["account"]
+    positions = portfolio["positions"]
+    daily = portfolio["daily_pnl"]
+    safety = get_paper_kill_switch(PAPER_DB_PATH)
+    aggregate = get_aggregate_open_risk(PAPER_DB_PATH)
+
+    deployed_cost = sum(
+        float(position["average_price"]) * float(position["quantity"])
+        for position in positions
+    )
+    available_cash = float(account["available_cash"])
+    daily_pnl = None
+    if daily:
+        daily_pnl = (
+            float(daily["realized_pnl"])
+            + float(daily["daily_mark_to_market_pnl"])
+        )
+
+    st.subheader("Paper capital and exposure")
+    a, b, c, d = st.columns(4)
+    a.metric("Available paper cash", money(available_cash))
+    b.metric("Deployed cost basis", money(deployed_cost))
+    c.metric("Open positions", len(positions))
+    d.metric(
+        "Estimated open stop risk",
+        money(aggregate["estimated_total_open_risk"]),
+    )
+    st.caption(
+        f'Initial paper capital: {money(account["initial_capital"])} · '
+        "Deployed capital is calculated at average purchase cost, not current market value."
+    )
+
+    st.subheader("Position-level risk")
+    risk_by_key = {
+        (item["symbol"], item["exchange"]): item["estimated_stop_risk"]
+        for item in aggregate["positions_with_known_stop"]
+    }
+    position_rows = []
+    for position in positions:
+        key = (position["symbol"], position["exchange"])
+        stop = position.get("stop_price")
+        position_rows.append({
+            "Symbol": position["symbol"],
+            "Exchange": position["exchange"],
+            "Quantity": position["quantity"],
+            "Average cost": position["average_price"],
+            "Saved stop-loss": stop,
+            "Estimated stop risk": risk_by_key.get(key),
+            "Risk status": "KNOWN" if stop is not None else "UNKNOWN",
+        })
+    display_table(position_rows)
+
+    if aggregate["positions_with_unknown_stop"]:
+        unknown = ", ".join(
+            f'{item["exchange"]}:{item["symbol"]}'
+            for item in aggregate["positions_with_unknown_stop"]
+        )
+        st.error(
+            "Risk is incomplete. These positions have no saved stop-loss: "
+            + unknown
+        )
+        st.caption(
+            "New Paper entries are blocked while any existing position has "
+            "an unknown stop. Configure a stop through the approved position "
+            "management workflow before adding to positions."
+        )
+    elif positions:
+        st.success("Every open Paper position has a saved stop-loss.")
+    else:
+        st.info("There are no open Paper positions.")
+
+    st.caption(aggregate["warning"])
+
+    st.subheader("Daily loss control")
+    daily_limit = available_cash * float(settings.max_daily_loss)
+    left, right = st.columns(2)
+    left.metric(
+        "Configured daily loss threshold",
+        money(daily_limit),
+        help=(
+            "Displayed estimate: current available Paper cash multiplied by "
+            "the configured max_daily_loss fraction. The risk engine checks "
+            "the limit again at each new entry."
+        ),
+    )
+    if daily_pnl is None:
+        right.metric("Today's Paper P&L", "Unavailable")
+        st.warning(
+            "No valid daily P&L baseline is recorded. Daily loss usage and "
+            "remaining budget cannot be verified."
+        )
+    else:
+        remaining_budget = max(0.0, daily_limit + daily_pnl)
+        right.metric(
+            "Today's Paper P&L",
+            money(daily_pnl),
+            delta=f'{daily["baseline_type"] or "UNKNOWN"} baseline',
+        )
+        st.metric("Estimated remaining daily loss budget", money(remaining_budget))
+        st.caption(
+            f'Trading day: {daily["trading_day"]} · '
+            f'Last updated: {daily["updated_at"]} · '
+            f'Baseline: {daily["baseline_at"] or "Unavailable"}'
+        )
+        if daily_pnl <= -daily_limit:
+            st.error("The displayed daily loss threshold has been reached.")
+        elif daily_pnl < 0:
+            st.warning("The Paper portfolio is currently in a daily loss.")
+    st.caption(
+        "The displayed daily threshold is an estimate based on current cash; "
+        "the central risk engine performs the authoritative check before each entry."
+    )
+
+    st.divider()
+    st.subheader("Emergency kill switch")
+    if safety["entries_halted"]:
+        st.error("EMERGENCY HALT ACTIVE — new Paper BUY entries are blocked.")
+        st.write(f'Reason: {safety["reason"] or "No reason supplied"}')
+        st.caption(f'Last updated: {safety["updated_at"] or "Timestamp unavailable"}')
+        st.warning(
+            "Resume only after reviewing open positions, stop-loss coverage, "
+            "daily P&L and the reason for the halt."
+        )
+        confirm_resume = st.checkbox(
+            "I have reviewed the Paper portfolio and explicitly want to resume new entries.",
+            key="wp_confirm_resume_paper_entries",
+        )
+        if st.button(
+            "Confirm and resume Paper entries",
+            type="primary",
+            disabled=not confirm_resume,
+            key="wp_resume_paper_entries",
+        ):
+            try:
+                set_paper_kill_switch(False, db_path=PAPER_DB_PATH)
+                st.success("Paper entry halt has been cleared.")
+                st.rerun()
+            except Exception as exc:
+                st.error(f"Could not resume Paper entries: {exc}")
+    else:
+        st.success("Emergency halt is OFF. Paper BUY entries may proceed only after all risk checks pass.")
+        halt_reason = st.text_input(
+            "Reason for emergency halt (optional)",
+            max_chars=250,
+            key="wp_paper_halt_reason",
+        )
+        if st.button(
+            "Activate emergency halt",
+            type="primary",
+            key="wp_halt_paper_entries",
+        ):
+            try:
+                set_paper_kill_switch(
+                    True,
+                    reason=halt_reason,
+                    db_path=PAPER_DB_PATH,
+                )
+                st.success("Emergency halt activated. New Paper BUY entries are blocked.")
+                st.rerun()
+            except Exception as exc:
+                st.error(f"Could not activate emergency halt: {exc}")
+
+    st.caption(
+        "The kill switch blocks new Paper BUY entries. It does not liquidate "
+        "positions or submit SELL orders. It has no effect on Live trading."
+    )
+
 def render_settings():
     page_header(
         "Settings",
@@ -812,15 +1008,7 @@ routes = {
             "Paper-only automation controls before live activation",
         ],
     ),
-    "Risk Management": lambda: render_planned(
-        "Risk Management",
-        "Capital allocation and deterministic trading safeguards.",
-        [
-            "Fixed and compounding capital modes",
-            "Risk per trade and daily loss limits",
-            "Exposure limits, stop-loss rules and emergency kill switch",
-        ],
-    ),
+    "Risk Management": render_risk_management,
     "Analytics": render_analytics,
     "Settings": render_settings,
 }
