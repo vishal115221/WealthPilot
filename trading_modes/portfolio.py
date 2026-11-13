@@ -171,6 +171,11 @@ def get_live_portfolio(snapshots):
     orders = datasets["orders"]["payload"]
     trades = datasets["trades"]["payload"]
 
+    if isinstance(archived_orders, list) and archived_orders:
+        orders = archived_orders
+    if isinstance(archived_trades, list) and archived_trades:
+        trades = archived_trades
+
     net_positions = (
         positions_payload.get("net", [])
         if isinstance(positions_payload, dict) else None
@@ -192,6 +197,7 @@ def get_live_portfolio(snapshots):
         "holdings": holdings if isinstance(holdings, list) else None,
         "orders": orders if isinstance(orders, list) else None,
         "trades": trades if isinstance(trades, list) else None,
+        "history_available": bool(orders or trades),
         "position_pnl": {
             "realized": _sum_numeric(net_positions, "realised"),
             "unrealized": _sum_numeric(net_positions, "unrealised"),
