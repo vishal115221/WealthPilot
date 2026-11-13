@@ -649,10 +649,10 @@ def render_markets():
         )
 
     with tab_intraday:
-        st.subheader("Zerodha Intraday Candles")
+        st.subheader("Intraday Candles")
         st.caption(
-            "Read-only NSE candle data from your Zerodha session. "
-            "This is historical candle retrieval, not a continuous live stream."
+            "Read-only NSE candle research. Zerodha is tried first, with Yahoo Finance as a fallback. "
+            "Neither source is presented as a continuous live trading feed."
         )
         nse_instruments = store.list_instruments(
             market="INDIA", exchange="NSE", segment="CASH", active_only=True,
@@ -728,7 +728,7 @@ def render_markets():
                             )
                         st.session_state["wp_intraday_candles"] = candles
                         st.session_state["wp_intraday_symbol"] = selected_instrument.symbol
-                        st.session_state["wp_intraday_interval"] = selected_interval
+                        st.session_state["wp_intraday_loaded_interval"] = selected_interval
                         st.session_state["wp_intraday_loaded_at"] = pd.Timestamp.now(tz="Asia/Kolkata")
                         st.session_state["wp_intraday_source"] = "Zerodha historical candles"
                     except Exception as zerodha_exc:
@@ -749,7 +749,7 @@ def render_markets():
                                 )
                             st.session_state["wp_intraday_candles"] = candles
                             st.session_state["wp_intraday_symbol"] = selected_instrument.symbol
-                            st.session_state["wp_intraday_interval"] = selected_interval
+                            st.session_state["wp_intraday_loaded_interval"] = selected_interval
                             st.session_state["wp_intraday_loaded_at"] = pd.Timestamp.now(tz="Asia/Kolkata")
                             st.session_state["wp_intraday_source"] = "Yahoo Finance (third-party)"
                             st.warning(
@@ -767,25 +767,9 @@ def render_markets():
                 if candles is not None and not candles.empty:
                     st.caption(
                         f'{st.session_state.get("wp_intraday_symbol")} · '
-                        f'{st.session_state.get("wp_intraday_interval")} · '
+                        f'{st.session_state.get("wp_intraday_loaded_interval", "—")} · '
                         f'{len(candles):,} candles · latest {candles.index[-1]} · '
                         f'Source: {st.session_state.get("wp_intraday_source", "Zerodha historical candles")}'
-                    )
-                    price_fig = go.Figure([go.Candlestick(
-                        x=candles.index,
-                        open=candles["Open"], high=candles["High"],
-                        low=candles["Low"], close=candles["Close"],
-                        name="Price",
-                    )])
-                    st.plotly_chart(
-                        plot_style(price_fig, 460), use_container_width=True,
-                    )
-                    volume_fig = go.Figure([go.Bar(
-                        x=candles.index, y=candles["Volume"], name="Volume",
-                    )])
-                    volume_fig.update_layout(title="Traded volume")
-                    st.plotly_chart(
-                        plot_style(volume_fig, 220), use_container_width=True,
                     )
                     enriched = add_intraday_indicators(candles)
                     try:
