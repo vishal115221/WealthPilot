@@ -775,16 +775,21 @@ def render_markets():
                     try:
                         setup = classify_intraday_setup(candles)
                         st.subheader("Intraday indicator snapshot")
-                        metric_cols = st.columns(5)
-                        metric_cols[0].metric("Research signal", setup["signal"].replace("_", " "))
-                        metric_cols[1].metric("VWAP", f'{setup["vwap"]:.2f}')
-                        metric_cols[2].metric("RSI (14)", f'{setup["rsi14"]:.1f}')
-                        metric_cols[3].metric("MACD histogram", f'{setup["macd_hist"]:.4f}')
-                        metric_cols[4].metric("Relative volume", f'{setup["relative_volume"]:.2f}x')
+                        signal_label = setup["signal"].replace("_SETUP", "").replace("_", " ")
+                        first_row = st.columns(3)
+                        first_row[0].metric("Research signal", signal_label)
+                        first_row[1].metric("VWAP", f'{setup["vwap"]:.2f}')
+                        first_row[2].metric("RSI (14)", f'{setup["rsi14"]:.1f}')
+                        second_row = st.columns(3)
+                        second_row[0].metric("MACD histogram", f'{setup["macd_hist"]:.4f}')
+                        second_row[1].metric("Relative volume", f'{setup["relative_volume"]:.2f}x')
+                        second_row[2].metric(
+                            "ATR (14)",
+                            f'{setup["atr14"]:.2f}' if setup["atr14"] is not None else "Warming up",
+                        )
                         st.caption(
                             f'Bullish checks: {setup["bullish_points"]}/5 · '
-                            f'Bearish checks: {setup["bearish_points"]}/5 · '
-                            f'ATR (14): {setup["atr14"] if setup["atr14"] is not None else "warming up"}'
+                            f'Bearish checks: {setup["bearish_points"]}/5'
                         )
                         st.info(setup["warning"])
                     except ValueError as exc:
