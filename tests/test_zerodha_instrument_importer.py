@@ -82,9 +82,12 @@ def test_parse_other_supported_nfo_contracts(source_type, segment, asset_class):
     row = nfo_option(
         instrument_type="FUT" if source_type == "FUT" else source_type,
         segment="NFO-FUT" if source_type == "FUT" else "NFO-OPT",
-        tradingsymbol="SBIN26DECFUT" if source_type == "FUT" else "SBIN26DEC1000CE",
+        tradingsymbol=(
+            "SBIN26DECFUT" if source_type == "FUT"
+            else "SBIN26DEC1000PE"
+        ),
         name="SBIN",
-        strike=1000.0 if source_type == "OPTSTK" else 0.0,
+        strike=1000.0 if source_type == "PE" else 0.0,
     )
     instrument = ZerodhaInstrumentImporter.parse_row(row)
 
