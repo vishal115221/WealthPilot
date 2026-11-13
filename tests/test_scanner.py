@@ -1,0 +1,58 @@
+import pandas as pd
+import pytest
+
+from scanner.scanner import score_latest_candle
+
+
+def _uptrend_frame(rows=90):
+    close = [100 + i * 0.8 for i in range(rows)]
+    return pd.DataFrame({
+        "Open": [value - 0.2 for value in close],
+        "High": [value + 0.6 for value in close],
+        "Low": [value - 0.5 for value in close],
+        "Close": close,
+        "Volume": [1000 + i * 2 for i in range(rows)],
+    }, index=pd.date_range("2026-01-01", periods=rows, freq="B"))
+
+
+def test_multifactor_scanner_returns_explainable_score():
+    result = score_latest_candle(_uptrend_frame(), "TEST")
+
+    assert result["symbol"] == "TEST"
+    assert 0 <= result["score"] <= 100
+    assert result["score_coverage"] == "100%"
+    assert result["signal"] in {
+        "BULLISH_SETUP", "BEARISH_SETUP", "NEUTRAL"
+    }
+    assert result["trend_score"] == 30
+    assert result["components"]["trend"]["max"] == 30
+    assert result["volume_score"] is not None
+
+
+def test_scanner_reports_missing_volume_and_normalizes_coverage():
+    frame = _uptrend_frame().drop(columns=["Volume"])
+    result = score_latest_candle(frame, "NO_VOLUME")
+
+    assert result["score_coverage"] == "80%"
+    assert result["volume_score"] is None
+    assert "VOLUME_DATA_UNAVAILABLE" in result["risk_flags"]
+
+
+def test_scanner_requires_sufficient_history():
+    with pytest.raises(ValueError, match="50 valid daily candles"):
+        score_latest_candle(_uptrend_frame(30), "SHORT_HISTORY")
+
+
+def test_scanner_rejects_missing_ohlc_columns():
+    with pytest.raises(ValueError, match="Missing required OHLC"):
+        score_latest_candle(
+            _uptrend_frame().drop(columns=["High"]),
+            "BAD_DATA",
+        )
+
+
+def test_scanner_identifies_overbought_momentum():
+    frame = _uptrend_frame()
+    result = score_latest_candle(frame, "HOT")
+
+    assert "RSI_OVERBOUGHT" in result["risk_flags"] or result["rsi14"] <= 70
