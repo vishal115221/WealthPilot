@@ -3,7 +3,7 @@ import pytest
 
 from paper_trading.ledger import initialize_ledger, get_account
 from paper_trading.execution import (
-    execute_paper_order,
+    _execute_paper_order,
     get_paper_positions,
     get_paper_orders,
     get_paper_trades,
@@ -18,7 +18,7 @@ def paper_db(tmp_path):
 
 
 def test_buy_order_deducts_cash_and_creates_position(paper_db):
-    result = execute_paper_order(
+    result = _execute_paper_order(
         "INFY", "NSE", "BUY", 10, 100,
         fee_rate=0,
         db_path=paper_db,
@@ -36,7 +36,7 @@ def test_buy_order_deducts_cash_and_creates_position(paper_db):
 
 
 def test_buy_fees_are_included_in_average_cost(paper_db):
-    execute_paper_order(
+    _execute_paper_order(
         "INFY", "NSE", "BUY", 10, 100,
         fee_rate=0.01,
         db_path=paper_db,
@@ -48,13 +48,13 @@ def test_buy_fees_are_included_in_average_cost(paper_db):
 
 
 def test_sell_order_updates_cash_and_realized_pnl(paper_db):
-    execute_paper_order(
+    _execute_paper_order(
         "INFY", "NSE", "BUY", 10, 100,
         fee_rate=0,
         db_path=paper_db,
     )
 
-    result = execute_paper_order(
+    result = _execute_paper_order(
         "INFY", "NSE", "SELL", 5, 120,
         fee_rate=0,
         db_path=paper_db,
@@ -70,13 +70,13 @@ def test_sell_order_updates_cash_and_realized_pnl(paper_db):
 
 
 def test_full_sell_closes_position(paper_db):
-    execute_paper_order(
+    _execute_paper_order(
         "TCS", "NSE", "BUY", 2, 100,
         fee_rate=0,
         db_path=paper_db,
     )
 
-    execute_paper_order(
+    _execute_paper_order(
         "TCS", "NSE", "SELL", 2, 110,
         fee_rate=0,
         db_path=paper_db,
@@ -86,13 +86,13 @@ def test_full_sell_closes_position(paper_db):
 
 
 def test_sell_fee_is_deducted_from_realized_pnl(paper_db):
-    execute_paper_order(
+    _execute_paper_order(
         "INFY", "NSE", "BUY", 10, 100,
         fee_rate=0,
         db_path=paper_db,
     )
 
-    result = execute_paper_order(
+    result = _execute_paper_order(
         "INFY", "NSE", "SELL", 10, 110,
         fee_rate=0.01,
         db_path=paper_db,
@@ -104,7 +104,7 @@ def test_sell_fee_is_deducted_from_realized_pnl(paper_db):
 
 def test_insufficient_cash_rejects_buy_without_changes(paper_db):
     with pytest.raises(ValueError, match="Insufficient paper trading cash"):
-        execute_paper_order(
+        _execute_paper_order(
             "INFY", "NSE", "BUY", 1000, 100,
             fee_rate=0,
             db_path=paper_db,
@@ -116,14 +116,14 @@ def test_insufficient_cash_rejects_buy_without_changes(paper_db):
 
 
 def test_cannot_sell_more_than_held(paper_db):
-    execute_paper_order(
+    _execute_paper_order(
         "INFY", "NSE", "BUY", 5, 100,
         fee_rate=0,
         db_path=paper_db,
     )
 
     with pytest.raises(ValueError, match="Insufficient holdings"):
-        execute_paper_order(
+        _execute_paper_order(
             "INFY", "NSE", "SELL", 6, 110,
             fee_rate=0,
             db_path=paper_db,
@@ -134,7 +134,7 @@ def test_cannot_sell_more_than_held(paper_db):
 
 def test_fractional_quantity_rejected_for_indian_equity(paper_db):
     with pytest.raises(ValueError, match="whole-share"):
-        execute_paper_order(
+        _execute_paper_order(
             "INFY", "NSE", "BUY", 1.5, 100,
             db_path=paper_db,
         )
@@ -142,14 +142,14 @@ def test_fractional_quantity_rejected_for_indian_equity(paper_db):
 
 def test_invalid_side_is_rejected(paper_db):
     with pytest.raises(ValueError, match="BUY or SELL"):
-        execute_paper_order(
+        _execute_paper_order(
             "INFY", "NSE", "HOLD", 1, 100,
             db_path=paper_db,
         )
 
 
 def test_order_and_trade_history_are_recorded(paper_db):
-    execute_paper_order(
+    _execute_paper_order(
         "INFY", "NSE", "BUY", 2, 100,
         fee_rate=0,
         db_path=paper_db,
@@ -168,20 +168,20 @@ def test_uninitialized_ledger_rejects_order(tmp_path):
     db_path = tmp_path / "uninitialized.db"
 
     with pytest.raises(RuntimeError, match="not initialized"):
-        execute_paper_order(
+        _execute_paper_order(
             "INFY", "NSE", "BUY", 1, 100,
             db_path=db_path,
         )
         
     
 def test_sell_trade_records_realized_profit_in_paise(paper_db):
-    execute_paper_order(
+    _execute_paper_order(
         "INFY", "NSE", "BUY", 10, 100,
         fee_rate=0,
         db_path=paper_db,
     )
 
-    execute_paper_order(
+    _execute_paper_order(
         "INFY", "NSE", "SELL", 5, 120,
         fee_rate=0,
         db_path=paper_db,
@@ -194,13 +194,13 @@ def test_sell_trade_records_realized_profit_in_paise(paper_db):
 
 
 def test_sell_trade_records_realized_loss_in_paise(paper_db):
-    execute_paper_order(
+    _execute_paper_order(
         "INFY", "NSE", "BUY", 10, 100,
         fee_rate=0,
         db_path=paper_db,
     )
 
-    execute_paper_order(
+    _execute_paper_order(
         "INFY", "NSE", "SELL", 5, 80,
         fee_rate=0,
         db_path=paper_db,
@@ -213,7 +213,7 @@ def test_sell_trade_records_realized_loss_in_paise(paper_db):
 
 
 def test_buy_trade_records_zero_realized_pnl(paper_db):
-    execute_paper_order(
+    _execute_paper_order(
         "INFY", "NSE", "BUY", 5, 100,
         fee_rate=0,
         db_path=paper_db,
