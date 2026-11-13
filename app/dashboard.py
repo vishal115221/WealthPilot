@@ -820,8 +820,28 @@ def render_markets():
                     if display_enriched.index.tz is not None:
                         display_enriched.index = display_enriched.index.tz_convert("Asia/Kolkata")
                     try:
+                        from scanner.multi_timeframe import build_multi_timeframe_summary
+                        multi_timeframe = build_multi_timeframe_summary(candles)
+                        st.subheader("Multi-timeframe research alignment")
+                        alignment_label = multi_timeframe["overall"].replace("_", " ")
+                        st.metric("Combined context", alignment_label)
+                        alignment_cols = st.columns(2)
+                        for column, (timeframe, timeframe_setup) in zip(
+                            alignment_cols, multi_timeframe["timeframes"].items()
+                        ):
+                            column.metric(
+                                f'{timeframe} signal',
+                                timeframe_setup["signal"].replace("_SETUP", "").replace("_", " "),
+                            )
+                            column.caption(
+                                f'Bullish {timeframe_setup["bullish_points"]}/5 · '
+                                f'Bearish {timeframe_setup["bearish_points"]}/5'
+                            )
+                        st.info(multi_timeframe["explanation"])
+                        st.caption(multi_timeframe["warning"])
+
                         setup = classify_intraday_setup(candles)
-                        st.subheader("Intraday indicator snapshot")
+                        st.subheader("5-minute indicator snapshot")
                         signal_label = setup["signal"].replace("_SETUP", "").replace("_", " ")
                         first_row = st.columns(3)
                         first_row[0].metric("Research signal", signal_label)
