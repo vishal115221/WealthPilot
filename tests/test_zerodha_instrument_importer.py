@@ -211,3 +211,121 @@ def test_nfo_option_requires_kite_option_segment():
         ZerodhaInstrumentImporter.parse_row(
             nfo_option(segment="NFO-FUT", instrument_type="CE")
         )
+
+
+
+def test_nse_snapshot_refresh_inserts_updates_and_deactivates_scoped_rows(tmp_path):
+    store = InstrumentStore(tmp_path / "instruments.db")
+    first = ZerodhaInstrumentImporter.refresh_rows(
+        [nse_equity(), nse_equity(
+            instrument_token=123, tradingsymbol="TCS", name="TCS"
+        )],
+        store,
+        exchange="NSE",
+    )
+    assert first.inserted_count == 2
+    assert first.updated_count == 0
+    assert first.deactivated_count == 0
+
+    second = ZerodhaInstrumentImporter.refresh_rows(
+        [nse_equity(instrument_token=999, tick_size=0.1)],
+        store,
+        exchange="NSE",
+    )
+
+    assert second.inserted_count == 0
+    assert second.updated_count == 1
+    assert second.deactivated_count == 1
+    infy = store.find("INDIA:NSE:CASH:INFY")
+    assert infy.instrument_id == "WP:INDIA:NSE:CASH:INFY:SPOT"
+    assert infy.provider_token == "999"
+    assert infy.tick_size == Decimal("0.1")
+    tcs = store.find("INDIA:NSE:CASH:TCS")
+    assert tcs.active is False
+
+
+def test_nse_snapshot_refresh_is_idempotent_and_audited(tmp_path):
+    store = InstrumentStore(tmp_path / "instruments.db")
+    rows = [nse_equity()]
+    first = ZerodhaInstrumentImporter.refresh_rows(rows, store, exchange="NSE")
+    second = ZerodhaInstrumentImporter.refresh_rows(rows, store, exchange="NSE")
+
+    assert first.inserted_count == 1
+    assert second.unchanged_count == 1
+    assert second.updated_count == 0
+    runs = store.list_refresh_runs()
+    assert len(runs) == 2
+    assert runs[0]["exchange"] == "NSE"
+    assert runs[0]["unchanged_count"] == 1
+
+
+def test_refresh_rejects_empty_snapshot_without_deactivating_existing(tmp_path):
+    store = InstrumentStore(tmp_path / "instruments.db")
+    store.save(ZerodhaInstrumentImporter.parse_row(nse_equity()))
+
+    with pytest.raises(ValueError, match="no supported instruments"):
+        ZerodhaInstrumentImporter.refresh_rows([], store, exchange="NSE")
+
+    assert store.find("INDIA:NSE:CASH:INFY").active is True
+    assert store.list_refresh_runs() == ()
+
+
+def test_refresh_aborts_on_unknown_row_inside_scope(tmp_path):
+    store = InstrumentStore(tmp_path / "instruments.db")
+    store.save(ZerodhaInstrumentImporter.parse_row(nse_equity()))
+
+    with pytest.raises(ValueError, match="unsupported row exists"):
+        ZerodhaInstrumentImporter.refresh_rows(
+            [
+                nse_equity(),
+                nse_equity(tradingsymbol="UNKNOWN", instrument_type="XX"),
+            ],
+            store,
+            exchange="NSE",
+        )
+
+    assert store.find("INDIA:NSE:CASH:INFY").active is True
+    assert store.list_refresh_runs() == ()
+
+
+def test_refresh_does_not_deactivate_other_exchange_or_segments(tmp_path):
+    store = InstrumentStore(tmp_path / "instruments.db")
+    store.save_many([
+        ZerodhaInstrumentImporter.parse_row(nse_equity()),
+        ZerodhaInstrumentImporter.parse_row(nfo_option()),
+    ])
+
+    ZerodhaInstrumentImporter.refresh_rows(
+        [nse_equity()], store, exchange="NSE"
+    )
+
+    assert store.find("INDIA:NFO:INDEX_OPTIONS:NIFTY26DEC25000CE:2026-12-29:25000:CALL").active
+    assert store.find("INDIA:NSE:CASH:INFY").active
+
+
+def test_refresh_rejects_unsupported_exchange(tmp_path):
+    with pytest.raises(ValueError, match="not supported"):
+        ZerodhaInstrumentImporter.refresh_rows(
+            [nse_equity()], InstrumentStore(tmp_path / "instruments.db"),
+            exchange="MCX",
+        )
+
+
+def test_fetch_and_refresh_uses_exchange_specific_kite_endpoint(tmp_path):
+    class FakeKite:
+        def __init__(self):
+            self.requested_exchange = None
+
+        def instruments(self, exchange=None):
+            self.requested_exchange = exchange
+            return [nse_equity()]
+
+    client = FakeKite()
+    store = InstrumentStore(tmp_path / "instruments.db")
+    report = ZerodhaInstrumentImporter.fetch_and_refresh(
+        client, store, exchange="NSE"
+    )
+
+    assert client.requested_exchange == "NSE"
+    assert report.inserted_count == 1
+    assert store.find("INDIA:NSE:CASH:INFY").active
