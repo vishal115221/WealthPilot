@@ -329,3 +329,61 @@ def test_fetch_and_refresh_uses_exchange_specific_kite_endpoint(tmp_path):
     assert client.requested_exchange == "NSE"
     assert report.inserted_count == 1
     assert store.find("INDIA:NSE:CASH:INFY").active
+
+
+def test_nfo_snapshot_refresh_reconciles_futures_and_options_together(tmp_path):
+    store = InstrumentStore(tmp_path / "instruments.db")
+    future = nfo_option(
+        instrument_type="FUT",
+        segment="NFO-FUT",
+        tradingsymbol="NIFTY26DECFUT",
+        name="NIFTY",
+        strike=0.0,
+    )
+    option_row = nfo_option()
+
+    first = ZerodhaInstrumentImporter.refresh_rows(
+        [future, option_row], store, exchange="NFO"
+    )
+    assert first.inserted_count == 2
+
+    second = ZerodhaInstrumentImporter.refresh_rows(
+        [future], store, exchange="NFO"
+    )
+    assert second.unchanged_count == 1
+    assert second.deactivated_count == 1
+    assert store.find("INDIA:NFO:INDEX_FUTURES:NIFTY26DECFUT:2026-12-29").active
+    assert not store.find(
+        "INDIA:NFO:INDEX_OPTIONS:NIFTY26DEC25000CE:2026-12-29:25000:CALL"
+    ).active
+
+
+def test_refresh_rejects_unsupported_row_in_nfo_refresh_scope(tmp_path):
+    store = InstrumentStore(tmp_path / "instruments.db")
+    future = nfo_option(
+        instrument_type="FUT",
+        segment="NFO-FUT",
+        tradingsymbol="NIFTY26DECFUT",
+        name="NIFTY",
+        strike=0.0,
+    )
+    store.save(ZerodhaInstrumentImporter.parse_row(future))
+
+    with pytest.raises(ValueError, match="unsupported row exists"):
+        ZerodhaInstrumentImporter.refresh_rows(
+            [
+                future,
+                nfo_option(
+                    instrument_type="XX",
+                    segment="NFO-OPT",
+                    tradingsymbol="UNKNOWN",
+                ),
+            ],
+            store,
+            exchange="NFO",
+        )
+
+    assert store.find(
+        "INDIA:NFO:INDEX_FUTURES:NIFTY26DECFUT:2026-12-29"
+    ).active
+    assert store.list_refresh_runs() == ()
