@@ -152,12 +152,13 @@ def _available_live_balance(margins):
         return None
 
 
-def get_live_portfolio(snapshots):
-    """Return only broker-sourced snapshots; never falls back to paper data.
+def get_live_portfolio(snapshots, archived_orders=None, archived_trades=None):
+    """Return broker-sourced live data and retained broker history.
 
-    Snapshot values are explicitly timestamped. If a sync failed after a
-    previous successful fetch, the last-good payload is returned with ERROR
-    status so the UI can show it as stale/last-known rather than current.
+    Archived history is preferred when present because the latest account
+    snapshot is replaced on every sync cycle. Snapshot payloads remain a
+    fallback for installations that have not populated the history archive.
+    This function never reads the paper ledger for Live data.
     """
     snapshots = snapshots if isinstance(snapshots, dict) else {}
     datasets = {
