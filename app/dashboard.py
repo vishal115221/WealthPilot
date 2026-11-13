@@ -24,6 +24,7 @@ try:
     from brokers.zerodha.snapshot_store import (
         DEFAULT_DB_PATH,
         get_all_snapshots,
+        initialize_database,
         get_worker_health,
         get_archived_live_orders,
         get_archived_live_trades,
@@ -275,7 +276,7 @@ def display_table(data, *, height=None):
         styled,
         use_container_width=True,
         hide_index=True,
-        height=height,
+        height=height if height is not None else "content",
     )
 
 
@@ -284,6 +285,10 @@ def read_local_account_state():
     if not MONITORING_AVAILABLE:
         return {}, None, "Zerodha monitoring modules are unavailable."
     try:
+        # Ensure a fresh local database has the archive and health tables
+        # before dashboard read paths query them. This is schema-only;
+        # it does not authenticate or call Zerodha.
+        initialize_database()
         return get_all_snapshots(), get_worker_health(), None
     except Exception as exc:
         return {}, None, str(exc)
@@ -448,10 +453,14 @@ def render_dashboard():
         st.error(error)
         return
     portfolio = get_live_portfolio(snapshots)
-    a, b, c, d, e = st.columns(5)
-    a.metric("Portfolio mode", "LIVE · READ ONLY")
+    # Use two rows instead of five narrow cards so long labels and currency
+    # values remain inside their containers at common desktop widths.
+    a, b, c = st.columns(3)
+    a.metric("Portfolio mode", "LIVE")
+    a.caption("Read-only · execution disabled")
     b.metric("Broker available balance", money(portfolio["available_balance"]))
     c.metric("Live position P&L", money(portfolio["position_pnl"]["total"]))
+    d, e = st.columns(2)
     d.metric("Live net positions", len(portfolio["positions"] or []))
     e.metric("Live broker orders", len(portfolio["orders"] or []))
 
@@ -601,7 +610,7 @@ def render_analytics():
         key="wp_eval_period",
     )
     cost_bps = c3.number_input(
-        "Estimated round-trip costs (bps)", min_value=0.0,
+        "Costs (bps)", min_value=0.0,
         max_value=500.0, value=20.0, step=5.0,
         help="Illustrative combined fees and slippage estimate. "
              "Not a broker/exchange tax calculation.",
