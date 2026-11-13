@@ -49,6 +49,7 @@ def test_capture_opening_baseline_without_positions(tmp_path):
 
     assert result["opening_equity"] == 50_000
     assert result["trading_day"] == "2026-11-13"
+    assert result["baseline_type"] == "OPENING"
     assert client.requested_instruments is None
 
 
@@ -74,16 +75,17 @@ def test_baseline_uses_cash_and_open_position_market_value(tmp_path):
 
     # Cash 49,000 + market value 1,100.
     assert result["opening_equity"] == 50_100
+    assert result["baseline_type"] == "OPENING"
 
 
-def test_late_baseline_capture_is_rejected(tmp_path):
+def test_baseline_capture_after_market_close_is_rejected(tmp_path):
     db_path = tmp_path / "paper.db"
     initialize_ledger(50_000, db_path)
 
-    with pytest.raises(RuntimeError, match="09:15 and 09:16"):
+    with pytest.raises(RuntimeError, match="09:15–15:30"):
         capture_opening_baseline(
             FakeKiteClient({}),
-            now=datetime(2026, 11, 13, 9, 20, tzinfo=IST),
+            now=datetime(2026, 11, 13, 15, 31, tzinfo=IST),
             db_path=db_path,
         )
 
@@ -174,6 +176,7 @@ def test_daily_pnl_calculates_equity_and_realized_component(tmp_path):
     assert result["daily_pnl"] == 50
     assert result["realized_pnl"] == 100
     assert result["unrealized_and_mark_to_market_pnl"] == -50
+    assert result["baseline_type"] == "OPENING"
 
 
 def test_weekend_baseline_is_rejected(tmp_path):
@@ -291,3 +294,109 @@ def test_nse_holiday_baseline_is_rejected(tmp_path):
             now=datetime(2026, 11, 10, 9, 15, 30, tzinfo=IST),
             db_path=db_path,
         )
+
+
+
+def test_delayed_baseline_is_captured_and_labelled_when_no_trades_exist(
+    tmp_path
+):
+    db_path = tmp_path / "paper.db"
+    initialize_ledger(50_000, db_path)
+
+    result = capture_opening_baseline(
+        FakeKiteClient({}),
+        now=datetime(2026, 11, 13, 10, 0, tzinfo=IST),
+        db_path=db_path,
+    )
+
+    assert result["baseline_type"] == "DELAYED"
+    assert result["baseline_at"] == "2026-11-13 04:30:00"
+    assert result["opening_equity"] == 50_000
+
+    pnl = update_daily_pnl(
+        FakeKiteClient({}),
+        now=datetime(2026, 11, 13, 10, 1, tzinfo=IST),
+        db_path=db_path,
+    )
+    assert pnl["baseline_type"] == "DELAYED"
+
+
+def test_delayed_baseline_is_rejected_if_a_trade_already_occurred(
+    tmp_path
+):
+    db_path = tmp_path / "paper.db"
+    initialize_ledger(50_000, db_path)
+    _execute_paper_order(
+        "INFY", "NSE", "BUY", 1, 100,
+        fee_rate=0,
+        db_path=db_path,
+    )
+
+    # 09:20 IST is 03:50 UTC, before the 10:00 IST delayed snapshot.
+    with sqlite3.connect(db_path) as connection:
+        connection.execute("""
+            UPDATE paper_trades
+            SET executed_at = '2026-11-13 03:50:00'
+        """)
+
+    with pytest.raises(RuntimeError, match="trades already occurred"):
+        capture_opening_baseline(
+            FakeKiteClient({}),
+            now=datetime(2026, 11, 13, 10, 0, tzinfo=IST),
+            db_path=db_path,
+        )
+
+    with sqlite3.connect(db_path) as connection:
+        count = connection.execute("""
+            SELECT COUNT(*)
+            FROM paper_daily_pnl
+            WHERE trading_day = '2026-11-13'
+        """).fetchone()[0]
+
+    assert count == 0
+
+
+def test_delayed_baseline_rejects_trade_after_quote_snapshot_race(
+    tmp_path, monkeypatch
+):
+    db_path = tmp_path / "paper.db"
+    initialize_ledger(50_000, db_path)
+
+    original_calculation = daily_pnl_tracker._portfolio_equity_paise
+
+    def add_trade_after_quotes(client, positions, available_cash, now):
+        equity = original_calculation(client, positions, available_cash, now)
+        with sqlite3.connect(db_path) as connection:
+            connection.execute("""
+                INSERT INTO paper_trades (
+                    symbol, exchange, side, quantity, price_paise,
+                    fees_paise, realized_pnl_paise, executed_at
+                )
+                VALUES (
+                    'INFY', 'NSE', 'BUY', 1, 10000,
+                    0, 0, '2026-11-13 04:29:59'
+                )
+            """)
+        return equity
+
+    monkeypatch.setattr(
+        daily_pnl_tracker,
+        "_portfolio_equity_paise",
+        add_trade_after_quotes,
+    )
+
+    with pytest.raises(RuntimeError, match="trades already occurred"):
+        capture_opening_baseline(
+            FakeKiteClient({}),
+            now=datetime(2026, 11, 13, 10, 0, tzinfo=IST),
+            db_path=db_path,
+        )
+
+    with sqlite3.connect(db_path) as connection:
+        count = connection.execute("""
+            SELECT COUNT(*)
+            FROM paper_daily_pnl
+            WHERE trading_day = '2026-11-13'
+        """).fetchone()[0]
+
+    assert count == 0
