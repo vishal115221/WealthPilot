@@ -16,6 +16,7 @@ from paper_trading.ledger import (
 )
 from paper_trading.execution import get_paper_positions
 from data.zerodha_quote_service import fetch_paper_position_quotes
+from data.market_calendar import is_trading_day
 
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -35,10 +36,18 @@ def _market_time(now=None):
 
 
 def _trading_day(now):
-    if now.weekday() >= 5:
+    trading_date = now.date()
+
+    if trading_date.weekday() >= 5:
         raise ValueError("NSE is closed on weekends.")
 
-    return now.date().isoformat()
+    if not is_trading_day("NSE", trading_date):
+        raise ValueError(
+            f"NSE is closed on {trading_date.isoformat()} according to its "
+            "exchange calendar."
+        )
+
+    return trading_date.isoformat()
 
 
 def _utc_sql_timestamp(value):
