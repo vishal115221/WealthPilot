@@ -7,6 +7,7 @@ import pytest
 
 from paper_trading.ledger import initialize_ledger
 from paper_trading.execution import _execute_paper_order
+import paper_trading.daily_pnl_tracker as daily_pnl_tracker
 from paper_trading.daily_pnl_tracker import (
     capture_opening_baseline,
     update_daily_pnl,
@@ -185,3 +186,95 @@ def test_weekend_baseline_is_rejected(tmp_path):
             now=datetime(2026, 11, 14, 9, 15, 30, tzinfo=IST),
             db_path=db_path,
         )
+
+
+
+def test_baseline_rejects_cash_change_during_quote_fetch(
+    tmp_path, monkeypatch
+):
+    db_path = tmp_path / "paper.db"
+    initialize_ledger(50_000, db_path)
+
+    original_calculation = daily_pnl_tracker._portfolio_equity_paise
+
+    def change_cash_after_quotes(client, positions, available_cash, now):
+        equity = original_calculation(client, positions, available_cash, now)
+        with sqlite3.connect(db_path) as connection:
+            connection.execute("""
+                UPDATE paper_account
+                SET available_cash_paise = available_cash_paise - 100
+                WHERE id = 1
+            """)
+        return equity
+
+    monkeypatch.setattr(
+        daily_pnl_tracker,
+        "_portfolio_equity_paise",
+        change_cash_after_quotes,
+    )
+
+    with pytest.raises(RuntimeError, match="account changed"):
+        capture_opening_baseline(
+            FakeKiteClient({}),
+            now=datetime(2026, 11, 13, 9, 15, 30, tzinfo=IST),
+            db_path=db_path,
+        )
+
+    with sqlite3.connect(db_path) as connection:
+        count = connection.execute("""
+            SELECT COUNT(*)
+            FROM paper_daily_pnl
+            WHERE trading_day = '2026-11-13'
+        """).fetchone()[0]
+
+    assert count == 0
+
+
+def test_baseline_rejects_position_change_during_quote_fetch(
+    tmp_path, monkeypatch
+):
+    db_path = tmp_path / "paper.db"
+    initialize_ledger(50_000, db_path)
+    _execute_paper_order(
+        "INFY", "NSE", "BUY", 10, 100,
+        fee_rate=0,
+        db_path=db_path,
+    )
+
+    original_calculation = daily_pnl_tracker._portfolio_equity_paise
+
+    def change_position_after_quotes(client, positions, available_cash, now):
+        equity = original_calculation(client, positions, available_cash, now)
+        with sqlite3.connect(db_path) as connection:
+            connection.execute("""
+                UPDATE paper_positions
+                SET quantity = quantity + 1
+                WHERE symbol = 'INFY' AND exchange = 'NSE'
+            """)
+        return equity
+
+    monkeypatch.setattr(
+        daily_pnl_tracker,
+        "_portfolio_equity_paise",
+        change_position_after_quotes,
+    )
+
+    client = FakeKiteClient({
+        "NSE:INFY": make_quote(110, "2026-11-13 09:15:20"),
+    })
+
+    with pytest.raises(RuntimeError, match="account changed"):
+        capture_opening_baseline(
+            client,
+            now=datetime(2026, 11, 13, 9, 15, 30, tzinfo=IST),
+            db_path=db_path,
+        )
+
+    with sqlite3.connect(db_path) as connection:
+        count = connection.execute("""
+            SELECT COUNT(*)
+            FROM paper_daily_pnl
+            WHERE trading_day = '2026-11-13'
+        """).fetchone()[0]
+
+    assert count == 0
