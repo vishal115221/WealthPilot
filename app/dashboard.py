@@ -694,6 +694,9 @@ def render_markets():
                     disabled=lookback > interval_limits[selected_interval],
                 ):
                     selected_instrument = instrument_by_label[selected_label]
+                    # Never leave an older symbol's candles visible after a failed refresh.
+                    st.session_state.pop("wp_intraday_candles", None)
+                    st.session_state.pop("wp_intraday_source", None)
                     try:
                         from brokers.zerodha.client import get_authenticated_client
                         with st.spinner(
@@ -709,6 +712,7 @@ def render_markets():
                         st.session_state["wp_intraday_symbol"] = selected_instrument.symbol
                         st.session_state["wp_intraday_interval"] = selected_interval
                         st.session_state["wp_intraday_loaded_at"] = pd.Timestamp.now(tz="Asia/Kolkata")
+                        st.session_state["wp_intraday_source"] = "Zerodha historical candles"
                     except Exception as zerodha_exc:
                         try:
                             from data.yahoo_intraday import fetch_yahoo_intraday_candles
