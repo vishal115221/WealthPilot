@@ -278,3 +278,41 @@ def test_entry_quote_tolerance_cannot_exceed_five_percent(paper_db):
         )
 
     assert get_paper_positions(paper_db) == []
+
+
+
+def test_safe_execution_persists_position_stop_loss(paper_db):
+    result = execute_order(paper_db, quantity=10)
+    position = get_paper_positions(paper_db)[0]
+
+    assert result["stop_price"] == 95
+    assert position["stop_price"] == 95
+
+
+def test_emergency_kill_switch_blocks_new_safe_buy(paper_db):
+    from paper_trading.ledger import set_paper_kill_switch
+
+    set_paper_kill_switch(True, "Emergency pause", paper_db)
+
+    with pytest.raises(RuntimeError, match="emergency kill switch"):
+        execute_order(paper_db, quantity=1)
+
+    assert get_paper_positions(paper_db) == []
+    assert get_account(paper_db)["available_cash"] == 50_000
+
+
+def test_legacy_position_without_stop_blocks_add_until_configured(paper_db):
+    from paper_trading.execution import _execute_paper_order
+    from paper_trading.ledger import set_position_stop_loss
+
+    _execute_paper_order(
+        "INFY", "NSE", "BUY", 2, 100,
+        fee_rate=0, db_path=paper_db,
+    )
+
+    with pytest.raises(RuntimeError, match="no saved stop-loss"):
+        execute_order(paper_db, quantity=1)
+
+    set_position_stop_loss("INFY", "NSE", 95, paper_db)
+    result = execute_order(paper_db, quantity=1)
+    assert result["status"] == "FILLED"
