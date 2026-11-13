@@ -366,31 +366,71 @@ with st.sidebar:
 
 
 def render_dashboard():
+    if selected_mode == "PAPER":
+        page_header(
+            "Paper Trading Overview",
+            "Simulated account performance. Broker balances and live orders are not shown.",
+        )
+        portfolio = get_paper_portfolio()
+        if not portfolio["available"]:
+            st.info(portfolio["reason"])
+            st.metric("Configured paper starting capital", money(settings.initial_capital_inr))
+            return
+
+        account = portfolio["account"]
+        a, b, c, d, e = st.columns(5)
+        a.metric("Portfolio mode", "PAPER")
+        b.metric("Available cash", money(account["available_cash"]))
+        c.metric("Lifetime realised P&L", money(account["realized_pnl"]))
+        d.metric("Open positions", len(portfolio["positions"]))
+        e.metric("Paper orders", len(portfolio["orders"]))
+
+        daily = portfolio["daily_pnl"]
+        if daily:
+            st.subheader("Paper daily performance")
+            p1, p2, p3 = st.columns(3)
+            p1.metric("Opening equity", money(daily["opening_equity"]))
+            p2.metric("Realised today", money(daily["realized_pnl"]))
+            p3.metric(
+                "Daily mark-to-market component",
+                money(daily["daily_mark_to_market_pnl"]),
+            )
+            st.caption(
+                f'Baseline: {daily["baseline_type"] or "UNKNOWN"} · '
+                f'{daily["baseline_at"] or "Timestamp unavailable"} · '
+                f'Trading day: {daily["trading_day"]}'
+            )
+        else:
+            st.info("Today's paper P&L is unavailable until a valid daily baseline is recorded.")
+
+        st.subheader("Open paper positions")
+        display_table(portfolio["positions"])
+        st.caption("All figures on this page come from the paper ledger only.")
+        return
+
     page_header(
-        "Overview",
-        "Your WealthPilot research workspace and Zerodha account monitor.",
+        "Live Account Overview",
+        "Read-only Zerodha account snapshots. Live order execution remains disabled.",
     )
     snapshots, health, error = read_local_account_state()
-
+    if error:
+        st.error(error)
+        return
+    portfolio = get_live_portfolio(snapshots)
     a, b, c, d, e = st.columns(5)
-    a.metric("Selected portfolio", selected_mode)
-    if selected_mode == "PAPER":
-        paper_view = get_paper_portfolio()
-        paper_account = paper_view.get("account") or {}
-        b.metric("Paper available cash", money(paper_account.get("available_cash")))
-        c.metric("Lifetime realised P&L", money(paper_account.get("realized_pnl")))
-    else:
-        live_view = get_live_portfolio(snapshots)
-        b.metric("Live available balance", money(live_view.get("available_balance")))
-        c.metric("Live position P&L", money(live_view["position_pnl"]["total"]))
-    d.metric("Broker datasets", f"{len(snapshots)} / 6")
-    e.metric("Worker status", (health or {}).get("status", "NO DATA"))
-    e.caption("Worker failures: " + str((health or {}).get("consecutive_failures", "—")))
+    a.metric("Portfolio mode", "LIVE · READ ONLY")
+    b.metric("Broker available balance", money(portfolio["available_balance"]))
+    c.metric("Live position P&L", money(portfolio["position_pnl"]["total"]))
+    d.metric("Live net positions", len(portfolio["positions"] or []))
+    e.metric("Live broker orders", len(portfolio["orders"] or []))
+
+    if not portfolio["available"]:
+        st.warning(portfolio["reason"])
+        st.caption("No paper data is substituted for missing live broker data.")
+        return
 
     st.subheader("Zerodha synchronisation")
-    if error:
-        st.warning(error)
-    elif not health:
+    if not health:
         st.info("No worker-health record found. Start the background sync worker.")
     else:
         status = health.get("status", "UNKNOWN")
@@ -408,23 +448,10 @@ def render_dashboard():
     if rows:
         display_table(rows)
     else:
-        st.info("No account snapshots available. Start the Zerodha sync worker.")
+        st.info("No successful broker snapshots are available.")
 
-    if snapshots and selected_mode == "LIVE":
-        st.subheader("Live broker snapshot preview")
-        dataset = st.selectbox(
-            "Dataset",
-            sorted(snapshots),
-            key="overview_snapshot_dataset",
-        )
-        payload = snapshots[dataset].get("payload")
-        if isinstance(payload, list):
-            display_table(payload)
-        elif isinstance(payload, dict):
-            st.json(payload, expanded=False)
-        else:
-            st.write(payload)
-    st.caption("This page reads SQLite snapshots only; it does not call Zerodha on every dashboard refresh.")
+    st.caption("Live overview uses read-only broker snapshots and never reads paper account balances.")
+
 
 
 def render_markets():
