@@ -552,12 +552,21 @@ def render_scanner():
             frame["signal"] = frame["signal"].replace({
                 "BULLISH_SETUP": "BULLISH",
                 "BEARISH_SETUP": "BEARISH",
-                "NO_CLEAR_SETUP": "NEUTRAL",
+                "NEUTRAL": "NEUTRAL",
                 "DATA_ERROR": "DATA ERROR",
             })
+        visible_columns = [
+            "symbol", "date", "close", "score", "score_coverage",
+            "signal", "rsi14", "macd_hist", "relative_volume",
+            "risk_flags", "trend_score", "momentum_score",
+            "volume_score", "price_action_score", "error",
+        ]
+        frame = frame[[name for name in visible_columns if name in frame.columns]]
         display_table(frame)
         st.caption(
-            "Scanner output is research information, not an order or guaranteed recommendation."
+            "Score combines trend (30), momentum (25), volume (20) and "
+            "price action (25). Coverage shows which inputs were available. "
+            "Signals are research information, not orders or guaranteed recommendations."
         )
     else:
         st.info("Run the scanner to see technical research results.")
