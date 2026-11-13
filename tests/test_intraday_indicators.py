@@ -80,3 +80,13 @@ def test_intraday_vwap_session_reset_uses_ist_calendar_date():
         first.iloc[0]["High"] + first.iloc[0]["Low"] + first.iloc[0]["Close"]
     ) / 3
     assert result.iloc[0]["VWAP"] == pytest.approx(expected)
+
+
+
+def test_intraday_provider_timestamps_are_utc_but_display_can_use_ist():
+    frame = make_candles(5)
+    result = add_intraday_indicators(frame)
+    assert str(result.index.tz) == "UTC"
+    display_index = result.index.tz_convert("Asia/Kolkata")
+    assert display_index[0].hour == 9
+    assert display_index[0].minute == 15
