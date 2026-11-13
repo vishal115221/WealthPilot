@@ -1,0 +1,62 @@
+import pandas as pd
+import pytest
+
+from scanner.multi_timeframe import (
+    build_multi_timeframe_summary,
+    resample_intraday_candles,
+)
+
+
+def make_frame(days=2, bars_per_day=75):
+    frames = []
+    for day in range(days):
+        index = pd.date_range(
+            f"2026-11-{12 + day} 03:45",
+            periods=bars_per_day,
+            freq="5min",
+            tz="UTC",
+        )
+        close = [100 + i * 0.1 + day for i in range(bars_per_day)]
+        frames.append(pd.DataFrame({
+            "Open": [v - 0.05 for v in close],
+            "High": [v + 0.2 for v in close],
+            "Low": [v - 0.2 for v in close],
+            "Close": close,
+            "Volume": [1000 + i for i in range(bars_per_day)],
+        }, index=index))
+    return pd.concat(frames)
+
+
+def test_resample_creates_complete_15_minute_bars_per_session():
+    result = resample_intraday_candles(make_frame(days=1, bars_per_day=75))
+    assert len(result) == 25
+    assert str(result.index.tz) == "UTC"
+    assert result.index[0].tz_convert("Asia/Kolkata").strftime("%H:%M") == "09:15"
+
+
+def test_resample_does_not_create_bars_across_sessions():
+    result = resample_intraday_candles(make_frame(days=2, bars_per_day=75))
+    local_dates = result.index.tz_convert("Asia/Kolkata").date
+    assert len(result) == 50
+    assert len(set(local_dates)) == 2
+
+
+def test_resample_discards_incomplete_last_15_minute_bar():
+    frame = make_frame(days=1, bars_per_day=74)
+    result = resample_intraday_candles(frame)
+    assert len(result) == 24
+
+
+def test_multi_timeframe_summary_reports_both_timeframes():
+    result = build_multi_timeframe_summary(make_frame(days=2))
+    assert set(result["timeframes"]) == {"5-minute", "15-minute"}
+    assert result["overall"] in {
+        "BULLISH_ALIGNMENT", "BEARISH_ALIGNMENT",
+        "MIXED_OR_UNCONFIRMED", "TIMEFRAME_CONFLICT",
+    }
+    assert "not a probability" in result["warning"]
+
+
+def test_resample_rejects_unsupported_interval():
+    with pytest.raises(ValueError, match="Only 5-minute"):
+        resample_intraday_candles(make_frame(), interval="30min")
