@@ -26,6 +26,10 @@ def test_evaluation_uses_next_session_open_and_deducts_costs():
     )
     first = result["events"].iloc[0]
     assert first["entry_date"] > first["signal_date"]
+    expected_exit_date = prices.index[
+        prices.index.get_loc(first["entry_date"]) + 5
+    ]
+    assert first["exit_date"] == expected_exit_date
     assert first["entry_price"] == pytest.approx(
         prices.loc[first["entry_date"], "Open"]
     )
@@ -56,3 +60,9 @@ def test_evaluation_rejects_invalid_inputs():
         evaluate_scanner_history(_prices(), horizons=(5,), round_trip_cost_bps=-1)
     with pytest.raises(ValueError, match="positive integers"):
         evaluate_scanner_history(_prices(), horizons=(0,))
+
+
+def test_overlapping_score_band_events_do_not_claim_portfolio_drawdown():
+    result = evaluate_scanner_history(_prices(), horizons=(5,))
+    assert "max_drawdown_pct" not in result["score_bands"].columns
+    assert "trade_sequence_drawdown_pct" in result["threshold_simulation"].columns
