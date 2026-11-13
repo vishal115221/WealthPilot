@@ -264,6 +264,9 @@ def archive_live_trades(records, db_path=DEFAULT_DB_PATH):
 def _get_archived_records(table, db_path=DEFAULT_DB_PATH):
     if table not in {"live_orders", "live_trades"}:
         raise ValueError("Unsupported broker history table.")
+    # Older local databases may predate retained live-history tables.
+    # Create missing tables idempotently before attempting a history read.
+    initialize_database(db_path)
     with get_connection(db_path) as connection:
         rows = connection.execute(
             f"SELECT payload_json FROM {table} ORDER BY first_seen_at DESC, broker_id DESC"
