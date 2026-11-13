@@ -53,20 +53,22 @@ def _max_drawdown(returns: list[float]) -> float:
     return worst * 100.0
 
 
-def _summary(returns: list[float]) -> dict:
+def _summary(returns: list[float], *, include_sequence_drawdown: bool = False) -> dict:
     if not returns:
-        return {
+        result = {
             "trades": 0,
             "win_rate_pct": None,
             "average_return_pct": None,
             "median_return_pct": None,
             "average_win_pct": None,
             "average_loss_pct": None,
-            "max_drawdown_pct": None,
         }
+        if include_sequence_drawdown:
+            result["trade_sequence_drawdown_pct"] = None
+        return result
     winners = [value for value in returns if value > 0]
     losers = [value for value in returns if value < 0]
-    return {
+    result = {
         "trades": len(returns),
         "win_rate_pct": round(len(winners) / len(returns) * 100, 2),
         "average_return_pct": round(sum(returns) / len(returns), 3),
@@ -77,8 +79,12 @@ def _summary(returns: list[float]) -> dict:
         "average_loss_pct": (
             round(sum(losers) / len(losers), 3) if losers else 0.0
         ),
-        "max_drawdown_pct": round(_max_drawdown(returns), 3),
     }
+    if include_sequence_drawdown:
+        result["trade_sequence_drawdown_pct"] = round(
+            _max_drawdown(returns), 3
+        )
+    return result
 
 
 def evaluate_scanner_history(
@@ -127,7 +133,7 @@ def evaluate_scanner_history(
 
     cost_pct = round_trip_cost_bps / 100.0
     events = []
-    for signal_index in range(49, len(frame) - max_horizon):
+    for signal_index in range(49, len(frame) - max_horizon - 1):
         history = frame.iloc[: signal_index + 1]
         try:
             scored = score_latest_candle(history, symbol)
@@ -147,7 +153,9 @@ def evaluate_scanner_history(
                 benchmark_entry = float(benchmark_row["Open"])
 
         for horizon in horizons:
-            exit_index = signal_index + horizon
+            # Entry is the next session's open; hold for the requested
+            # number of complete sessions, then exit at that session's close.
+            exit_index = entry_index + horizon
             exit_date = frame.index[exit_index]
             exit_price = float(frame["Close"].iloc[exit_index])
             gross = (exit_price / entry_price - 1.0) * 100.0
@@ -188,6 +196,8 @@ def evaluate_scanner_history(
             selected = horizon_events[
                 horizon_events["score"].between(lower, upper)
             ]
+            # These event observations overlap, so no portfolio drawdown
+            # is meaningful for a score band.
             summary = _summary(selected["net_return_pct"].tolist())
             benchmark_values = selected["benchmark_return_pct"].dropna()
             band_rows.append({
@@ -224,7 +234,7 @@ def evaluate_scanner_history(
         simulation_rows.append({
             "horizon_days": horizon,
             "minimum_score": minimum_score,
-            **_summary(returns),
+            **_summary(returns, include_sequence_drawdown=True),
             "average_benchmark_return_pct": (
                 round(sum(bench_returns) / len(bench_returns), 3)
                 if bench_returns else None
@@ -243,9 +253,13 @@ def evaluate_scanner_history(
         "threshold_simulation": pd.DataFrame(simulation_rows),
         "events": event_frame,
         "methodology": (
-            "Signal at candle close; entry at next session open; exit at "
-            "horizon close. Event-study score bands may overlap. Threshold "
-            "simulation accepts only non-overlapping trades per symbol. "
-            "Net return subtracts the configured round-trip cost estimate."
+            "Signal at candle close; entry at next session open; exit at the "
+            "close after the full requested number of holding sessions. "
+            "Event-study score bands may overlap and therefore omit drawdown. "
+            "Threshold "
+            "simulation accepts only non-overlapping trades per symbol. Its "
+            "trade-sequence drawdown assumes sequential full-capital compounding "
+            "and is not a position-sized portfolio drawdown. Net return "
+            "subtracts the configured round-trip cost estimate."
         ),
     }
