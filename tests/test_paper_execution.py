@@ -1,6 +1,8 @@
 
 import pytest
 
+import paper_trading.execution as execution_module
+
 from paper_trading.ledger import initialize_ledger, get_account
 from paper_trading.execution import (
     _execute_paper_order,
@@ -224,3 +226,9 @@ def test_buy_trade_records_zero_realized_pnl(paper_db):
     assert trade["side"] == "BUY"
     assert trade["realized_pnl_paise"] == 0
     
+
+
+
+def test_public_execution_bypassing_safe_wrapper_is_not_exposed():
+    assert not hasattr(execution_module, "execute_paper_order")
+    assert callable(execution_module._execute_paper_order)
