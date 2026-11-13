@@ -768,10 +768,14 @@ def render_markets():
                     st.caption(
                         f'{st.session_state.get("wp_intraday_symbol")} · '
                         f'{st.session_state.get("wp_intraday_loaded_interval", "—")} · '
-                        f'{len(candles):,} candles · latest {candles.index[-1]} · '
+                        f'{len(candles):,} candles · latest '
+                        f'{candles.index[-1].tz_convert("Asia/Kolkata").strftime("%d %b %Y %H:%M IST") if candles.index.tz is not None else candles.index[-1]} · '
                         f'Source: {st.session_state.get("wp_intraday_source", "Zerodha historical candles")}'
                     )
                     enriched = add_intraday_indicators(candles)
+                    display_enriched = enriched.copy()
+                    if display_enriched.index.tz is not None:
+                        display_enriched.index = display_enriched.index.tz_convert("Asia/Kolkata")
                     try:
                         setup = classify_intraday_setup(candles)
                         st.subheader("Intraday indicator snapshot")
@@ -797,26 +801,26 @@ def render_markets():
 
                     price_fig = go.Figure()
                     price_fig.add_trace(go.Candlestick(
-                        x=enriched.index,
+                        x=display_enriched.index,
                         open=enriched["Open"], high=enriched["High"],
                         low=enriched["Low"], close=enriched["Close"],
                         name="Price",
                     ))
                     price_fig.add_trace(go.Scatter(
-                        x=enriched.index, y=enriched["VWAP"],
+                        x=display_enriched.index, y=display_enriched["VWAP"],
                         name="Session VWAP", mode="lines",
                     ))
                     st.plotly_chart(
                         plot_style(price_fig, 460), use_container_width=True,
                     )
                     volume_fig = go.Figure([go.Bar(
-                        x=enriched.index, y=enriched["Volume"], name="Volume",
+                        x=display_enriched.index, y=display_enriched["Volume"], name="Volume",
                     )])
                     volume_fig.update_layout(title="Traded volume")
                     st.plotly_chart(
                         plot_style(volume_fig, 220), use_container_width=True,
                     )
-                    display_table(enriched.tail(20).reset_index())
+                    display_table(display_enriched.tail(20).reset_index())
                 else:
                     st.info(
                         "Choose an NSE instrument, interval and lookback, then load candles. "
