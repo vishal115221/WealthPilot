@@ -79,8 +79,9 @@ def _from_row(row):
 class InstrumentStore:
     """Store instrument definitions durably without enabling trading.
 
-    Duplicate identities are rejected. Updates are explicit through
-    `update_instrument`; bulk imports can use `save_many`, which is atomic.
+    Duplicate identities are rejected by insert operations. Snapshot
+    reconciliation is explicit, scoped and atomic: it upserts contracts in
+    the selected scope and deactivates only contracts absent from that scope.
     """
 
     def __init__(self, db_path=DEFAULT_DB_PATH):
@@ -123,6 +124,23 @@ class InstrumentStore:
                 CREATE INDEX IF NOT EXISTS idx_instruments_symbol
                 ON instruments (symbol, exchange)
             """)
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS instrument_refresh_runs (
+                    run_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    source TEXT NOT NULL,
+                    market TEXT NOT NULL,
+                    exchange TEXT NOT NULL,
+                    segments TEXT NOT NULL,
+                    received_count INTEGER NOT NULL,
+                    imported_count INTEGER NOT NULL,
+                    inserted_count INTEGER NOT NULL,
+                    updated_count INTEGER NOT NULL,
+                    unchanged_count INTEGER NOT NULL,
+                    deactivated_count INTEGER NOT NULL,
+                    skipped_count INTEGER NOT NULL,
+                    completed_at TEXT NOT NULL
+                )
+            """)
 
     def save(self, instrument: Instrument) -> Instrument:
         self.save_many([instrument])
@@ -159,6 +177,159 @@ class InstrumentStore:
                 """,
                 [(*_to_record(item), now, now) for item in batch],
             )
+
+    def reconcile_snapshot(
+        self,
+        instruments,
+        *,
+        market,
+        exchange,
+        segments,
+        source,
+        received_count,
+        skipped_count=0,
+    ):
+        """Atomically reconcile a complete, non-empty instrument snapshot.
+
+        Existing rows are matched by canonical contract key. Their internal
+        instrument_id and created_at are preserved while provider metadata and
+        contract specifications are refreshed. Missing rows are deactivated
+        only inside the explicitly supplied market/exchange/segment scope.
+        """
+        batch = list(instruments)
+        if not batch:
+            raise ValueError("Refusing to reconcile an empty instrument snapshot.")
+        if any(not isinstance(item, Instrument) for item in batch):
+            raise TypeError("Only validated Instrument objects can be reconciled.")
+
+        market_value = market.value if hasattr(market, "value") else str(market).upper()
+        exchange_value = str(exchange).strip().upper()
+        segment_values = tuple(sorted({
+            str(item.value if hasattr(item, "value") else item).strip().upper()
+            for item in segments
+        }))
+        if not market_value or not exchange_value or not segment_values:
+            raise ValueError("Snapshot market, exchange and segments are required.")
+        if not source or not str(source).strip():
+            raise ValueError("Snapshot source is required.")
+        if isinstance(received_count, bool) or received_count < len(batch):
+            raise ValueError("received_count cannot be less than imported instruments.")
+        if isinstance(skipped_count, bool) or skipped_count < 0:
+            raise ValueError("skipped_count cannot be negative.")
+
+        ids = [item.instrument_id for item in batch]
+        keys = [item.canonical_key for item in batch]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Snapshot contains duplicate instrument_id values.")
+        if len(keys) != len(set(keys)):
+            raise ValueError("Snapshot contains duplicate instrument contracts.")
+        for item in batch:
+            if (
+                item.market.value != market_value
+                or item.exchange.upper() != exchange_value
+                or item.segment.upper() not in segment_values
+            ):
+                raise ValueError(
+                    "Snapshot contains an instrument outside its declared scope."
+                )
+
+        now = datetime.now(timezone.utc).isoformat()
+        inserted = updated = unchanged = deactivated = 0
+        segment_placeholders = ",".join("?" for _ in segment_values)
+
+        with _connect(self.db_path) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute("""
+                CREATE TEMP TABLE incoming_instrument_keys (
+                    canonical_key TEXT PRIMARY KEY
+                )
+            """)
+            connection.executemany(
+                "INSERT INTO incoming_instrument_keys (canonical_key) VALUES (?)",
+                [(key,) for key in keys],
+            )
+
+            for instrument in batch:
+                record = _to_record(instrument)
+                existing = connection.execute(
+                    "SELECT * FROM instruments WHERE canonical_key=?",
+                    (instrument.canonical_key,),
+                ).fetchone()
+
+                if existing is None:
+                    placeholders = ",".join(["?"] * 22)
+                    connection.execute(
+                        f"""
+                        INSERT INTO instruments (
+                            instrument_id, symbol, market, exchange, segment,
+                            asset_class, instrument_type, currency, timezone,
+                            tick_size, lot_size, contract_multiplier, expiry, strike,
+                            option_type, underlying_symbol, provider_symbol,
+                            provider_token, active, canonical_key,
+                            created_at, updated_at
+                        ) VALUES ({placeholders})
+                        """,
+                        (*record, now, now),
+                    )
+                    inserted += 1
+                    continue
+
+                old_record = _to_record(_from_row(existing))
+                if old_record[1:] == record[1:]:
+                    unchanged += 1
+                    continue
+
+                assignments = """
+                    symbol=?, market=?, exchange=?, segment=?, asset_class=?,
+                    instrument_type=?, currency=?, timezone=?, tick_size=?,
+                    lot_size=?, contract_multiplier=?, expiry=?, strike=?,
+                    option_type=?, underlying_symbol=?, provider_symbol=?,
+                    provider_token=?, active=?, canonical_key=?, updated_at=?
+                """
+                connection.execute(
+                    f"UPDATE instruments SET {assignments} WHERE instrument_id=?",
+                    (*record[1:], now, existing["instrument_id"]),
+                )
+                updated += 1
+
+            scope_values = [market_value, exchange_value, *segment_values]
+            cursor = connection.execute(
+                f"""
+                UPDATE instruments
+                SET active=0, updated_at=?
+                WHERE market=? AND exchange=?
+                  AND segment IN ({segment_placeholders})
+                  AND active=1
+                  AND canonical_key NOT IN (
+                      SELECT canonical_key FROM incoming_instrument_keys
+                  )
+                """,
+                [now, *scope_values],
+            )
+            deactivated = cursor.rowcount
+
+            connection.execute(
+                """
+                INSERT INTO instrument_refresh_runs (
+                    source, market, exchange, segments, received_count,
+                    imported_count, inserted_count, updated_count,
+                    unchanged_count, deactivated_count, skipped_count,
+                    completed_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(source).strip(), market_value, exchange_value,
+                    ",".join(segment_values), received_count, len(batch),
+                    inserted, updated, unchanged, deactivated, skipped_count, now,
+                ),
+            )
+
+        return {
+            "inserted_count": inserted,
+            "updated_count": updated,
+            "unchanged_count": unchanged,
+            "deactivated_count": deactivated,
+        }
 
     def update_instrument(self, instrument: Instrument) -> Instrument:
         """Update an existing internal ID while protecting contract uniqueness."""
@@ -247,6 +418,18 @@ class InstrumentStore:
             ).fetchall()
 
         return tuple(_from_row(row) for row in rows)
+
+    def list_refresh_runs(self, *, limit=20):
+        """Return recent catalogue refresh audit records, newest first."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+            raise ValueError("limit must be a positive integer.")
+        with _connect(self.db_path) as connection:
+            rows = connection.execute(
+                "SELECT * FROM instrument_refresh_runs "
+                "ORDER BY run_id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return tuple(dict(row) for row in rows)
 
     def __len__(self):
         with _connect(self.db_path) as connection:
