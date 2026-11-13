@@ -773,6 +773,44 @@ def render_markets():
                         f'Source: {st.session_state.get("wp_intraday_source", "Zerodha historical candles")}'
                     )
                     enriched = add_intraday_indicators(candles)
+                    from data.quality import assess_candle_quality
+                    source_label = st.session_state.get(
+                        "wp_intraday_source", "Unknown source"
+                    )
+                    quality = assess_candle_quality(
+                        candles,
+                        interval={
+                            "1 minute": "1m",
+                            "5 minutes": "5m",
+                            "15 minutes": "15m",
+                        }.get(
+                            st.session_state.get("wp_intraday_loaded_interval"),
+                            "unknown",
+                        ),
+                        source=source_label,
+                        exchange_timezone="UTC",
+                    )
+                    latest_utc = candles.index[-1]
+                    age_minutes = max(
+                        (
+                            pd.Timestamp.now(tz="UTC")
+                            - latest_utc.tz_convert("UTC")
+                        ).total_seconds() / 60,
+                        0.0,
+                    )
+                    quality_cols = st.columns(3)
+                    quality_cols[0].metric("Candles loaded", f'{quality.candle_count:,}')
+                    quality_cols[1].metric("Data age", f'{age_minutes:.0f} min')
+                    quality_cols[2].metric("Duplicate timestamps", quality.duplicate_count)
+                    if not quality.valid:
+                        st.warning(
+                            "Candle quality checks found issues: "
+                            + " ".join(quality.issues)
+                        )
+                    st.caption(
+                        "Basic historical-data checks only. This does not certify a live feed "
+                        "or guarantee that every expected exchange candle is present."
+                    )
                     display_enriched = enriched.copy()
                     if display_enriched.index.tz is not None:
                         display_enriched.index = display_enriched.index.tz_convert("Asia/Kolkata")
