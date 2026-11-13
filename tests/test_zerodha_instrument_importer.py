@@ -40,7 +40,7 @@ def nfo_option(**overrides):
         "strike": 25000.0,
         "tick_size": 0.05,
         "lot_size": 65,
-        "instrument_type": "OPTIDX",
+        "instrument_type": "CE",
         "segment": "NFO-OPT",
         "exchange": "NFO",
     }
@@ -74,15 +74,15 @@ def test_parse_nfo_option_row():
 @pytest.mark.parametrize(
     "source_type,segment,asset_class",
     [
-        ("FUTIDX", "INDEX_FUTURES", "INDEX"),
-        ("FUTSTK", "STOCK_FUTURES", "EQUITY"),
-        ("OPTSTK", "STOCK_OPTIONS", "EQUITY"),
+        ("FUT", "STOCK_FUTURES", "EQUITY"),
+        ("PE", "STOCK_OPTIONS", "EQUITY"),
     ],
 )
 def test_parse_other_supported_nfo_contracts(source_type, segment, asset_class):
     row = nfo_option(
-        instrument_type=source_type,
-        tradingsymbol="SBIN26DECFUT" if source_type == "FUTSTK" else "SBIN26DEC1000CE",
+        instrument_type="FUT" if source_type == "FUT" else source_type,
+        segment="NFO-FUT" if source_type == "FUT" else "NFO-OPT",
+        tradingsymbol="SBIN26DECFUT" if source_type == "FUT" else "SBIN26DEC1000CE",
         name="SBIN",
         strike=1000.0 if source_type == "OPTSTK" else 0.0,
     )
@@ -91,14 +91,14 @@ def test_parse_other_supported_nfo_contracts(source_type, segment, asset_class):
     assert instrument.segment == segment
     assert instrument.asset_class.value == asset_class
     assert instrument.instrument_type.value == (
-        "OPTION" if source_type.startswith("OPT") else "FUTURE"
+        "OPTION" if source_type in {"CE", "PE"} else "FUTURE"
     )
 
 
 def test_unsupported_exchange_or_product_is_explicitly_skipped():
-    with pytest.raises(UnsupportedInstrumentRow, match="MCX/FUTCOM"):
+    with pytest.raises(UnsupportedInstrumentRow, match="MCX/MCX/FUT"):
         ZerodhaInstrumentImporter.parse_row(
-            nse_equity(exchange="MCX", instrument_type="FUTCOM")
+            nse_equity(exchange="MCX", segment="MCX", instrument_type="FUT")
         )
 
 
@@ -169,4 +169,42 @@ def test_fetch_and_import_requires_instruments_method(tmp_path):
     with pytest.raises(TypeError, match="instruments"):
         ZerodhaInstrumentImporter.fetch_and_import(
             object(), InstrumentStore(tmp_path / "instruments.db")
+        )
+
+
+
+def test_parse_index_put_uses_kite_pe_type():
+    instrument = ZerodhaInstrumentImporter.parse_row(
+        nfo_option(
+            instrument_type="PE",
+            tradingsymbol="NIFTY26DEC25000PE",
+            name="NIFTY",
+        )
+    )
+
+    assert instrument.asset_class.value == "INDEX"
+    assert instrument.segment == "INDEX_OPTIONS"
+    assert instrument.option_type is OptionType.PUT
+
+
+def test_parse_stock_future_uses_nfo_fut_segment():
+    instrument = ZerodhaInstrumentImporter.parse_row(
+        nfo_option(
+            instrument_type="FUT",
+            segment="NFO-FUT",
+            tradingsymbol="SBIN26DECFUT",
+            name="SBIN",
+            strike=0.0,
+        )
+    )
+
+    assert instrument.asset_class.value == "EQUITY"
+    assert instrument.segment == "STOCK_FUTURES"
+    assert instrument.instrument_type is InstrumentType.FUTURE
+
+
+def test_nfo_option_requires_kite_option_segment():
+    with pytest.raises(UnsupportedInstrumentRow, match="NFO/NFO-FUT/CE"):
+        ZerodhaInstrumentImporter.parse_row(
+            nfo_option(segment="NFO-FUT", instrument_type="CE")
         )
