@@ -150,3 +150,79 @@ def test_live_view_ignores_payload_without_successful_timestamp():
 
     assert portfolio["available"] is False
     assert portfolio["orders"] is None
+
+
+
+def test_live_view_prefers_archived_history_over_latest_snapshot():
+    snapshots = {
+        "orders": {
+            "status": "OK",
+            "last_good_at": "2026-11-13T10:00:00+00:00",
+            "payload": [{"order_id": "TODAY-1"}],
+        },
+        "trades": {
+            "status": "OK",
+            "last_good_at": "2026-11-13T10:00:00+00:00",
+            "payload": [{"trade_id": "TODAY-TRADE-1"}],
+        },
+    }
+
+    portfolio = get_live_portfolio(
+        snapshots,
+        archived_orders=[
+            {"order_id": "YESTERDAY-1"},
+            {"order_id": "TODAY-1"},
+        ],
+        archived_trades=[
+            {"trade_id": "YESTERDAY-TRADE-1"},
+            {"trade_id": "TODAY-TRADE-1"},
+        ],
+    )
+
+    assert [row["order_id"] for row in portfolio["orders"]] == [
+        "YESTERDAY-1", "TODAY-1"
+    ]
+    assert [row["trade_id"] for row in portfolio["trades"]] == [
+        "YESTERDAY-TRADE-1", "TODAY-TRADE-1"
+    ]
+    assert portfolio["history_available"] is True
+
+
+def test_live_history_remains_available_without_current_account_snapshots():
+    portfolio = get_live_portfolio(
+        {},
+        archived_orders=[{"order_id": "OLD-ORDER"}],
+        archived_trades=[{"trade_id": "OLD-TRADE"}],
+    )
+
+    assert portfolio["mode"] == "LIVE"
+    assert portfolio["available"] is False
+    assert portfolio["history_available"] is True
+    assert portfolio["positions"] is None
+    assert portfolio["orders"] == [{"order_id": "OLD-ORDER"}]
+    assert portfolio["trades"] == [{"trade_id": "OLD-TRADE"}]
+
+
+def test_live_view_falls_back_to_snapshot_history_when_archive_is_empty():
+    snapshots = {
+        "orders": {
+            "status": "OK",
+            "last_good_at": "2026-11-13T10:00:00+00:00",
+            "payload": [{"order_id": "SNAPSHOT-ORDER"}],
+        },
+        "trades": {
+            "status": "OK",
+            "last_good_at": "2026-11-13T10:00:00+00:00",
+            "payload": [{"trade_id": "SNAPSHOT-TRADE"}],
+        },
+    }
+
+    portfolio = get_live_portfolio(
+        snapshots,
+        archived_orders=[],
+        archived_trades=[],
+    )
+
+    assert portfolio["orders"] == [{"order_id": "SNAPSHOT-ORDER"}]
+    assert portfolio["trades"] == [{"trade_id": "SNAPSHOT-TRADE"}]
+    assert portfolio["history_available"] is True
