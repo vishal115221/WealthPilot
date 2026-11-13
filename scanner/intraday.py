@@ -15,7 +15,11 @@ def add_intraday_indicators(frame: pd.DataFrame) -> pd.DataFrame:
     volume = result["Volume"]
 
     typical_price = (high + low + close) / 3.0
-    session_dates = pd.Index(result.index.date)
+    # Session boundaries follow the NSE exchange timezone, not UTC midnight.
+    session_dates = pd.Index(
+        result.index.tz_convert("Asia/Kolkata").date
+        if result.index.tz is not None else result.index.date
+    )
     cumulative_pv = (typical_price * volume).groupby(session_dates).cumsum()
     cumulative_volume = volume.groupby(session_dates).cumsum()
     result["VWAP"] = cumulative_pv / cumulative_volume.replace(0, float("nan"))
