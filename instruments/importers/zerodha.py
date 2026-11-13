@@ -108,7 +108,16 @@ class ZerodhaInstrumentImporter:
     INDEX_UNDERLYINGS = frozenset({
         "NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50",
     })
+    # Store scopes use WealthPilot's normalized segment names. Source segments
+    # are kept separately for validating the rows in Zerodha's dump.
     REFRESH_SCOPES = {
+        "NSE": ("CASH",),
+        "NFO": (
+            "INDEX_FUTURES", "STOCK_FUTURES",
+            "INDEX_OPTIONS", "STOCK_OPTIONS",
+        ),
+    }
+    SOURCE_REFRESH_SEGMENTS = {
         "NSE": ("NSE",),
         "NFO": ("NFO-FUT", "NFO-OPT"),
     }
@@ -232,6 +241,7 @@ class ZerodhaInstrumentImporter:
             raise ValueError(f"Refresh is not supported for exchange {exchange_value!r}.")
 
         segments = cls.REFRESH_SCOPES[exchange_value]
+        source_segments = cls.SOURCE_REFRESH_SEGMENTS[exchange_value]
         instruments = []
         skipped = Counter()
         received = 0
@@ -244,7 +254,7 @@ class ZerodhaInstrumentImporter:
             try:
                 instruments.append(cls.parse_row(row))
             except UnsupportedInstrumentRow as exc:
-                if row_exchange == exchange_value and row_segment in segments:
+                if row_exchange == exchange_value and row_segment in source_segments:
                     raise ValueError(
                         "Cannot safely refresh snapshot: unsupported row exists "
                         f"inside requested scope ({exc})."
