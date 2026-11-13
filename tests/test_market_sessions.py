@@ -4,6 +4,12 @@ from data.market_sessions import (
     generate_expected_sessions,
     market_local_now,
 )
+from data.market_calendar import (
+    MarketCalendarService,
+    MarketCalendarUnavailable,
+    UnsupportedMarketCalendar,
+    is_trading_day,
+)
 
 
 def test_nse_regular_5m_candle_count():
@@ -108,3 +114,57 @@ def test_market_local_now_converts_aware_timestamp():
 def test_naive_now_is_rejected():
     with pytest.raises(ValueError):
         market_local_now("NSE", "2026-11-12 09:15")
+
+
+
+def test_nse_official_2026_trading_holiday_is_excluded():
+    assert not is_trading_day("NSE", "2026-11-10")
+    result = generate_expected_sessions(
+        "NSE", "2026-11-09", "2026-11-11", "1d"
+    )
+    assert set(result.timestamp.dt.date.astype(str)) == {
+        "2026-11-09", "2026-11-11"
+    }
+
+
+def test_us_thanksgiving_is_excluded():
+    assert not is_trading_day("US", "2026-11-26")
+
+
+def test_exchange_aliases_share_validated_calendar():
+    assert is_trading_day("NFO", "2026-11-13") == is_trading_day(
+        "NSE", "2026-11-13"
+    )
+    assert is_trading_day("NASDAQ", "2026-11-13") == is_trading_day(
+        "NYSE", "2026-11-13"
+    )
+
+
+def test_calendar_manual_overrides_and_conflicts():
+    service = MarketCalendarService()
+    assert not service.is_trading_day(
+        "NSE", "2026-11-13", holiday_overrides=["2026-11-13"]
+    )
+    assert service.is_trading_day(
+        "NSE", "2026-11-14", special_sessions=["2026-11-14"]
+    )
+    with pytest.raises(ValueError, match="both"):
+        service.is_trading_day(
+            "NSE", "2026-11-13",
+            holiday_overrides=["2026-11-13"],
+            special_sessions=["2026-11-13"],
+        )
+
+
+def test_unsupported_exchange_fails_closed():
+    with pytest.raises(UnsupportedMarketCalendar):
+        is_trading_day("MCX", "2026-11-13")
+
+
+def test_calendar_provider_failure_fails_closed():
+    def broken_calendar_factory(_name):
+        raise RuntimeError("calendar package unavailable")
+
+    service = MarketCalendarService(calendar_factory=broken_calendar_factory)
+    with pytest.raises(MarketCalendarUnavailable):
+        service.is_trading_day("NSE", "2026-11-13")
