@@ -11,6 +11,7 @@ from backtesting.engine import run_backtest
 from config.settings import settings
 from data.market_data import fetch_history
 from scanner.scanner import scan_watchlist
+from trading_modes.portfolio import get_live_portfolio, get_paper_portfolio
 
 try:
     from brokers.zerodha.snapshot_store import (
@@ -320,10 +321,27 @@ with st.sidebar:
       </div>
     </div>
     """, unsafe_allow_html=True)
-    st.markdown(
-        '<span class="wp-pill">PAPER MODE · LIVE DISABLED</span>',
-        unsafe_allow_html=True,
+    selected_mode = st.selectbox(
+        "Portfolio view",
+        ["PAPER", "LIVE"],
+        index=0,
+        key="wp_portfolio_mode",
+        help=(
+            "Changes which account data is displayed. LIVE is read-only and "
+            "does not enable live order execution."
+        ),
     )
+    if selected_mode == "PAPER":
+        st.markdown(
+            '<span class="wp-pill">PAPER PORTFOLIO</span>',
+            unsafe_allow_html=True,
+        )
+    else:
+        st.markdown(
+            '<span class="wp-pill">LIVE PORTFOLIO · READ ONLY</span>',
+            unsafe_allow_html=True,
+        )
+        st.caption("Live order execution remains disabled.")
     st.divider()
     st.caption("NAVIGATION")
     pages = [
@@ -354,8 +372,15 @@ def render_dashboard():
     snapshots, health, error = read_local_account_state()
 
     a, b, c, d = st.columns(4)
-    a.metric("Research capital", money(settings.initial_capital_inr))
-    b.metric("Broker datasets", f"{len(snapshots)} / 6")
+    a.metric("Selected portfolio", selected_mode)
+    if selected_mode == "PAPER":
+        paper_view = get_paper_portfolio()
+        paper_account = paper_view.get("account") or {}
+        b.metric("Paper available cash", money(paper_account.get("available_cash")))
+    else:
+        live_view = get_live_portfolio(snapshots)
+        b.metric("Live available balance", money(live_view.get("available_balance")))
+    c.metric("Broker datasets", f"{len(snapshots)} / 6")
     c.metric("Worker status", (health or {}).get("status", "NO DATA"))
     d.metric("Worker failures", (health or {}).get("consecutive_failures", "—"))
 
@@ -542,60 +567,146 @@ def render_analytics():
 
 
 def render_portfolio():
+    if selected_mode == "PAPER":
+        page_header(
+            "Paper Portfolio",
+            "Simulated balances, positions and P&L from the isolated paper ledger.",
+        )
+        portfolio = get_paper_portfolio()
+        if not portfolio["available"]:
+            st.info(portfolio["reason"])
+            st.caption("No live broker data is shown in Paper mode.")
+            return
+
+        account = portfolio["account"]
+        daily = portfolio["daily_pnl"]
+        a, b, c = st.columns(3)
+        a.metric("Initial paper capital", money(account["initial_capital"]))
+        b.metric("Available paper cash", money(account["available_cash"]))
+        c.metric("Lifetime realised P&L", money(account["realized_pnl"]))
+
+        st.subheader("Paper daily P&L")
+        if daily:
+            d1, d2, d3 = st.columns(3)
+            d1.metric("Opening equity", money(daily["opening_equity"]))
+            d2.metric("Realised today", money(daily["realized_pnl"]))
+            d3.metric(
+                "Daily mark-to-market component",
+                money(daily["daily_mark_to_market_pnl"]),
+            )
+            st.caption(
+                f'Baseline: {daily["baseline_type"] or "UNKNOWN"} · '
+                f'{daily["baseline_at"] or "Timestamp unavailable"} · '
+                f'Trading day: {daily["trading_day"]}'
+            )
+        else:
+            st.info("No paper daily P&L baseline has been recorded yet.")
+
+        st.subheader("Open paper positions")
+        display_table(portfolio["positions"])
+        st.caption("Paper data source: data/paper_trading.db")
+        return
+
     page_header(
-        "Portfolio",
-        "Actual Zerodha account snapshots. Virtual paper portfolio will be added separately.",
+        "Live Portfolio",
+        "Read-only Zerodha account snapshots. Live execution is disabled.",
     )
-    snapshots, _health, error = read_local_account_state()
+    snapshots, health, error = read_local_account_state()
     if error:
         st.error(error)
         return
-    if not snapshots:
-        st.info("No snapshots found. Start the Zerodha background sync worker.")
+    portfolio = get_live_portfolio(snapshots)
+    if not portfolio["available"]:
+        st.warning(portfolio["reason"])
+        st.caption("No paper data is substituted for missing live broker data.")
         return
 
-    for dataset, title in [
-        ("holdings", "Holdings"),
-        ("positions", "Net positions"),
-        ("margins", "Margins"),
-    ]:
-        st.subheader(title)
-        snapshot = snapshots.get(dataset)
-        payload = snapshot.get("payload") if snapshot else None
-        if dataset == "positions" and isinstance(payload, dict):
-            payload = payload.get("net", [])
-        if isinstance(payload, list):
-            display_table(payload)
-        elif isinstance(payload, dict):
-            # Margin payload is a nested summary; show it as structured data,
-            # not as a dataframe or documentation-style table.
-            st.json(payload, expanded=False)
-        else:
-            st.info(f"No {title.lower()} snapshot available.")
+    margins_status = portfolio["datasets"]["margins"]
+    positions_status = portfolio["datasets"]["positions"]
+    a, b, c = st.columns(3)
+    a.metric("Broker available balance", money(portfolio["available_balance"]))
+    a.caption(
+        f'Margins snapshot: {margins_status["status"]} · '
+        f'{margins_status["last_good_at"] or "Never synced"}'
+    )
+    pnl = portfolio["position_pnl"]
+    b.metric("Live realised P&L", money(pnl["realized"]))
+    c.metric("Live unrealised P&L", money(pnl["unrealized"]))
+    st.caption(
+        f'Positions snapshot: {positions_status["status"]} · '
+        f'{positions_status["last_good_at"] or "Never synced"}'
+    )
+    if positions_status["status"] == "ERROR" or margins_status["status"] == "ERROR":
+        st.warning(
+            "One or more broker datasets failed their latest sync. Displayed "
+            "values, if present, are last-known snapshots and may be stale."
+        )
+
+    st.subheader("Live net positions")
+    if portfolio["positions"] is not None:
+        display_table(portfolio["positions"])
+    else:
+        st.info("No successful live positions snapshot is available.")
+
+    st.subheader("Live holdings")
+    if portfolio["holdings"] is not None:
+        display_table(portfolio["holdings"])
+    else:
+        st.info("No successful live holdings snapshot is available.")
+
+    st.caption(
+        "Live data source: read-only Zerodha snapshots. Holdings P&L is kept "
+        "separate from position P&L to avoid double counting."
+    )
 
 
 def render_orders():
+    if selected_mode == "PAPER":
+        page_header(
+            "Paper Orders & Trades",
+            "Simulated order and execution history from the paper ledger only.",
+        )
+        portfolio = get_paper_portfolio()
+        if not portfolio["available"]:
+            st.info(portfolio["reason"])
+            st.caption("No live broker orders are shown in Paper mode.")
+            return
+        st.subheader("Paper orders")
+        display_table(portfolio["orders"])
+        st.subheader("Paper trades")
+        display_table(portfolio["trades"])
+        return
+
     page_header(
-        "Orders & Trades",
-        "Read-only Zerodha broker history. Paper order management will arrive with the paper engine.",
+        "Live Orders & Trades",
+        "Read-only Zerodha broker order and trade history.",
     )
     snapshots, _health, error = read_local_account_state()
     if error:
         st.error(error)
         return
+    portfolio = get_live_portfolio(snapshots)
+    if not portfolio["available"]:
+        st.warning(portfolio["reason"])
+        st.caption("No paper orders or trades are substituted in Live mode.")
+        return
+
     for dataset, title in [
-        ("orders", "Broker orders"),
-        ("trades", "Broker trades"),
+        ("orders", "Live broker orders"),
+        ("trades", "Live broker trades"),
     ]:
+        state = portfolio["datasets"][dataset]
         st.subheader(title)
-        snapshot = snapshots.get(dataset)
-        payload = snapshot.get("payload") if snapshot else None
-        if isinstance(payload, list):
-            display_table(payload)
+        if isinstance(state["payload"], list):
+            display_table(state["payload"])
         else:
-            st.info(f"No {title.lower()} snapshot available.")
+            st.info(f"No successful {title.lower()} snapshot is available.")
+        st.caption(
+            f'Snapshot status: {state["status"]} · '
+            f'Last successful sync: {state["last_good_at"] or "Never"}'
+        )
     st.warning(
-        "Read-only page: live order placement, modification and cancellation are not enabled."
+        "Read-only: live order placement, modification and cancellation remain disabled."
     )
 
 
