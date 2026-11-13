@@ -192,3 +192,89 @@ def test_daily_pnl_cannot_be_overridden_by_caller(paper_db):
         )
 
     assert get_paper_positions(paper_db) == []
+
+
+class StaleQuoteClient:
+    def quote(self, instruments):
+        return {
+            instrument: {
+                "last_price": 100,
+                "timestamp": "2026-11-13 09:00:00",
+            }
+            for instrument in instruments
+        }
+
+
+class MissingQuoteClient:
+    def quote(self, instruments):
+        return {}
+
+
+def test_entry_price_deviation_from_fresh_quote_is_rejected(paper_db):
+    with pytest.raises(ValueError, match="deviates from the fresh market quote"):
+        execute_approved_paper_order(
+            symbol="INFY",
+            exchange="NSE",
+            quantity=10,
+            entry_price=102,
+            stop_price=95,
+            quote_client=FakeKiteClient(),
+            fee_rate=0,
+            db_path=paper_db,
+            now=TEST_NOW,
+        )
+
+    assert get_paper_positions(paper_db) == []
+    assert get_account(paper_db)["available_cash"] == 50_000
+
+
+def test_stale_order_quote_is_rejected(paper_db):
+    with pytest.raises(RuntimeError, match="Stale quote"):
+        execute_approved_paper_order(
+            symbol="INFY",
+            exchange="NSE",
+            quantity=10,
+            entry_price=100,
+            stop_price=95,
+            quote_client=StaleQuoteClient(),
+            fee_rate=0,
+            db_path=paper_db,
+            now=TEST_NOW,
+        )
+
+    assert get_paper_positions(paper_db) == []
+
+
+def test_missing_order_quote_is_rejected(paper_db):
+    with pytest.raises(RuntimeError, match="Quote missing"):
+        execute_approved_paper_order(
+            symbol="INFY",
+            exchange="NSE",
+            quantity=10,
+            entry_price=100,
+            stop_price=95,
+            quote_client=MissingQuoteClient(),
+            fee_rate=0,
+            db_path=paper_db,
+            now=TEST_NOW,
+        )
+
+    assert get_paper_positions(paper_db) == []
+
+
+def test_entry_quote_tolerance_cannot_exceed_five_percent(paper_db):
+    with pytest.raises(ValueError, match="between 0% and 5%"):
+        execute_approved_paper_order(
+            symbol="INFY",
+            exchange="NSE",
+            quantity=10,
+            entry_price=100,
+            stop_price=95,
+            quote_client=FakeKiteClient(),
+            fee_rate=0,
+            db_path=paper_db,
+            now=TEST_NOW,
+            max_entry_deviation_fraction=0.10,
+        )
+
+    assert get_paper_positions(paper_db) == []
