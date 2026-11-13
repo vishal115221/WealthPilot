@@ -214,12 +214,13 @@ def money(value):
 
 
 def display_table(data, *, height=None):
-    """Render a compact, fully styled table with readable dark headers/cells."""
+    """Render a styled, horizontally scrollable table with aligned values."""
     frame = data if isinstance(data, pd.DataFrame) else pd.DataFrame(data)
     if frame.empty:
         st.caption("No records to display.")
         return
 
+    numeric_columns = frame.select_dtypes(include="number").columns.tolist()
     styled = (
         frame.style
         .format(precision=2, na_rep="—")
@@ -228,7 +229,13 @@ def display_table(data, *, height=None):
             "color": "#edf3fa",
             "border": "1px solid #40546b",
             "padding": "8px 10px",
+            "white-space": "nowrap",
+            "vertical-align": "middle",
         })
+        .set_properties(
+            subset=numeric_columns,
+            **{"text-align": "right", "font-variant-numeric": "tabular-nums"},
+        )
         .set_table_styles([
             {
                 "selector": "th",
@@ -239,6 +246,8 @@ def display_table(data, *, height=None):
                     ("border", "1px solid #40546b"),
                     ("padding", "9px 10px"),
                     ("text-align", "left"),
+                    ("white-space", "nowrap"),
+                    ("vertical-align", "middle"),
                 ],
             },
             {
@@ -260,9 +269,14 @@ def display_table(data, *, height=None):
             },
         ])
     )
-    # st.table renders the pandas Styler HTML, unlike the Glide dataframe
-    # renderer whose header colours vary across Streamlit versions.
-    st.table(styled.hide(axis="index"))
+    # Streamlit's dataframe provides a horizontal scrollbar for wide tables;
+    # the static st.table layout clipped the rightmost analytics columns.
+    st.dataframe(
+        styled,
+        use_container_width=True,
+        hide_index=True,
+        height=height,
+    )
 
 
 def read_local_account_state():
