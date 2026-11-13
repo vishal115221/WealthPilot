@@ -5,6 +5,8 @@ from brokers.zerodha.snapshot_store import (
     save_failure,
     get_snapshot,
     get_all_snapshots,
+    get_archived_live_orders,
+    get_archived_live_trades,
 )
 
 
@@ -78,3 +80,10 @@ def test_initialize_database_creates_archive_tables_idempotently(tmp_path):
         }
 
     assert {"account_snapshots", "live_orders", "live_trades", "worker_health"} <= tables
+
+
+def test_archived_history_getters_initialize_missing_tables(tmp_path):
+    db_path = tmp_path / "legacy.db"
+
+    assert get_archived_live_orders(db_path) == []
+    assert get_archived_live_trades(db_path) == []
