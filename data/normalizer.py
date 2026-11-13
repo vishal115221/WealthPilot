@@ -1,7 +1,21 @@
-﻿"""Shared OHLCV validation and normalisation."""
+"""Shared OHLCV validation and timestamp normalisation."""
+
 import pandas as pd
 
 REQUIRED_COLUMNS = ["Open", "High", "Low", "Close", "Volume"]
+
+
+def normalize_datetime_index(index) -> pd.DatetimeIndex:
+    """Return a UTC-aware DatetimeIndex.
+
+    Naive timestamps are interpreted as UTC. Providers with local exchange
+    timestamps must supply timezone-aware values so their offset is preserved.
+    """
+    result = pd.DatetimeIndex(pd.to_datetime(index, errors="coerce"))
+    if result.tz is None:
+        return result.tz_localize("UTC")
+    return result.tz_convert("UTC")
+
 
 def normalize_ohlcv(frame: pd.DataFrame, *, symbol: str = "unknown") -> pd.DataFrame:
     if not isinstance(frame, pd.DataFrame) or frame.empty:
@@ -27,14 +41,11 @@ def normalize_ohlcv(frame: pd.DataFrame, *, symbol: str = "unknown") -> pd.DataF
         )
 
     result = result.loc[:, REQUIRED_COLUMNS].copy()
-    result.index = pd.to_datetime(result.index, errors="coerce")
+    result.index = normalize_datetime_index(result.index)
     result = result.loc[~result.index.isna()]
 
     if result.empty:
         raise ValueError(f"No valid timestamps for {symbol!r}.")
-
-    if getattr(result.index, "tz", None) is not None:
-        result.index = result.index.tz_convert("UTC").tz_localize(None)
 
     for column in REQUIRED_COLUMNS:
         result[column] = pd.to_numeric(result[column], errors="coerce")
