@@ -1,10 +1,11 @@
 """Translate Zerodha's instrument master into WealthPilot instruments.
 
-This first adapter intentionally supports NSE cash equities and NFO index/
-stock futures and options. Other exchanges and contract families are reported
-as skipped until their specifications and session rules are validated.
+This adapter supports NSE cash equities and NFO index/stock futures and
+options. It follows Kite's documented instrument_type and segment values.
+Other exchanges and contract families are reported as skipped.
 """
 
+import re
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -83,25 +84,30 @@ def _expiry_date(value):
     raise ValueError("Zerodha derivative row is missing a valid expiry.")
 
 
+def _underlying_symbol(row, trading_symbol):
+    """Use Kite's name when populated; otherwise parse its documented symbol form."""
+    name = row.get("name")
+    if name is not None and str(name).strip():
+        return str(name).strip().upper()
+    match = re.match(r"^(.+?)(?=\d{2}[A-Z]{3})", trading_symbol.upper())
+    if not match:
+        raise ValueError(
+            "Cannot determine derivative underlying from Zerodha name or trading symbol."
+        )
+    return match.group(1)
+
+
 class ZerodhaInstrumentImporter:
     """Import supported rows from a KiteConnect instrument-master response."""
 
     SOURCE = "ZERODHA_KITE"
-    SUPPORTED_TYPES = {
-        ("NSE", "EQ"): (AssetClass.EQUITY, InstrumentType.SPOT, "CASH"),
-        ("NFO", "FUTIDX"): (
-            AssetClass.INDEX, InstrumentType.FUTURE, "INDEX_FUTURES"
-        ),
-        ("NFO", "FUTSTK"): (
-            AssetClass.EQUITY, InstrumentType.FUTURE, "STOCK_FUTURES"
-        ),
-        ("NFO", "OPTIDX"): (
-            AssetClass.INDEX, InstrumentType.OPTION, "INDEX_OPTIONS"
-        ),
-        ("NFO", "OPTSTK"): (
-            AssetClass.EQUITY, InstrumentType.OPTION, "STOCK_OPTIONS"
-        ),
-    }
+    # Kite documents instrument_type as EQ/FUT/CE/PE and segment as
+    # NSE/NFO-FUT/NFO-OPT. Index underlyings are explicitly enumerated so
+    # stock contracts are not accidentally classified as indices.
+    INDEX_UNDERLYINGS = frozenset({
+        "NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY",
+        "NIFTYNXT50",
+    })
 
     @classmethod
     def parse_row(cls, row):
@@ -110,13 +116,7 @@ class ZerodhaInstrumentImporter:
 
         exchange = _required_text(row, "exchange").upper()
         source_type = _required_text(row, "instrument_type").upper()
-        mapping = cls.SUPPORTED_TYPES.get((exchange, source_type))
-        if mapping is None:
-            raise UnsupportedInstrumentRow(
-                f"Unsupported Zerodha instrument type: {exchange}/{source_type}."
-            )
-
-        asset_class, instrument_type, segment = mapping
+        source_segment = _required_text(row, "segment").upper()
         symbol = _required_text(row, "tradingsymbol")
         token = _required_text(row, "instrument_token")
         tick_size = _positive_decimal(row, "tick_size")
@@ -127,27 +127,37 @@ class ZerodhaInstrumentImporter:
         option_type = None
         underlying = None
 
-        if instrument_type in (InstrumentType.FUTURE, InstrumentType.OPTION):
+        if exchange == "NSE" and source_segment == "NSE" and source_type == "EQ":
+            asset_class = AssetClass.EQUITY
+            instrument_type = InstrumentType.SPOT
+            segment = "CASH"
+        elif exchange == "NFO" and source_segment == "NFO-FUT" and source_type == "FUT":
+            instrument_type = InstrumentType.FUTURE
             expiry = _expiry_date(row.get("expiry"))
-            underlying = _required_text(row, "name")
-
-        if instrument_type == InstrumentType.OPTION:
+            underlying = _underlying_symbol(row, symbol)
+            asset_class = (
+                AssetClass.INDEX
+                if underlying in cls.INDEX_UNDERLYINGS
+                else AssetClass.EQUITY
+            )
+            segment = "INDEX_FUTURES" if asset_class == AssetClass.INDEX else "STOCK_FUTURES"
+        elif exchange == "NFO" and source_segment == "NFO-OPT" and source_type in {"CE", "PE"}:
+            instrument_type = InstrumentType.OPTION
+            expiry = _expiry_date(row.get("expiry"))
+            underlying = _underlying_symbol(row, symbol)
+            asset_class = (
+                AssetClass.INDEX
+                if underlying in cls.INDEX_UNDERLYINGS
+                else AssetClass.EQUITY
+            )
+            segment = "INDEX_OPTIONS" if asset_class == AssetClass.INDEX else "STOCK_OPTIONS"
             strike = _positive_decimal(row, "strike")
-            if source_type.endswith("CE"):
-                option_type = OptionType.CALL
-            elif source_type.endswith("PE"):
-                option_type = OptionType.PUT
-            else:
-                # Kite instrument_type is OPTIDX/OPTSTK; option right is
-                # encoded in the trading symbol suffix, not instrument_type.
-                if symbol.upper().endswith("CE"):
-                    option_type = OptionType.CALL
-                elif symbol.upper().endswith("PE"):
-                    option_type = OptionType.PUT
-                else:
-                    raise ValueError(
-                        "Cannot determine option right from Zerodha trading symbol."
-                    )
+            option_type = OptionType.CALL if source_type == "CE" else OptionType.PUT
+        else:
+            raise UnsupportedInstrumentRow(
+                "Unsupported Zerodha instrument: "
+                f"{exchange}/{source_segment}/{source_type}."
+            )
 
         instrument = Instrument(
             instrument_id="WP:" + ":".join([
