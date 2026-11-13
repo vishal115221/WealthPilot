@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from paper_trading.ledger import initialize_ledger
-from paper_trading.execution import execute_paper_order
+from paper_trading.execution import _execute_paper_order
 from paper_trading.daily_pnl_tracker import (
     capture_opening_baseline,
     update_daily_pnl,
@@ -55,7 +55,7 @@ def test_baseline_uses_cash_and_open_position_market_value(tmp_path):
     db_path = tmp_path / "paper.db"
     initialize_ledger(50_000, db_path)
 
-    execute_paper_order(
+    _execute_paper_order(
         "INFY", "NSE", "BUY", 10, 100,
         fee_rate=0,
         db_path=db_path,
@@ -124,7 +124,7 @@ def test_daily_pnl_calculates_equity_and_realized_component(tmp_path):
     db_path = tmp_path / "paper.db"
     initialize_ledger(50_000, db_path)
 
-    execute_paper_order(
+    _execute_paper_order(
         "INFY", "NSE", "BUY", 10, 100,
         fee_rate=0,
         db_path=db_path,
@@ -140,7 +140,7 @@ def test_daily_pnl_calculates_equity_and_realized_component(tmp_path):
         db_path=db_path,
     )
 
-    execute_paper_order(
+    _execute_paper_order(
         "INFY", "NSE", "SELL", 5, 120,
         fee_rate=0,
         db_path=db_path,
