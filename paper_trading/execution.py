@@ -64,7 +64,7 @@ def _validate_order(symbol, exchange, side, quantity, price, fee_rate):
     return symbol, exchange, side, int(quantity), price_paise, fee_rate
 
 
-def execute_paper_order(
+def _execute_paper_order(
     symbol,
     exchange,
     side,
@@ -74,7 +74,7 @@ def execute_paper_order(
     db_path=DEFAULT_DB_PATH,
     connection=None,
 ):
-    """Execute a simulated order against the paper account.
+    """Internal ledger primitive; application code must use safe execution.
 
     If connection is supplied, the caller owns the transaction.
     Otherwise, this function opens and manages its own transaction.
