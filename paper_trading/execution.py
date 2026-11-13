@@ -23,11 +23,6 @@ def _decimal(value, field_name):
     return result
 
 
-def _round_decimal(value):
-    """Round a Decimal to two decimal places."""
-    return value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-
-
 def _validate_order(symbol, exchange, side, quantity, price, fee_rate):
     symbol = str(symbol).strip().upper()
     exchange = str(exchange).strip().upper()
@@ -63,7 +58,6 @@ def _validate_order(symbol, exchange, side, quantity, price, fee_rate):
         raise ValueError("Fee rate must be between 0 and 1.")
 
     return symbol, exchange, side, int(quantity), price_paise, fee_rate
-
 
 
 def execute_paper_order(
@@ -106,12 +100,11 @@ def execute_paper_order(
     with _connect(db_path) as connection:
         connection.execute("BEGIN IMMEDIATE")
 
-        # Verify that the ledger has been initialized.
         table_exists = connection.execute("""
             SELECT name
             FROM sqlite_master
             WHERE type = 'table'
-            AND name = 'paper_account'
+              AND name = 'paper_account'
         """).fetchone()
 
         if table_exists is None:
@@ -268,7 +261,7 @@ def execute_paper_order(
 
         order_id = cursor.lastrowid
 
-        # Record the executed trade.
+        # Record each trade's own realized P&L.
         connection.execute("""
             INSERT INTO paper_trades (
                 order_id,
@@ -277,9 +270,10 @@ def execute_paper_order(
                 side,
                 quantity,
                 price_paise,
-                fees_paise
+                fees_paise,
+                realized_pnl_paise
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             order_id,
             symbol,
@@ -288,13 +282,13 @@ def execute_paper_order(
             quantity,
             price_paise,
             fee_paise,
+            realized_pnl_change,
         ))
 
         new_realized_pnl = (
             current_realized_pnl + realized_pnl_change
         )
 
-        # Update account balance inside the same transaction.
         connection.execute("""
             UPDATE paper_account
             SET available_cash_paise = ?,
@@ -306,7 +300,6 @@ def execute_paper_order(
             new_realized_pnl,
         ))
 
-    # The connection context commits the transaction on successful exit.
     return {
         "order_id": order_id,
         "symbol": symbol,

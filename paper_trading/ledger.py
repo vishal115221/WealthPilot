@@ -19,7 +19,7 @@ def _to_paise(amount):
     """Convert a rupee amount into integer paise."""
     try:
         value = Decimal(str(amount))
-    except (InvalidOperation, ValueError):
+    except (InvalidOperation, ValueError, TypeError):
         raise ValueError("Amount must be a valid number.")
 
     if not value.is_finite():
@@ -100,10 +100,25 @@ def initialize_ledger(
                 quantity REAL NOT NULL CHECK (quantity > 0),
                 price_paise INTEGER NOT NULL,
                 fees_paise INTEGER NOT NULL DEFAULT 0,
+                realized_pnl_paise INTEGER NOT NULL DEFAULT 0,
                 executed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY (order_id) REFERENCES paper_orders(id)
             )
         """)
+
+        # Backward-compatible migration for existing databases.
+        trade_columns = {
+            row["name"]
+            for row in connection.execute(
+                "PRAGMA table_info(paper_trades)"
+            ).fetchall()
+        }
+
+        if "realized_pnl_paise" not in trade_columns:
+            connection.execute("""
+                ALTER TABLE paper_trades
+                ADD COLUMN realized_pnl_paise INTEGER NOT NULL DEFAULT 0
+            """)
 
         connection.execute("""
             CREATE TABLE IF NOT EXISTS paper_positions (
@@ -115,8 +130,7 @@ def initialize_ledger(
                 PRIMARY KEY (symbol, exchange)
             )
         """)
-        
-        
+
         connection.execute("""
             CREATE TABLE IF NOT EXISTS paper_daily_pnl (
                 trading_day TEXT PRIMARY KEY,
@@ -127,7 +141,6 @@ def initialize_ledger(
             )
         """)
 
-
         connection.execute("""
             INSERT OR IGNORE INTO paper_account (
                 id,
@@ -137,7 +150,6 @@ def initialize_ledger(
             )
             VALUES (1, ?, ?, 0)
         """, (capital_paise, capital_paise))
-
 
 
 def get_account(db_path=DEFAULT_DB_PATH):
@@ -173,4 +185,3 @@ def get_account(db_path=DEFAULT_DB_PATH):
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
-

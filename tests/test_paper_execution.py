@@ -172,3 +172,55 @@ def test_uninitialized_ledger_rejects_order(tmp_path):
             "INFY", "NSE", "BUY", 1, 100,
             db_path=db_path,
         )
+        
+    
+def test_sell_trade_records_realized_profit_in_paise(paper_db):
+    execute_paper_order(
+        "INFY", "NSE", "BUY", 10, 100,
+        fee_rate=0,
+        db_path=paper_db,
+    )
+
+    execute_paper_order(
+        "INFY", "NSE", "SELL", 5, 120,
+        fee_rate=0,
+        db_path=paper_db,
+    )
+
+    trades = get_paper_trades(paper_db)
+    sell_trade = next(trade for trade in trades if trade["side"] == "SELL")
+
+    assert sell_trade["realized_pnl_paise"] == 10_000
+
+
+def test_sell_trade_records_realized_loss_in_paise(paper_db):
+    execute_paper_order(
+        "INFY", "NSE", "BUY", 10, 100,
+        fee_rate=0,
+        db_path=paper_db,
+    )
+
+    execute_paper_order(
+        "INFY", "NSE", "SELL", 5, 80,
+        fee_rate=0,
+        db_path=paper_db,
+    )
+
+    trades = get_paper_trades(paper_db)
+    sell_trade = next(trade for trade in trades if trade["side"] == "SELL")
+
+    assert sell_trade["realized_pnl_paise"] == -10_000
+
+
+def test_buy_trade_records_zero_realized_pnl(paper_db):
+    execute_paper_order(
+        "INFY", "NSE", "BUY", 5, 100,
+        fee_rate=0,
+        db_path=paper_db,
+    )
+
+    trade = get_paper_trades(paper_db)[0]
+
+    assert trade["side"] == "BUY"
+    assert trade["realized_pnl_paise"] == 0
+    
