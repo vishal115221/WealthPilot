@@ -2,19 +2,24 @@
 
 ## Scope of this adapter
 
-The first Zerodha importer supports only these instrument families:
+The importer follows the Kite instrument dump's separate `exchange`,
+`segment` and `instrument_type` fields. It currently supports:
 
-| Exchange | Zerodha instrument type | WealthPilot segment |
-|---|---|---|
-| NSE | EQ | CASH |
-| NFO | FUTIDX | INDEX_FUTURES |
-| NFO | FUTSTK | STOCK_FUTURES |
-| NFO | OPTIDX | INDEX_OPTIONS |
-| NFO | OPTSTK | STOCK_OPTIONS |
+| Exchange | Kite segment | Kite instrument_type | WealthPilot segment |
+|---|---|---|---|
+| NSE | NSE | EQ | CASH |
+| NFO | NFO-FUT | FUT | INDEX_FUTURES or STOCK_FUTURES |
+| NFO | NFO-OPT | CE | INDEX_OPTIONS or STOCK_OPTIONS |
+| NFO | NFO-OPT | PE | INDEX_OPTIONS or STOCK_OPTIONS |
 
-Rows from unsupported exchanges or product types are counted and reported as
-skipped. MCX, BSE/BFO, CDS and other product families are not silently treated
-as supported by this initial adapter.
+Index-vs-stock derivative classification uses the underlying `name` when
+available, with a trading-symbol fallback. The initial index-underlying allow
+list is explicit in the importer and must be reviewed when new index contracts
+are introduced.
+
+Rows from unsupported exchanges, segments or product types are counted and
+reported as skipped. MCX, BSE/BFO, CDS and other product families are not
+silently treated as supported by this initial adapter.
 
 ## Import safety
 
