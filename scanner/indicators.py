@@ -18,7 +18,12 @@ def add_indicators(frame: pd.DataFrame) -> pd.DataFrame:
     gain = delta.clip(lower=0).rolling(14).mean()
     loss = (-delta.clip(upper=0)).rolling(14).mean()
     rs = gain / loss.replace(0, float("nan"))
-    result["RSI_14"] = 100 - (100 / (1 + rs))
+    rsi = 100 - (100 / (1 + rs))
+    # A zero average loss means RSI is 100 when gains exist; a flat
+    # market with no gains or losses is neutral at 50.
+    rsi = rsi.mask((loss == 0) & (gain > 0), 100)
+    rsi = rsi.mask((loss == 0) & (gain == 0), 50)
+    result["RSI_14"] = rsi
 
     ema_12 = close.ewm(span=12, adjust=False).mean()
     ema_26 = close.ewm(span=26, adjust=False).mean()
