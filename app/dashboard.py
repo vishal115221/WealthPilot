@@ -14,10 +14,10 @@ from scanner.scanner import scan_watchlist
 from trading_modes.portfolio import get_live_portfolio, get_paper_portfolio
 from paper_trading.ledger import (
     DEFAULT_DB_PATH as PAPER_DB_PATH,
-    get_aggregate_open_risk,
     get_paper_kill_switch,
     set_paper_kill_switch,
 )
+from paper_trading.execution import get_aggregate_open_risk
 
 try:
     from brokers.zerodha.snapshot_store import (
