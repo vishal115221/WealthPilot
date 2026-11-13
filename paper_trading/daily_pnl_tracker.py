@@ -203,6 +203,31 @@ def capture_opening_baseline(
     )
 
     trading_day = _trading_day(current_time)
+
+    # Reject an unsafe delayed baseline before requesting quotes. This check
+    # gives a clear reason even when an existing position has no usable quote.
+    session_open = datetime.combine(
+        current_time.date(), NSE_OPEN, tzinfo=IST
+    )
+    session_open_utc = _utc_sql_timestamp(session_open)
+    baseline_at = _utc_sql_timestamp(current_time)
+
+    if baseline_type == "DELAYED":
+        with _connect(db_path) as read_connection:
+            prior_trades = read_connection.execute("""
+                SELECT COUNT(*) AS trade_count
+                FROM paper_trades
+                WHERE executed_at >= ?
+                  AND executed_at <= ?
+            """, (session_open_utc, baseline_at)).fetchone()["trade_count"]
+
+        if prior_trades:
+            raise RuntimeError(
+                "Cannot create a baseline because paper trades already "
+                "occurred earlier today. The opening equity cannot be "
+                "reconstructed safely; paper entries remain blocked today."
+            )
+
     account = get_account(db_path)
 
     if account is None:
@@ -218,8 +243,6 @@ def capture_opening_baseline(
         account["available_cash"],
         current_time,
     )
-
-    baseline_at = _utc_sql_timestamp(current_time)
 
     with _connect(db_path) as connection:
         connection.execute("BEGIN IMMEDIATE")
@@ -255,10 +278,6 @@ def capture_opening_baseline(
         # paper trades occurred earlier in this session. Check this while
         # holding the write lock so an order cannot slip between the check
         # and baseline insertion.
-        session_open = datetime.combine(
-            current_time.date(), NSE_OPEN, tzinfo=IST
-        )
-        session_open_utc = _utc_sql_timestamp(session_open)
         prior_trades = connection.execute("""
             SELECT COUNT(*) AS trade_count
             FROM paper_trades
