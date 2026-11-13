@@ -842,26 +842,68 @@ def render_markets():
                     except ValueError as exc:
                         st.info(f"Indicator warm-up: {exc}")
 
+                    # Break the VWAP trace at each new NSE session so Plotly
+                    # never draws a misleading line across an overnight gap.
+                    session_dates = pd.Index(display_enriched.index.date)
+                    vwap_for_chart = display_enriched["VWAP"].copy()
+                    new_session = session_dates.to_series(index=display_enriched.index).ne(
+                        session_dates.to_series(index=display_enriched.index).shift(1)
+                    )
+                    if len(new_session):
+                        new_session.iloc[0] = True
+                    vwap_for_chart.loc[new_session] = float("nan")
+
+                    # Compress overnight and weekend closures; otherwise a
+                    # 20-day intraday chart wastes most of its width on empty time.
+                    market_time_axis = {
+                        "rangebreaks": [
+                            {"bounds": ["sat", "mon"]},
+                            {"pattern": "hour", "bounds": [15.5, 9.25]},
+                        ],
+                        "rangeslider": {"visible": False},
+                        "type": "date",
+                        "gridcolor": "#304155",
+                    }
                     price_fig = go.Figure()
                     price_fig.add_trace(go.Candlestick(
                         x=display_enriched.index,
-                        open=enriched["Open"], high=enriched["High"],
-                        low=enriched["Low"], close=enriched["Close"],
+                        open=display_enriched["Open"],
+                        high=display_enriched["High"],
+                        low=display_enriched["Low"],
+                        close=display_enriched["Close"],
                         name="Price",
+                        increasing_line_color="#20b99a",
+                        decreasing_line_color="#ff5b61",
                     ))
                     price_fig.add_trace(go.Scatter(
-                        x=display_enriched.index, y=display_enriched["VWAP"],
+                        x=display_enriched.index, y=vwap_for_chart,
                         name="Session VWAP", mode="lines",
+                        line={"color": "#72c7ff", "width": 2},
+                        connectgaps=False,
                     ))
+                    price_fig.update_layout(
+                        title="Price and session VWAP · IST · market hours only",
+                        xaxis=market_time_axis,
+                        hovermode="x unified",
+                        margin={"l": 12, "r": 12, "t": 55, "b": 20},
+                    )
                     st.plotly_chart(
-                        plot_style(price_fig, 460), use_container_width=True,
+                        plot_style(price_fig, 620), use_container_width=True,
                     )
                     volume_fig = go.Figure([go.Bar(
-                        x=display_enriched.index, y=display_enriched["Volume"], name="Volume",
+                        x=display_enriched.index,
+                        y=display_enriched["Volume"],
+                        name="Volume",
+                        marker_color="#2685d8",
                     )])
-                    volume_fig.update_layout(title="Traded volume")
+                    volume_fig.update_layout(
+                        title="Traded volume · market hours only",
+                        xaxis=market_time_axis,
+                        hovermode="x unified",
+                        margin={"l": 12, "r": 12, "t": 45, "b": 20},
+                    )
                     st.plotly_chart(
-                        plot_style(volume_fig, 220), use_container_width=True,
+                        plot_style(volume_fig, 300), use_container_width=True,
                     )
                     candle_table = display_enriched.tail(20).reset_index()
                     if "Date" in candle_table.columns:
