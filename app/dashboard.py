@@ -840,25 +840,48 @@ def render_markets():
                         st.info(multi_timeframe["explanation"])
                         st.caption(multi_timeframe["warning"])
 
-                        setup = classify_intraday_setup(candles)
-                        st.subheader("5-minute indicator snapshot")
-                        signal_label = setup["signal"].replace("_SETUP", "").replace("_", " ")
-                        first_row = st.columns(3)
-                        first_row[0].metric("Research signal", signal_label)
-                        first_row[1].metric("VWAP", f'{setup["vwap"]:.2f}')
-                        first_row[2].metric("RSI (14)", f'{setup["rsi14"]:.1f}')
-                        second_row = st.columns(3)
-                        second_row[0].metric("MACD histogram", f'{setup["macd_hist"]:.4f}')
-                        second_row[1].metric("Relative volume", f'{setup["relative_volume"]:.2f}x')
-                        second_row[2].metric(
-                            "ATR (14)",
-                            f'{setup["atr14"]:.2f}' if setup["atr14"] is not None else "Warming up",
+                        st.subheader("Indicator snapshots by timeframe")
+                        snapshot_cols = st.columns(2)
+                        for snapshot_col, timeframe in zip(
+                            snapshot_cols, ("5-minute", "15-minute")
+                        ):
+                            timeframe_setup = multi_timeframe["timeframes"][timeframe]
+                            signal_label = timeframe_setup["signal"].replace(
+                                "_SETUP", ""
+                            ).replace("_", " ")
+                            with snapshot_col:
+                                st.markdown(f"**{timeframe} indicators**")
+                                metrics_row = st.columns(2)
+                                metrics_row[0].metric("Research signal", signal_label)
+                                metrics_row[1].metric("VWAP", f'{timeframe_setup["vwap"]:.2f}')
+                                metrics_row = st.columns(2)
+                                metrics_row[0].metric("RSI (14)", f'{timeframe_setup["rsi14"]:.1f}')
+                                metrics_row[1].metric(
+                                    "MACD histogram",
+                                    f'{timeframe_setup["macd_hist"]:.4f}',
+                                )
+                                metrics_row = st.columns(2)
+                                metrics_row[0].metric(
+                                    "Relative volume",
+                                    f'{timeframe_setup["relative_volume"]:.2f}x',
+                                )
+                                metrics_row[1].metric(
+                                    "ATR (14)",
+                                    (
+                                        f'{timeframe_setup["atr14"]:.2f}'
+                                        if timeframe_setup["atr14"] is not None
+                                        else "Warming up"
+                                    ),
+                                )
+                                st.caption(
+                                    f'Bullish checks: {timeframe_setup["bullish_points"]}/5 · '
+                                    f'Bearish checks: {timeframe_setup["bearish_points"]}/5'
+                                )
+                        st.info(
+                            "Both snapshots use the same indicator definitions. "
+                            "The 15-minute snapshot is calculated from completed 15-minute candles only."
                         )
-                        st.caption(
-                            f'Bullish checks: {setup["bullish_points"]}/5 · '
-                            f'Bearish checks: {setup["bearish_points"]}/5'
-                        )
-                        st.info(setup["warning"])
+                        st.caption(multi_timeframe["warning"])
                     except ValueError as exc:
                         st.info(f"Indicator warm-up: {exc}")
 
