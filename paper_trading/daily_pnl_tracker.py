@@ -89,6 +89,36 @@ def _position_snapshot(positions):
     )
 
 
+def _read_ledger_snapshot(connection):
+    """Read cash and positions from one consistent SQLite snapshot."""
+    account = connection.execute("""
+        SELECT available_cash_paise
+        FROM paper_account
+        WHERE id = 1
+    """).fetchone()
+
+    if account is None:
+        raise RuntimeError("Paper account is not initialized.")
+
+    rows = connection.execute("""
+        SELECT symbol, exchange, quantity, average_price_paise
+        FROM paper_positions
+        ORDER BY symbol, exchange
+    """).fetchall()
+
+    positions = tuple(
+        (
+            str(row["symbol"]).upper(),
+            str(row["exchange"]).upper(),
+            int(row["quantity"]),
+            int(row["average_price_paise"]),
+        )
+        for row in rows
+    )
+
+    return int(account["available_cash_paise"]), positions
+
+
 def _portfolio_equity_paise(client, positions, available_cash, now):
     quotes = fetch_paper_position_quotes(
         client,
@@ -152,6 +182,8 @@ def capture_opening_baseline(
         raise RuntimeError("Paper account is not initialized.")
 
     positions = get_paper_positions(db_path)
+    snapshot_cash_paise = _to_paise(account["available_cash"])
+    snapshot_positions = _position_snapshot(positions)
 
     equity_paise = _portfolio_equity_paise(
         client,
@@ -175,6 +207,21 @@ def capture_opening_baseline(
         if existing is not None:
             raise RuntimeError(
                 f"Opening baseline already exists for {trading_day}."
+            )
+
+        # Quotes were fetched outside the write lock. Confirm that the ledger
+        # still matches the exact account state used for the equity snapshot.
+        current_cash_paise, current_positions = _read_ledger_snapshot(
+            connection
+        )
+
+        if (
+            current_cash_paise != snapshot_cash_paise
+            or current_positions != snapshot_positions
+        ):
+            raise RuntimeError(
+                "Paper account changed while opening baseline quotes were "
+                "being fetched. No baseline was saved; retry the capture."
             )
 
         connection.execute("""
