@@ -580,20 +580,34 @@ def render_markets():
             "Stock futures": "STOCK_FUTURES", "Index options": "INDEX_OPTIONS",
             "Stock options": "STOCK_OPTIONS",
         }
-        instruments = list(store.list_instruments(
-            market="INDIA", exchange=exchange,
-            segment=segment_map[selected_segment], active_only=True,
-        ))
-        if search_text.strip():
-            query = search_text.strip().upper()
-            instruments = [
-                item for item in instruments
-                if query in item.symbol.upper()
-                or query in (item.underlying_symbol or "").upper()
-            ]
+        page_size = 100
+        search_query = search_text.strip()
+        query_filters = {
+            "market": "INDIA",
+            "exchange": exchange,
+            "segment": segment_map[selected_segment],
+            "active_only": True,
+            "search": search_query,
+        }
+        total_instruments = store.count_instruments(**query_filters)
+        total_pages = max(1, (total_instruments + page_size - 1) // page_size)
+        page_col, size_col = st.columns([1, 3])
+        current_page = page_col.number_input(
+            "Page", min_value=1, max_value=total_pages, value=1,
+            step=1, key="wp_catalogue_page",
+        )
+        size_col.caption(
+            f"Showing up to {page_size} rows per page · "
+            f"{total_instruments:,} matching active instruments across {total_pages:,} pages."
+        )
+        instruments = store.list_instruments(
+            **query_filters,
+            limit=page_size,
+            offset=(int(current_page) - 1) * page_size,
+        )
 
         st.subheader("Available contracts")
-        st.metric("Matching active instruments", f"{len(instruments):,}")
+        st.metric("Matching active instruments", f"{total_instruments:,}")
         if instruments:
             rows = [{
                 "Symbol": item.symbol,
