@@ -362,6 +362,7 @@ with st.sidebar:
     st.caption("Configuration value only — not verified broker funds.")
     st.caption("Market scope: Indian equities")
     st.caption("Broker integration: Zerodha")
+    st.caption("Portfolio selector changes displayed data only; live execution stays disabled.")
 
 
 def render_dashboard():
@@ -371,18 +372,20 @@ def render_dashboard():
     )
     snapshots, health, error = read_local_account_state()
 
-    a, b, c, d = st.columns(4)
+    a, b, c, d, e = st.columns(5)
     a.metric("Selected portfolio", selected_mode)
     if selected_mode == "PAPER":
         paper_view = get_paper_portfolio()
         paper_account = paper_view.get("account") or {}
         b.metric("Paper available cash", money(paper_account.get("available_cash")))
+        c.metric("Lifetime realised P&L", money(paper_account.get("realized_pnl")))
     else:
         live_view = get_live_portfolio(snapshots)
         b.metric("Live available balance", money(live_view.get("available_balance")))
-    c.metric("Broker datasets", f"{len(snapshots)} / 6")
-    c.metric("Worker status", (health or {}).get("status", "NO DATA"))
-    d.metric("Worker failures", (health or {}).get("consecutive_failures", "—"))
+        c.metric("Live position P&L", money(live_view["position_pnl"]["total"]))
+    d.metric("Broker datasets", f"{len(snapshots)} / 6")
+    e.metric("Worker status", (health or {}).get("status", "NO DATA"))
+    e.caption(f'Worker failures: {(health or {}).get("consecutive_failures", "—')}')
 
     st.subheader("Zerodha synchronisation")
     if error:
@@ -407,8 +410,8 @@ def render_dashboard():
     else:
         st.info("No account snapshots available. Start the Zerodha sync worker.")
 
-    if snapshots:
-        st.subheader("Snapshot preview")
+    if snapshots and selected_mode == "LIVE":
+        st.subheader("Live broker snapshot preview")
         dataset = st.selectbox(
             "Dataset",
             sorted(snapshots),
