@@ -150,3 +150,75 @@ def test_existing_trade_table_is_migrated_without_losing_data(tmp_path):
 
     assert "realized_pnl_paise" in columns
     assert trade == ("INFY", "SELL", 0)
+
+
+
+def test_positions_get_stop_loss_column_and_kill_switch_on_initialization(tmp_path):
+    from paper_trading.ledger import get_paper_kill_switch
+
+    db_path = tmp_path / "safety.db"
+    initialize_ledger(50_000, db_path=db_path)
+
+    with sqlite3.connect(db_path) as connection:
+        columns = {
+            row[1] for row in connection.execute(
+                "PRAGMA table_info(paper_positions)"
+            ).fetchall()
+        }
+
+    assert "stop_price_paise" in columns
+    assert get_paper_kill_switch(db_path)["entries_halted"] is False
+
+
+def test_existing_positions_are_migrated_without_data_loss(tmp_path):
+    db_path = tmp_path / "legacy_positions.db"
+    with sqlite3.connect(db_path) as connection:
+        connection.execute("""
+            CREATE TABLE paper_positions (
+                symbol TEXT NOT NULL,
+                exchange TEXT NOT NULL,
+                quantity REAL NOT NULL,
+                average_price_paise INTEGER NOT NULL,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (symbol, exchange)
+            )
+        """)
+        connection.execute("""
+            INSERT INTO paper_positions (symbol, exchange, quantity, average_price_paise)
+            VALUES ('INFY', 'NSE', 10, 10000)
+        """)
+
+    initialize_ledger(50_000, db_path=db_path)
+
+    with sqlite3.connect(db_path) as connection:
+        row = connection.execute("""
+            SELECT symbol, quantity, average_price_paise, stop_price_paise
+            FROM paper_positions
+        """).fetchone()
+
+    assert row == ("INFY", 10.0, 10000, None)
+
+
+def test_kill_switch_persists_and_can_be_resumed(tmp_path):
+    from paper_trading.ledger import get_paper_kill_switch, set_paper_kill_switch
+
+    db_path = tmp_path / "kill.db"
+    initialize_ledger(50_000, db_path=db_path)
+
+    halted = set_paper_kill_switch(True, "Manual emergency stop", db_path)
+    assert halted["entries_halted"] is True
+    assert halted["reason"] == "Manual emergency stop"
+    assert get_paper_kill_switch(db_path)["entries_halted"] is True
+
+    resumed = set_paper_kill_switch(False, db_path=db_path)
+    assert resumed["entries_halted"] is False
+    assert resumed["reason"] is None
+
+
+def test_kill_switch_rejects_non_boolean_value(tmp_path):
+    from paper_trading.ledger import set_paper_kill_switch
+
+    db_path = tmp_path / "kill_invalid.db"
+    initialize_ledger(50_000, db_path=db_path)
+    with pytest.raises(ValueError, match="boolean"):
+        set_paper_kill_switch(1, db_path=db_path)
