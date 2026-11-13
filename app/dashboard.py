@@ -709,18 +709,41 @@ def render_markets():
                         st.session_state["wp_intraday_symbol"] = selected_instrument.symbol
                         st.session_state["wp_intraday_interval"] = selected_interval
                         st.session_state["wp_intraday_loaded_at"] = pd.Timestamp.now(tz="Asia/Kolkata")
-                    except Exception as exc:
-                        st.error(
-                            f"Could not load Zerodha intraday candles: {exc}. "
-                            "Check that today's Zerodha login session is valid."
-                        )
+                    except Exception as zerodha_exc:
+                        try:
+                            from data.yahoo_intraday import fetch_yahoo_intraday_candles
+                            yahoo_symbol = f"{selected_instrument.symbol}.NS"
+                            with st.spinner(
+                                f"Zerodha candles unavailable. Trying Yahoo Finance for {yahoo_symbol}..."
+                            ):
+                                candles = fetch_yahoo_intraday_candles(
+                                    yahoo_symbol,
+                                    interval=selected_interval,
+                                    lookback_days=lookback,
+                                )
+                            st.session_state["wp_intraday_candles"] = candles
+                            st.session_state["wp_intraday_symbol"] = selected_instrument.symbol
+                            st.session_state["wp_intraday_interval"] = selected_interval
+                            st.session_state["wp_intraday_loaded_at"] = pd.Timestamp.now(tz="Asia/Kolkata")
+                            st.session_state["wp_intraday_source"] = "Yahoo Finance (third-party)"
+                            st.warning(
+                                f"Zerodha candle access was unavailable ({zerodha_exc}). "
+                                "Showing Yahoo Finance data instead. This is not a live Zerodha feed; "
+                                "availability, delay and completeness may vary."
+                            )
+                        except Exception as yahoo_exc:
+                            st.error(
+                                f"Zerodha candles unavailable: {zerodha_exc}. "
+                                f"Yahoo Finance fallback also failed: {yahoo_exc}"
+                            )
 
                 candles = st.session_state.get("wp_intraday_candles")
                 if candles is not None and not candles.empty:
                     st.caption(
                         f'{st.session_state.get("wp_intraday_symbol")} · '
                         f'{st.session_state.get("wp_intraday_interval")} · '
-                        f'{len(candles):,} candles · latest {candles.index[-1]}'
+                        f'{len(candles):,} candles · latest {candles.index[-1]} · '
+                        f'Source: {st.session_state.get("wp_intraday_source", "Zerodha historical candles")}'
                     )
                     price_fig = go.Figure([go.Candlestick(
                         x=candles.index,
