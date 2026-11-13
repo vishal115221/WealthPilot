@@ -22,6 +22,7 @@ from paper_trading.execution import get_aggregate_open_risk
 from instruments.store import InstrumentStore
 from instruments.importers.zerodha import ZerodhaInstrumentImporter
 from data.zerodha_intraday import fetch_intraday_candles
+from scanner.intraday import add_intraday_indicators, classify_intraday_setup
 
 try:
     from brokers.zerodha.snapshot_store import (
@@ -737,7 +738,47 @@ def render_markets():
                     st.plotly_chart(
                         plot_style(volume_fig, 220), use_container_width=True,
                     )
-                    display_table(candles.tail(20).reset_index())
+                    enriched = add_intraday_indicators(candles)
+                    try:
+                        setup = classify_intraday_setup(candles)
+                        st.subheader("Intraday indicator snapshot")
+                        metric_cols = st.columns(5)
+                        metric_cols[0].metric("Research signal", setup["signal"].replace("_", " "))
+                        metric_cols[1].metric("VWAP", f'{setup["vwap"]:.2f}')
+                        metric_cols[2].metric("RSI (14)", f'{setup["rsi14"]:.1f}')
+                        metric_cols[3].metric("MACD histogram", f'{setup["macd_hist"]:.4f}')
+                        metric_cols[4].metric("Relative volume", f'{setup["relative_volume"]:.2f}x')
+                        st.caption(
+                            f'Bullish checks: {setup["bullish_points"]}/5 · '
+                            f'Bearish checks: {setup["bearish_points"]}/5 · '
+                            f'ATR (14): {setup["atr14"] if setup["atr14"] is not None else "warming up"}'
+                        )
+                        st.info(setup["warning"])
+                    except ValueError as exc:
+                        st.info(f"Indicator warm-up: {exc}")
+
+                    price_fig = go.Figure()
+                    price_fig.add_trace(go.Candlestick(
+                        x=enriched.index,
+                        open=enriched["Open"], high=enriched["High"],
+                        low=enriched["Low"], close=enriched["Close"],
+                        name="Price",
+                    ))
+                    price_fig.add_trace(go.Scatter(
+                        x=enriched.index, y=enriched["VWAP"],
+                        name="Session VWAP", mode="lines",
+                    ))
+                    st.plotly_chart(
+                        plot_style(price_fig, 460), use_container_width=True,
+                    )
+                    volume_fig = go.Figure([go.Bar(
+                        x=enriched.index, y=enriched["Volume"], name="Volume",
+                    )])
+                    volume_fig.update_layout(title="Traded volume")
+                    st.plotly_chart(
+                        plot_style(volume_fig, 220), use_container_width=True,
+                    )
+                    display_table(enriched.tail(20).reset_index())
                 else:
                     st.info(
                         "Choose an NSE instrument, interval and lookback, then load candles. "
