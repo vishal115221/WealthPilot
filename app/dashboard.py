@@ -19,6 +19,8 @@ from paper_trading.ledger import (
     set_paper_kill_switch,
 )
 from paper_trading.execution import get_aggregate_open_risk
+from instruments.store import InstrumentStore
+from instruments.importers.zerodha import ZerodhaInstrumentImporter
 
 try:
     from brokers.zerodha.snapshot_store import (
@@ -381,7 +383,7 @@ with st.sidebar:
     st.divider()
     st.caption("NAVIGATION")
     pages = [
-        "Dashboard", "Markets", "Stock Scanner", "Portfolio",
+        "Dashboard", "Markets & Opportunities", "Stock Scanner", "Portfolio",
         "Orders & Trades", "AI Strategies", "Risk Management",
         "Analytics", "Settings",
     ]
@@ -496,50 +498,175 @@ def render_dashboard():
 
 def render_markets():
     page_header(
-        "Markets",
-        "Historical research data via Yahoo Finance — not a Zerodha live market feed.",
+        "Markets & Opportunities",
+        "Explore supported instruments, then apply a trading style. Catalogue data is separate from live prices.",
     )
-    c1, c2, c3 = st.columns([2, 1, 1])
-    symbol = c1.text_input("NSE symbol", "RELIANCE.NS", help="Example: TCS.NS")
-    period = c2.selectbox("History", ["1mo", "3mo", "6mo", "1y", "2y", "5y"], index=2)
-    interval = c3.selectbox("Candle interval", ["1d", "1wk", "1mo"])
-    if st.button("Load historical chart", type="primary"):
-        if not symbol.strip():
-            st.error("Enter a symbol.")
-        else:
-            try:
-                with st.spinner(f"Loading {symbol}..."):
-                    frame = fetch_history(
-                        symbol.strip(), period=period, interval=interval
-                    )
-                if frame is None or frame.empty:
-                    st.warning("No historical candles returned.")
-                else:
-                    st.session_state["wp_market_frame"] = frame
-                    st.session_state["wp_market_symbol"] = symbol.strip()
-            except Exception as exc:
-                st.error(f"Market history could not be loaded: {exc}")
+    tab_catalogue, tab_history = st.tabs(["Instrument Explorer", "Historical Chart"])
 
-    frame = st.session_state.get("wp_market_frame")
-    if frame is not None and not frame.empty:
-        st.caption(
-            f"{st.session_state.get('wp_market_symbol')} · {len(frame)} candles · "
-            f"latest {frame.index[-1]}"
+    with tab_catalogue:
+        st.subheader("Market and trading style")
+        market_col, style_col = st.columns(2)
+        market_col.selectbox("Market", ["India"], key="wp_catalogue_market")
+        style = style_col.selectbox(
+            "Trading style",
+            ["Intraday", "Swing (1–4 weeks)", "Positional", "Long-term"],
+            key="wp_catalogue_style",
+            help="Trading style is a strategy/time-horizon filter, not an exchange segment.",
         )
-        fig = go.Figure([go.Candlestick(
-            x=frame.index,
-            open=frame["Open"],
-            high=frame["High"],
-            low=frame["Low"],
-            close=frame["Close"],
-        )])
-        st.plotly_chart(plot_style(fig, 480), use_container_width=True)
-        recent = frame.tail(10).copy().reset_index()
-        date_column = recent.columns[0]
-        recent = recent.rename(columns={date_column: "Date"})
-        display_table(recent)
-    else:
-        st.info("Choose a symbol and load historical candles to display a chart.")
+        st.caption(
+            f"Selected style: {style}. Contract availability is determined by the exchange segment."
+        )
+
+        store = InstrumentStore()
+        exchange_col, segment_col, search_col = st.columns([1, 2, 2])
+        exchange_label = exchange_col.selectbox(
+            "Exchange", ["NSE — Cash Equities", "NFO — Futures & Options"],
+            key="wp_catalogue_exchange",
+        )
+        exchange = "NSE" if exchange_label.startswith("NSE") else "NFO"
+        segment_options = (
+            ["All NSE cash", "Cash equities"] if exchange == "NSE" else [
+                "All NFO derivatives", "Index futures", "Stock futures",
+                "Index options", "Stock options",
+            ]
+        )
+        selected_segment = segment_col.selectbox(
+            "Instrument segment", segment_options, key="wp_catalogue_segment"
+        )
+        search_text = search_col.text_input(
+            "Search symbol / underlying", placeholder="e.g. RELIANCE, NIFTY",
+            key="wp_catalogue_search",
+        )
+
+        st.subheader("Instrument master")
+        st.caption(
+            "Refresh downloads Zerodha's contract catalogue. It requires a valid "
+            "Zerodha login session. This does not start live streaming or place orders."
+        )
+        refresh_col1, refresh_col2 = st.columns(2)
+        refresh_nse = refresh_col1.button(
+            "Refresh NSE cash catalogue", key="wp_refresh_nse_catalogue",
+            use_container_width=True,
+        )
+        refresh_nfo = refresh_col2.button(
+            "Refresh NFO F&O catalogue", key="wp_refresh_nfo_catalogue",
+            use_container_width=True,
+        )
+        if refresh_nse or refresh_nfo:
+            target_exchange = "NSE" if refresh_nse else "NFO"
+            try:
+                from brokers.zerodha.client import get_authenticated_client
+                with st.spinner(f"Refreshing {target_exchange} instrument master..."):
+                    report = ZerodhaInstrumentImporter.fetch_and_refresh(
+                        get_authenticated_client(), store, exchange=target_exchange,
+                    )
+                st.success(
+                    f"{target_exchange} catalogue refreshed: {report.imported_count:,} "
+                    f"instruments ({report.inserted_count:,} new, "
+                    f"{report.updated_count:,} updated, {report.unchanged_count:,} unchanged)."
+                )
+                if report.skipped_count:
+                    st.info(f"{report.skipped_count:,} unsupported rows were skipped.")
+                st.rerun()
+            except Exception as exc:
+                st.error(
+                    f"Could not refresh {target_exchange} catalogue: {exc}. "
+                    "Check Zerodha credentials and today's login session."
+                )
+
+        segment_map = {
+            "All NSE cash": None, "Cash equities": "CASH",
+            "All NFO derivatives": None, "Index futures": "INDEX_FUTURES",
+            "Stock futures": "STOCK_FUTURES", "Index options": "INDEX_OPTIONS",
+            "Stock options": "STOCK_OPTIONS",
+        }
+        instruments = list(store.list_instruments(
+            market="INDIA", exchange=exchange,
+            segment=segment_map[selected_segment], active_only=True,
+        ))
+        if search_text.strip():
+            query = search_text.strip().upper()
+            instruments = [
+                item for item in instruments
+                if query in item.symbol.upper()
+                or query in (item.underlying_symbol or "").upper()
+            ]
+
+        st.subheader("Available contracts")
+        st.metric("Matching active instruments", f"{len(instruments):,}")
+        if instruments:
+            rows = [{
+                "Symbol": item.symbol,
+                "Underlying": item.underlying_symbol or "—",
+                "Segment": item.segment,
+                "Type": item.instrument_type.value,
+                "Expiry": item.expiry.isoformat() if item.expiry else "—",
+                "Strike": float(item.strike) if item.strike is not None else None,
+                "Option": item.option_type.value if item.option_type else "—",
+                "Lot size": item.lot_size,
+                "Tick size": float(item.tick_size),
+                "Exchange": item.exchange,
+            } for item in instruments]
+            display_table(pd.DataFrame(rows))
+        else:
+            st.info(
+                "No matching instruments are stored yet. Refresh the selected "
+                "exchange catalogue after completing Zerodha login."
+            )
+
+        history = store.list_refresh_runs(limit=5)
+        if history:
+            st.subheader("Recent catalogue refreshes")
+            display_table(pd.DataFrame([{
+                "Exchange": run["exchange"], "Segments": run["segments"],
+                "Imported": run["imported_count"], "New": run["inserted_count"],
+                "Updated": run["updated_count"], "Unchanged": run["unchanged_count"],
+                "Deactivated": run["deactivated_count"],
+                "Completed (UTC)": run["completed_at"],
+            } for run in history]))
+        st.warning(
+            "Currently supported: NSE cash equities and NFO index/stock futures and options. "
+            "MCX commodities, BSE and US instrument catalogues are not enabled yet. "
+            "Contract metadata is not a live quote or option chain."
+        )
+
+    with tab_history:
+        st.subheader("Historical Market Research")
+        st.caption("Historical candles via Yahoo Finance — not a Zerodha live market feed.")
+        c1, c2, c3 = st.columns([2, 1, 1])
+        symbol = c1.text_input("Yahoo Finance symbol", "RELIANCE.NS", key="wp_market_symbol_input")
+        period = c2.selectbox("History", ["1mo", "3mo", "6mo", "1y", "2y", "5y"], index=2, key="wp_market_period")
+        interval = c3.selectbox("Candle interval", ["1d", "1wk", "1mo"], key="wp_market_interval")
+        if st.button("Load historical chart", type="primary", key="wp_load_market_history"):
+            if not symbol.strip():
+                st.error("Enter a symbol.")
+            else:
+                try:
+                    with st.spinner(f"Loading {symbol}..."):
+                        frame = fetch_history(symbol.strip(), period=period, interval=interval)
+                    if frame is None or frame.empty:
+                        st.warning("No historical candles returned.")
+                    else:
+                        st.session_state["wp_market_frame"] = frame
+                        st.session_state["wp_market_symbol"] = symbol.strip()
+                except Exception as exc:
+                    st.error(f"Market history could not be loaded: {exc}")
+        frame = st.session_state.get("wp_market_frame")
+        if frame is not None and not frame.empty:
+            st.caption(
+                f'{st.session_state.get("wp_market_symbol")} · {len(frame)} candles · '
+                f'latest {frame.index[-1]}'
+            )
+            fig = go.Figure([go.Candlestick(
+                x=frame.index, open=frame["Open"], high=frame["High"],
+                low=frame["Low"], close=frame["Close"],
+            )])
+            st.plotly_chart(plot_style(fig, 480), use_container_width=True)
+            recent = frame.tail(10).copy().reset_index()
+            recent = recent.rename(columns={recent.columns[0]: "Date"})
+            display_table(recent)
+        else:
+            st.info("Choose a symbol and load historical candles to display a chart.")
 
 
 def render_scanner():
@@ -1069,7 +1196,7 @@ def render_settings():
 
 routes = {
     "Dashboard": render_dashboard,
-    "Markets": render_markets,
+    "Markets & Opportunities": render_markets,
     "Stock Scanner": render_scanner,
     "Portfolio": render_portfolio,
     "Orders & Trades": render_orders,
