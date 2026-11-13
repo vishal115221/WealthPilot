@@ -11,6 +11,7 @@ from backtesting.engine import run_backtest
 from config.settings import settings
 from data.market_data import fetch_history
 from scanner.scanner import scan_watchlist
+from scanner.evaluation import evaluate_scanner_history
 from trading_modes.portfolio import get_live_portfolio, get_paper_portfolio
 from paper_trading.ledger import (
     DEFAULT_DB_PATH as PAPER_DB_PATH,
@@ -575,50 +576,72 @@ def render_scanner():
 def render_analytics():
     page_header(
         "Analytics & Backtesting",
-        "Historical simulation using the existing moving-average and RSI backtester.",
+        "Evaluate scanner scores against forward returns and Nifty 50.",
     )
     c1, c2, c3 = st.columns([2, 1, 1])
     symbol = c1.text_input(
-        "Backtest symbol", "RELIANCE.NS", key="wp_backtest_symbol"
+        "Stock symbol", "RELIANCE.NS", key="wp_eval_symbol"
     )
-    period = c2.selectbox("Period", ["6mo", "1y", "2y", "5y"], index=2)
-    capital = c3.number_input(
-        "Research capital (₹)",
-        min_value=1000.0,
-        value=float(settings.initial_capital_inr),
-        step=5000.0,
+    period = c2.selectbox(
+        "Historical period", ["1y", "2y", "5y"], index=1,
+        key="wp_eval_period",
     )
-    if st.button("Run backtest", type="primary"):
+    cost_bps = c3.number_input(
+        "Estimated round-trip costs (bps)", min_value=0.0,
+        max_value=500.0, value=20.0, step=5.0,
+        help="Illustrative combined fees and slippage estimate. "
+             "Not a broker/exchange tax calculation.",
+    )
+    minimum_score = st.slider(
+        "Minimum score for simulated entries",
+        min_value=50, max_value=95, value=70, step=5,
+    )
+    if st.button("Evaluate scanner history", type="primary"):
         try:
-            with st.spinner(f"Running backtest for {symbol}..."):
+            with st.spinner("Evaluating historical signals and Nifty 50..."):
                 prices = fetch_history(
                     symbol.strip(), period=period, interval="1d"
                 )
-                result = run_backtest(prices, initial_capital=capital)
-            st.session_state["wp_backtest_result"] = result
+                benchmark = fetch_history(
+                    "^NSEI", period=period, interval="1d"
+                )
+                result = evaluate_scanner_history(
+                    prices,
+                    benchmark,
+                    symbol=symbol.strip().upper(),
+                    benchmark_symbol="^NSEI",
+                    round_trip_cost_bps=cost_bps,
+                    minimum_score=minimum_score,
+                )
+            st.session_state["wp_scanner_evaluation"] = result
         except Exception as exc:
-            st.error(f"Backtest could not be completed: {exc}")
+            st.error(f"Scanner evaluation could not be completed: {exc}")
 
-    result = st.session_state.get("wp_backtest_result")
+    result = st.session_state.get("wp_scanner_evaluation")
     if result:
-        x1, x2, x3, x4 = st.columns(4)
-        x1.metric("Initial capital", money(result["initial_capital"]))
-        x2.metric("Final equity", money(result["final_equity"]))
-        x3.metric("Total return", f'{result["total_return_pct"]:.2f}%')
-        x4.metric("Maximum drawdown", f'{result["max_drawdown_pct"]:.2f}%')
-        st.metric("Trade events", result["trade_events"])
-        curve = result["equity_curve"].rename("Equity").reset_index()
-        fig = px.line(
-            curve, x=curve.columns[0], y="Equity",
-            title="Backtest equity curve",
-        )
-        st.plotly_chart(plot_style(fig, 390), use_container_width=True)
+        st.subheader("Evaluation coverage")
         st.caption(
-            "Historical simulation only. The existing engine does not model "
-            "intraday fills, liquidity, slippage or all transaction charges."
+            f'{result["symbol"]} · {result["date_start"]} to '
+            f'{result["date_end"]} · {result["event_count"]:,} '
+            f'signal/horizon observations · benchmark: '
+            f'{result["benchmark_symbol"] or "not available"}'
+        )
+        st.subheader("Score-band forward returns")
+        display_table(result["score_bands"])
+        st.subheader("Non-overlapping threshold simulation")
+        display_table(result["threshold_simulation"])
+        st.caption(result["methodology"])
+        st.warning(
+            "Historical results are not predictions. Score-band event studies "
+            "contain overlapping observations; use the separate non-overlapping "
+            "simulation for a more realistic single-instrument view. "
+            "The cost assumption is an estimate."
         )
     else:
-        st.info("Choose a symbol and run a backtest to see historical performance.")
+        st.info(
+            "Run an evaluation to measure 5-, 10- and 20-session outcomes "
+            "for each score band and compare with Nifty 50."
+        )
 
 
 def render_portfolio():
