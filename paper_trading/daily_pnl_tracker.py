@@ -23,6 +23,7 @@ IST = ZoneInfo("Asia/Kolkata")
 UTC = timezone.utc
 NSE_OPEN = time(9, 15)
 BASELINE_CUTOFF = time(9, 16)
+NSE_CLOSE = time(15, 30)
 
 
 def _market_time(now=None):
@@ -80,6 +81,12 @@ def _ensure_daily_pnl_schema(connection):
         connection.execute("""
             ALTER TABLE paper_daily_pnl
             ADD COLUMN baseline_at TEXT
+        """)
+
+    if "baseline_type" not in columns:
+        connection.execute("""
+            ALTER TABLE paper_daily_pnl
+            ADD COLUMN baseline_type TEXT
         """)
 
 
@@ -171,18 +178,29 @@ def capture_opening_baseline(
     now=None,
     db_path=DEFAULT_DB_PATH,
 ):
-    """Capture opening equity once between 09:15 and 09:16 IST."""
+    """Capture an opening or safe delayed baseline during NSE regular hours.
+
+    A delayed baseline is allowed only when no paper trade has been executed
+    since the regular session opened. Its P&L starts at the delayed snapshot
+    time and must not be presented as full-session P&L.
+    """
 
     current_time = _market_time(now)
 
     if current_time.weekday() >= 5:
         raise ValueError("Cannot capture an NSE baseline on a weekend.")
 
-    if not (NSE_OPEN <= current_time.time() <= BASELINE_CUTOFF):
+    if not (NSE_OPEN <= current_time.time() <= NSE_CLOSE):
         raise RuntimeError(
-            "Opening baseline can only be captured between "
-            "09:15 and 09:16 IST."
+            "Baseline capture is only allowed during NSE regular hours "
+            "(09:15–15:30 IST)."
         )
+
+    baseline_type = (
+        "OPENING"
+        if current_time.time() <= BASELINE_CUTOFF
+        else "DELAYED"
+    )
 
     trading_day = _trading_day(current_time)
     account = get_account(db_path)
@@ -229,8 +247,30 @@ def capture_opening_baseline(
             or current_positions != snapshot_positions
         ):
             raise RuntimeError(
-                "Paper account changed while opening baseline quotes were "
-                "being fetched. No baseline was saved; retry the capture."
+                "Paper account changed while baseline quotes were being "
+                "fetched. No baseline was saved; retry the capture."
+            )
+
+        # A baseline created after the opening window is valid only if no
+        # paper trades occurred earlier in this session. Check this while
+        # holding the write lock so an order cannot slip between the check
+        # and baseline insertion.
+        session_open = datetime.combine(
+            current_time.date(), NSE_OPEN, tzinfo=IST
+        )
+        session_open_utc = _utc_sql_timestamp(session_open)
+        prior_trades = connection.execute("""
+            SELECT COUNT(*) AS trade_count
+            FROM paper_trades
+            WHERE executed_at >= ?
+              AND executed_at <= ?
+        """, (session_open_utc, baseline_at)).fetchone()["trade_count"]
+
+        if prior_trades:
+            raise RuntimeError(
+                "Cannot create a baseline because paper trades already "
+                "occurred earlier today. The opening equity cannot be "
+                "reconstructed safely; paper entries remain blocked today."
             )
 
         connection.execute("""
@@ -239,19 +279,22 @@ def capture_opening_baseline(
                 opening_equity_paise,
                 realized_pnl_paise,
                 unrealized_pnl_paise,
-                baseline_at
+                baseline_at,
+                baseline_type
             )
-            VALUES (?, ?, 0, 0, ?)
+            VALUES (?, ?, 0, 0, ?, ?)
         """, (
             trading_day,
             equity_paise,
             baseline_at,
+            baseline_type,
         ))
 
     return {
         "trading_day": trading_day,
         "opening_equity": equity_paise / 100,
         "baseline_at": baseline_at,
+        "baseline_type": baseline_type,
     }
 
 
@@ -289,7 +332,7 @@ def update_daily_pnl(
         _ensure_daily_pnl_schema(connection)
 
         baseline = connection.execute("""
-            SELECT opening_equity_paise, baseline_at
+            SELECT opening_equity_paise, baseline_at, baseline_type
             FROM paper_daily_pnl
             WHERE trading_day = ?
         """, (trading_day,)).fetchone()
@@ -302,6 +345,7 @@ def update_daily_pnl(
 
         opening_equity_paise = baseline["opening_equity_paise"]
         baseline_at = baseline["baseline_at"]
+        baseline_type = baseline["baseline_type"] or "UNKNOWN"
         current_timestamp = _utc_sql_timestamp(current_time)
 
         realized_row = connection.execute("""
@@ -347,6 +391,7 @@ def update_daily_pnl(
             mark_to_market_component_paise / 100
         ),
         "baseline_at": baseline_at,
+        "baseline_type": baseline_type,
         "updated_at": current_timestamp,
         "snapshot_cash_paise": snapshot_cash_paise,
         "snapshot_positions": snapshot_positions,
