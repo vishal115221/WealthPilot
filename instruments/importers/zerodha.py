@@ -31,6 +31,10 @@ class InstrumentImportReport:
     imported_count: int
     skipped_count: int
     skipped_reasons: dict[str, int]
+    inserted_count: int = 0
+    updated_count: int = 0
+    unchanged_count: int = 0
+    deactivated_count: int = 0
 
 
 def _required_text(row, field):
@@ -85,7 +89,7 @@ def _expiry_date(value):
 
 
 def _underlying_symbol(row, trading_symbol):
-    """Use Kite's name when populated; otherwise parse its documented symbol form."""
+    """Use Kite's name when populated; otherwise parse its trading symbol."""
     name = row.get("name")
     if name is not None and str(name).strip():
         return str(name).strip().upper()
@@ -101,13 +105,13 @@ class ZerodhaInstrumentImporter:
     """Import supported rows from a KiteConnect instrument-master response."""
 
     SOURCE = "ZERODHA_KITE"
-    # Kite documents instrument_type as EQ/FUT/CE/PE and segment as
-    # NSE/NFO-FUT/NFO-OPT. Index underlyings are explicitly enumerated so
-    # stock contracts are not accidentally classified as indices.
     INDEX_UNDERLYINGS = frozenset({
-        "NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY",
-        "NIFTYNXT50",
+        "NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50",
     })
+    REFRESH_SCOPES = {
+        "NSE": ("NSE",),
+        "NFO": ("NFO-FUT", "NFO-OPT"),
+    }
 
     @classmethod
     def parse_row(cls, row):
@@ -136,21 +140,25 @@ class ZerodhaInstrumentImporter:
             expiry = _expiry_date(row.get("expiry"))
             underlying = _underlying_symbol(row, symbol)
             asset_class = (
-                AssetClass.INDEX
-                if underlying in cls.INDEX_UNDERLYINGS
+                AssetClass.INDEX if underlying in cls.INDEX_UNDERLYINGS
                 else AssetClass.EQUITY
             )
-            segment = "INDEX_FUTURES" if asset_class == AssetClass.INDEX else "STOCK_FUTURES"
+            segment = (
+                "INDEX_FUTURES" if asset_class == AssetClass.INDEX
+                else "STOCK_FUTURES"
+            )
         elif exchange == "NFO" and source_segment == "NFO-OPT" and source_type in {"CE", "PE"}:
             instrument_type = InstrumentType.OPTION
             expiry = _expiry_date(row.get("expiry"))
             underlying = _underlying_symbol(row, symbol)
             asset_class = (
-                AssetClass.INDEX
-                if underlying in cls.INDEX_UNDERLYINGS
+                AssetClass.INDEX if underlying in cls.INDEX_UNDERLYINGS
                 else AssetClass.EQUITY
             )
-            segment = "INDEX_OPTIONS" if asset_class == AssetClass.INDEX else "STOCK_OPTIONS"
+            segment = (
+                "INDEX_OPTIONS" if asset_class == AssetClass.INDEX
+                else "STOCK_OPTIONS"
+            )
             strike = _positive_decimal(row, "strike")
             option_type = OptionType.CALL if source_type == "CE" else OptionType.PUT
         else:
@@ -159,7 +167,7 @@ class ZerodhaInstrumentImporter:
                 f"{exchange}/{source_segment}/{source_type}."
             )
 
-        instrument = Instrument(
+        return Instrument(
             instrument_id="WP:" + ":".join([
                 "INDIA", exchange, segment, symbol.upper(),
                 expiry.isoformat() if expiry else "SPOT",
@@ -183,22 +191,16 @@ class ZerodhaInstrumentImporter:
             provider_symbol=symbol,
             provider_token=token,
         )
-        return instrument
 
     @classmethod
     def import_rows(cls, rows, store):
-        """Validate all supported rows, then persist them in one atomic batch.
-
-        Unsupported exchange/product rows are counted and skipped. A malformed
-        supported row aborts the import before any records are written.
-        """
+        """Validate all supported rows, then persist them in one atomic batch."""
         if rows is None:
             raise ValueError("Zerodha returned no instrument-master response.")
 
         instruments = []
         skipped = Counter()
         received = 0
-
         for row in rows:
             received += 1
             try:
@@ -216,14 +218,82 @@ class ZerodhaInstrumentImporter:
         )
 
     @classmethod
+    def refresh_rows(cls, rows, store, *, exchange):
+        """Reconcile a complete exchange snapshot without risking partial deactivation.
+
+        Only NSE cash or NFO futures/options scopes are currently supported.
+        Any unsupported row inside the requested scope aborts the refresh,
+        because treating an unknown row as absent could deactivate valid data.
+        """
+        if rows is None:
+            raise ValueError("Zerodha returned no instrument-master response.")
+        exchange_value = str(exchange).strip().upper()
+        if exchange_value not in cls.REFRESH_SCOPES:
+            raise ValueError(f"Refresh is not supported for exchange {exchange_value!r}.")
+
+        segments = cls.REFRESH_SCOPES[exchange_value]
+        instruments = []
+        skipped = Counter()
+        received = 0
+        for row in rows:
+            received += 1
+            if not isinstance(row, dict):
+                raise ValueError("Each Zerodha instrument row must be a dictionary.")
+            row_exchange = str(row.get("exchange", "")).strip().upper()
+            row_segment = str(row.get("segment", "")).strip().upper()
+            try:
+                instruments.append(cls.parse_row(row))
+            except UnsupportedInstrumentRow as exc:
+                if row_exchange == exchange_value and row_segment in segments:
+                    raise ValueError(
+                        "Cannot safely refresh snapshot: unsupported row exists "
+                        f"inside requested scope ({exc})."
+                    ) from exc
+                skipped[str(exc)] += 1
+
+        if not instruments:
+            raise ValueError("Refusing to refresh from a snapshot with no supported instruments.")
+
+        counts = store.reconcile_snapshot(
+            instruments,
+            market=Market.INDIA,
+            exchange=exchange_value,
+            segments=segments,
+            source=cls.SOURCE,
+            received_count=received,
+            skipped_count=sum(skipped.values()),
+        )
+        return InstrumentImportReport(
+            source=cls.SOURCE,
+            received_count=received,
+            imported_count=len(instruments),
+            skipped_count=sum(skipped.values()),
+            skipped_reasons=dict(sorted(skipped.items())),
+            **counts,
+        )
+
+    @classmethod
     def fetch_and_import(cls, kite_client, store, exchange=None):
-        """Fetch the official instrument dump through an authenticated Kite client."""
+        """Fetch and insert a one-time catalogue using an authenticated Kite client."""
         if not hasattr(kite_client, "instruments"):
             raise TypeError("kite_client must provide an instruments() method.")
-
         rows = (
             kite_client.instruments()
             if exchange is None
             else kite_client.instruments(exchange)
         )
         return cls.import_rows(rows, store)
+
+    @classmethod
+    def fetch_and_refresh(cls, kite_client, store, *, exchange):
+        """Fetch a complete exchange dump and reconcile its supported scope."""
+        if not hasattr(kite_client, "instruments"):
+            raise TypeError("kite_client must provide an instruments() method.")
+        exchange_value = str(exchange).strip().upper()
+        if exchange_value not in cls.REFRESH_SCOPES:
+            raise ValueError(f"Refresh is not supported for exchange {exchange_value!r}.")
+        return cls.refresh_rows(
+            kite_client.instruments(exchange_value),
+            store,
+            exchange=exchange_value,
+        )
