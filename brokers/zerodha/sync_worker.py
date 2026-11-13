@@ -11,6 +11,8 @@ from brokers.zerodha.snapshot_store import (
     initialize_database,
     save_failure,
     save_success,
+    archive_live_orders,
+    archive_live_trades,
     start_worker_health,
     update_worker_health,
 )
@@ -62,6 +64,16 @@ def run_sync_cycle(client, db_path=None, datasets=None):
         method_name, _interval = SYNC_SCHEDULE[dataset]
         try:
             payload = getattr(client, method_name)()
+            if dataset == "orders":
+                if db_path is None:
+                    archive_live_orders(payload)
+                else:
+                    archive_live_orders(payload, db_path)
+            elif dataset == "trades":
+                if db_path is None:
+                    archive_live_trades(payload)
+                else:
+                    archive_live_trades(payload, db_path)
             if db_path is None:
                 save_success(dataset, payload)
             else:
