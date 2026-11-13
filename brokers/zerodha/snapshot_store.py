@@ -36,6 +36,22 @@ def initialize_database(db_path=DEFAULT_DB_PATH):
             )
         """)
         connection.execute("""
+            CREATE TABLE IF NOT EXISTS live_orders (
+                broker_id TEXT PRIMARY KEY,
+                payload_json TEXT NOT NULL,
+                first_seen_at TEXT NOT NULL,
+                last_seen_at TEXT NOT NULL
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS live_trades (
+                broker_id TEXT PRIMARY KEY,
+                payload_json TEXT NOT NULL,
+                first_seen_at TEXT NOT NULL,
+                last_seen_at TEXT NOT NULL
+            )
+        """)
+        connection.execute("""
             CREATE TABLE IF NOT EXISTS worker_health (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
                 status TEXT NOT NULL,
@@ -187,3 +203,77 @@ def get_worker_health(db_path=DEFAULT_DB_PATH):
             "SELECT * FROM worker_health WHERE id = 1"
         ).fetchone()
     return dict(row) if row else None
+
+
+
+def _archive_broker_records(
+    table,
+    records,
+    id_field,
+    db_path=DEFAULT_DB_PATH,
+):
+    """Upsert broker records by stable broker ID, retaining first-seen time."""
+    if table not in {"live_orders", "live_trades"}:
+        raise ValueError("Unsupported broker history table.")
+    if not isinstance(records, list):
+        raise ValueError(f"{table} payload must be a list.")
+
+    prepared = []
+    now = utc_now()
+    for record in records:
+        if not isinstance(record, dict):
+            raise ValueError(f"Each {table} record must be an object.")
+        broker_id = record.get(id_field)
+        if broker_id is None or not str(broker_id).strip():
+            raise ValueError(f"Each {table} record requires {id_field}.")
+        prepared.append((
+            str(broker_id).strip(),
+            json.dumps(record, default=str),
+            now,
+        ))
+
+    with get_connection(db_path) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        connection.executemany(
+            f"""
+            INSERT INTO {table} (
+                broker_id, payload_json, first_seen_at, last_seen_at
+            ) VALUES (?, ?, ?, ?)
+            ON CONFLICT(broker_id) DO UPDATE SET
+                payload_json=excluded.payload_json,
+                last_seen_at=excluded.last_seen_at
+            """,
+            [(broker_id, payload, now, now) for broker_id, payload, _ in prepared],
+        )
+
+    return len(prepared)
+
+
+def archive_live_orders(records, db_path=DEFAULT_DB_PATH):
+    return _archive_broker_records(
+        "live_orders", records, "order_id", db_path
+    )
+
+
+def archive_live_trades(records, db_path=DEFAULT_DB_PATH):
+    return _archive_broker_records(
+        "live_trades", records, "trade_id", db_path
+    )
+
+
+def _get_archived_records(table, db_path=DEFAULT_DB_PATH):
+    if table not in {"live_orders", "live_trades"}:
+        raise ValueError("Unsupported broker history table.")
+    with get_connection(db_path) as connection:
+        rows = connection.execute(
+            f"SELECT payload_json FROM {table} ORDER BY first_seen_at DESC, broker_id DESC"
+        ).fetchall()
+    return [json.loads(row["payload_json"]) for row in rows]
+
+
+def get_archived_live_orders(db_path=DEFAULT_DB_PATH):
+    return _get_archived_records("live_orders", db_path)
+
+
+def get_archived_live_trades(db_path=DEFAULT_DB_PATH):
+    return _get_archived_records("live_trades", db_path)
