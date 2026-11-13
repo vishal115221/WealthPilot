@@ -232,3 +232,61 @@ def test_buy_trade_records_zero_realized_pnl(paper_db):
 def test_public_execution_bypassing_safe_wrapper_is_not_exposed():
     assert not hasattr(execution_module, "execute_paper_order")
     assert callable(execution_module._execute_paper_order)
+
+
+
+def test_buy_persists_stop_loss_and_aggregate_risk(paper_db):
+    from paper_trading.execution import get_aggregate_open_risk
+
+    _execute_paper_order(
+        "INFY", "NSE", "BUY", 10, 100,
+        fee_rate=0, stop_price=95, db_path=paper_db,
+    )
+
+    position = get_paper_positions(paper_db)[0]
+    aggregate = get_aggregate_open_risk(paper_db)
+
+    assert position["stop_price"] == 95
+    assert aggregate["estimated_total_open_risk"] == 50
+    assert aggregate["risk_complete"] is True
+
+
+def test_adding_to_position_never_loosens_saved_stop(paper_db):
+    _execute_paper_order(
+        "INFY", "NSE", "BUY", 10, 100,
+        fee_rate=0, stop_price=95, db_path=paper_db,
+    )
+    _execute_paper_order(
+        "INFY", "NSE", "BUY", 5, 100,
+        fee_rate=0, stop_price=90, db_path=paper_db,
+    )
+
+    position = get_paper_positions(paper_db)[0]
+    assert position["quantity"] == 15
+    assert position["stop_price"] == 95
+
+
+def test_legacy_position_without_stop_is_reported_as_unknown_risk(paper_db):
+    from paper_trading.execution import get_aggregate_open_risk
+
+    _execute_paper_order(
+        "INFY", "NSE", "BUY", 10, 100,
+        fee_rate=0, db_path=paper_db,
+    )
+    aggregate = get_aggregate_open_risk(paper_db)
+
+    assert aggregate["risk_complete"] is False
+    assert aggregate["positions_with_unknown_stop"] == [
+        {"symbol": "INFY", "exchange": "NSE"}
+    ]
+
+
+def test_stop_loss_can_be_configured_for_existing_legacy_position(paper_db):
+    from paper_trading.ledger import set_position_stop_loss
+
+    _execute_paper_order(
+        "INFY", "NSE", "BUY", 10, 100,
+        fee_rate=0, db_path=paper_db,
+    )
+    assert set_position_stop_loss("INFY", "NSE", 95, paper_db) is True
+    assert get_paper_positions(paper_db)[0]["stop_price"] == 95
