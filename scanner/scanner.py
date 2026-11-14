@@ -113,6 +113,16 @@ def score_latest_candle(frame: pd.DataFrame, symbol: str) -> dict:
         "symbol": symbol,
         "date": str(data.index[-1].date()),
         "close": round(close, 2),
+        "atr14": (
+            round(float(latest["ATR_14"]), 4)
+            if "ATR_14" in latest.index and pd.notna(latest["ATR_14"])
+            else None
+        ),
+        "prior_20_low": (
+            round(float(latest["PRIOR_20_LOW"]), 2)
+            if "PRIOR_20_LOW" in latest.index and pd.notna(latest["PRIOR_20_LOW"])
+            else None
+        ),
         "sma20": round(sma20, 2),
         "sma50": round(sma50, 2),
         "rsi14": round(rsi, 2),
