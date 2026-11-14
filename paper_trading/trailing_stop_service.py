@@ -22,13 +22,16 @@ def update_paper_trailing_stops(
     *,
     now=None,
     db_path=DEFAULT_DB_PATH,
+    apply=True,
 ):
-    """Tighten paper stops using validated fresh quotes and supplied ATRs.
+    """Preview or tighten paper stops using validated fresh quotes and supplied ATRs.
 
     atr_by_instrument keys use 'NSE:SYMBOL'. Values must be positive ATR
     values calculated from completed candles. A missing ATR skips that
     position; a stale/missing quote rejects the whole update before writes.
     """
+    if not isinstance(apply, bool):
+        raise ValueError("apply must be a boolean.")
     if quote_client is None:
         raise ValueError("A read-only Zerodha quote client is required.")
     if not isinstance(atr_by_instrument, dict):
@@ -70,6 +73,7 @@ def update_paper_trailing_stops(
 
     updated = []
     unchanged = []
+    preview = []
     for position, key, quote, result in proposals:
         if result["triggered"]:
             unchanged.append({
@@ -85,6 +89,18 @@ def update_paper_trailing_stops(
                 "stop_price": result["stop_price"],
                 "reason": result["reason"],
                 "quote_timestamp": quote["quote_timestamp"],
+            })
+            continue
+
+        if not apply:
+            preview.append({
+                "instrument": key,
+                "previous_stop": position["stop_price"],
+                "proposed_stop": result["stop_price"],
+                "market_price": quote["last_price"],
+                "reason": result["reason"],
+                "quote_timestamp": quote["quote_timestamp"],
+                "strategy": position.get("strategy", "UNATTRIBUTED"),
             })
             continue
 
@@ -110,6 +126,8 @@ def update_paper_trailing_stops(
         "updated": updated,
         "unchanged": unchanged,
         "skipped": skipped,
+        "preview": preview,
+        "applied": apply,
         "paper_only": True,
         "broker_orders_placed": 0,
     }
