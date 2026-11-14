@@ -43,13 +43,19 @@ def _directional_score(
     score = 2  # daily trend aligned with its SMA20/SMA50 structure
     if fifteen_direction == direction:
         score += 3
+    elif fifteen_direction in {"BULLISH", "BEARISH"}:
+        score -= 3  # explicit 15m conflict must materially reduce the score
+
     if five_direction == direction:
         score += 3
+    elif five_direction in {"BULLISH", "BEARISH"}:
+        score -= 2  # 5m counter-trend setup is a smaller, but real, penalty
+
     if relative_volume >= 1.5:
         score += 2
     elif relative_volume >= 1.0:
         score += 1
-    return min(score, 10), direction
+    return max(0, min(score, 10)), direction
 
 
 def assess_intraday_data_age(timestamp, *, now=None) -> dict:
@@ -122,6 +128,12 @@ def scan_intraday_symbol(
         "overall": combined["overall"],
         "rank_score": rank_score,
         "score_direction": score_direction,
+        "timeframe_conflict": (
+            (fifteen["signal"].replace("_SETUP", "") in {"BULLISH", "BEARISH"}
+             and fifteen["signal"].replace("_SETUP", "") != score_direction)
+            or (five["signal"].replace("_SETUP", "") in {"BULLISH", "BEARISH"}
+                and five["signal"].replace("_SETUP", "") != score_direction)
+        ),
         "daily_trend": daily_trend["direction"],
         "daily_close": round(daily_trend["close"], 2),
         "sma20": round(daily_trend["sma20"], 2),
