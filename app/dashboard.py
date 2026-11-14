@@ -2314,14 +2314,19 @@ def render_settings():
                 )
                 expense_submitted = st.form_submit_button("Record expense")
             if expense_submitted:
-                try:
-                    budget.record_expense(
-                        expense_category, expense_amount, expense_description
+                if not expense_description.strip():
+                    st.warning(
+                        "Please enter a short description before recording this expense."
                     )
-                    st.success("Expense recorded in the shared project budget.")
-                    st.rerun()
-                except (ValueError, ProjectBudgetExceededError) as exc:
-                    st.error(str(exc))
+                else:
+                    try:
+                        budget.record_expense(
+                            expense_category, expense_amount, expense_description
+                        )
+                        st.success("Expense recorded in the shared project budget.")
+                        st.rerun()
+                    except (ValueError, ProjectBudgetExceededError) as exc:
+                        st.error(str(exc))
     except Exception as exc:
         st.error(f"Project budget could not be loaded: {exc}")
 
