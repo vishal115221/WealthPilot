@@ -55,3 +55,38 @@ def test_rejects_non_recent_data_for_paper_risk_review(data_status):
 def test_missing_or_invalid_market_data_returns_unavailable():
     assert build_intraday_trade_setup(_scan(atr14=None))["setup_status"] == "UNAVAILABLE"
     assert build_intraday_trade_setup(_scan(last_intraday_close=0))["setup_status"] == "UNAVAILABLE"
+
+
+def test_uses_breakout_trigger_and_structure_stop_when_tighter():
+    result = build_intraday_trade_setup(_scan(
+        latest_high=101.0,
+        latest_low=99.0,
+        prior_20_low=99.5,
+        prior_20_high=105.0,
+    ))
+    assert result["entry_trigger"] == 101.0
+    assert result["entry_low"] == 101.0
+    assert result["trigger_status"] == "WAIT_FOR_BREAK_ABOVE_LATEST_CANDLE_HIGH"
+    assert result["stop_method"] == "STRUCTURE"
+    assert result["stop_loss"] == 99.3
+    assert result["resistance_flag"] == "RESISTANCE_BEFORE_TARGET_1"
+
+
+def test_marks_excessively_wide_structure_stop_ineligible():
+    result = build_intraday_trade_setup(_scan(
+        latest_high=100.0,
+        prior_20_low=94.0,
+    ))
+    assert result["setup_status"] == "NOT_ELIGIBLE_STOP_TOO_WIDE"
+
+
+def test_transaction_costs_reduce_net_reward_risk():
+    zero_cost = build_intraday_trade_setup(_scan(), round_trip_cost_bps=0)
+    with_cost = build_intraday_trade_setup(_scan(), round_trip_cost_bps=20)
+    assert with_cost["net_risk_reward_1"] < zero_cost["net_risk_reward_1"]
+    assert with_cost["estimated_cost_per_share"] > 0
+
+
+def test_rejects_invalid_cost_assumption():
+    result = build_intraday_trade_setup(_scan(), round_trip_cost_bps=600)
+    assert result["setup_status"] == "UNAVAILABLE"
