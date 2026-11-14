@@ -1,13 +1,12 @@
 """Provider-neutral orchestration for research-only AI requests.
 
-No concrete paid provider is implemented here. Provider adapters must enforce
-their own output-token ceiling and return actual usage cost with each response.
+No concrete paid provider is implemented here. AI spend is reserved against
+the AI category of the single shared WealthPilot project budget.
 """
-
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Protocol
 
-from ai_layer.budget import AIBudget
+from ai_layer.budget import ProjectBudget
 from ai_layer.policy import (
     AIResearchBrief,
     build_research_context,
@@ -31,13 +30,9 @@ class ProviderResult:
 
 
 class AIProvider(Protocol):
-    def generate(
-        self,
-        task: str,
-        context: dict,
-        max_output_tokens: int,
-    ) -> ProviderResult:
-        """Return validated-usage metadata and structured provider output."""
+    def generate(self, task: str, context: dict,
+                 max_output_tokens: int) -> ProviderResult:
+        """Return structured output and actual billed usage."""
 
 
 @dataclass(frozen=True)
@@ -50,7 +45,7 @@ class AIServiceResult:
 class AIResearchService:
     """Budget-gated, allowlisted, research-only provider orchestration."""
 
-    def __init__(self, budget: AIBudget, provider: AIProvider | None = None,
+    def __init__(self, budget: ProjectBudget, provider: AIProvider | None = None,
                  enabled: bool = False, max_output_tokens: int = 600):
         if not isinstance(max_output_tokens, int) or isinstance(max_output_tokens, bool) or not 1 <= max_output_tokens <= 2000:
             raise ValueError("max_output_tokens must be an integer from 1 to 2000.")
@@ -59,13 +54,8 @@ class AIResearchService:
         self.enabled = enabled
         self.max_output_tokens = max_output_tokens
 
-    def analyze(
-        self,
-        task: str,
-        signals,
-        estimated_cost_inr,
-        market_context=None,
-    ) -> AIServiceResult:
+    def analyze(self, task: str, signals, estimated_cost_inr,
+                market_context=None) -> AIServiceResult:
         normalized_task = validate_ai_task(task)
         if not self.enabled:
             raise AIServiceDisabledError(
@@ -77,7 +67,7 @@ class AIResearchService:
             )
 
         context = build_research_context(signals, market_context)
-        reservation_id = self.budget.reserve(estimated_cost_inr)
+        reservation_id = self.budget.reserve("AI", estimated_cost_inr)
         try:
             provider_result = self.provider.generate(
                 task=normalized_task,
@@ -85,15 +75,12 @@ class AIResearchService:
                 max_output_tokens=self.max_output_tokens,
             )
         except Exception:
-            # Provider adapters must only raise without usage when the request
-            # was not billed. If usage is known, they must return ProviderResult
-            # so the budget can be settled rather than released.
+            # Adapters may raise only when they know the request was not billed.
             self.budget.release(reservation_id)
             raise
 
         if not isinstance(provider_result, ProviderResult):
-            # A request may have been billed, but usage is unavailable. Retain
-            # the reservation to fail closed rather than freeing budget.
+            # Unknown billing is not released; fail closed and retain reservation.
             raise TypeError(
                 "Provider must return ProviderResult with actual usage cost; "
                 "budget reservation retained."
