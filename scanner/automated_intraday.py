@@ -5,6 +5,8 @@ historical data. It is research-only and never creates orders.
 """
 from __future__ import annotations
 
+import pandas as pd
+
 from data.market_data import fetch_history
 from data.yahoo_intraday import fetch_yahoo_intraday_candles
 from scanner.multi_timeframe import (
@@ -77,7 +79,7 @@ def scan_intraday_symbol(
         "5m_bullish_checks": five["bullish_points"],
         "5m_bearish_checks": five["bearish_points"],
         "last_intraday_close": round(five["close"], 2),
-        "intraday_as_of": five["timestamp"],
+        "intraday_as_of": pd.Timestamp(five["timestamp"]).tz_convert("Asia/Kolkata").isoformat(),
         "relative_volume": round(five["relative_volume"], 2),
         "atr14": round(five["atr14"], 2) if five["atr14"] is not None else None,
         "data_source": "Yahoo Finance historical (third-party)",
