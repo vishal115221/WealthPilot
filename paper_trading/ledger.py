@@ -85,6 +85,7 @@ def initialize_ledger(
                 quantity REAL NOT NULL CHECK (quantity > 0),
                 price_paise INTEGER,
                 status TEXT NOT NULL,
+                strategy TEXT NOT NULL DEFAULT 'UNATTRIBUTED',
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )
@@ -101,6 +102,7 @@ def initialize_ledger(
                 price_paise INTEGER NOT NULL,
                 fees_paise INTEGER NOT NULL DEFAULT 0,
                 realized_pnl_paise INTEGER NOT NULL DEFAULT 0,
+                strategy TEXT NOT NULL DEFAULT 'UNATTRIBUTED',
                 executed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 FOREIGN KEY (order_id) REFERENCES paper_orders(id)
             )
@@ -118,6 +120,23 @@ def initialize_ledger(
             connection.execute("""
                 ALTER TABLE paper_trades
                 ADD COLUMN realized_pnl_paise INTEGER NOT NULL DEFAULT 0
+            """)
+        if "strategy" not in trade_columns:
+            connection.execute("""
+                ALTER TABLE paper_trades
+                ADD COLUMN strategy TEXT NOT NULL DEFAULT 'UNATTRIBUTED'
+            """)
+
+        order_columns = {
+            row["name"]
+            for row in connection.execute(
+                "PRAGMA table_info(paper_orders)"
+            ).fetchall()
+        }
+        if "strategy" not in order_columns:
+            connection.execute("""
+                ALTER TABLE paper_orders
+                ADD COLUMN strategy TEXT NOT NULL DEFAULT 'UNATTRIBUTED'
             """)
 
         connection.execute("""
@@ -141,6 +160,11 @@ def initialize_ledger(
             connection.execute("""
                 ALTER TABLE paper_positions
                 ADD COLUMN stop_price_paise INTEGER
+            """)
+        if "strategy" not in position_columns:
+            connection.execute("""
+                ALTER TABLE paper_positions
+                ADD COLUMN strategy TEXT NOT NULL DEFAULT 'UNATTRIBUTED'
             """)
 
         connection.execute("""
