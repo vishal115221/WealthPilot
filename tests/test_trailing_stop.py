@@ -44,7 +44,6 @@ def test_already_touched_stop_is_reported_without_moving_it():
 @pytest.mark.parametrize("kwargs", [
     {"entry_price": 0},
     {"current_price": float("nan")},
-    {"current_stop": 100},
     {"atr": -1},
     {"atr_multiple": 0},
     {"profit_lock_fraction": 1.1},
@@ -80,3 +79,12 @@ def test_profit_locked_stop_can_trail_again_on_later_price_update():
     )
     assert first["stop_price"] == 106
     assert second["stop_price"] >= first["stop_price"]
+
+
+def test_break_even_stop_is_valid_after_profit_lock():
+    result = calculate_trailing_stop(
+        entry_price=100, current_price=110, current_stop=100, atr=2,
+        atr_multiple=2, profit_lock_trigger_atr=2,
+    )
+    assert result["stop_price"] >= 100
+    assert result["changed"] is True
