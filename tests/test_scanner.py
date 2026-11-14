@@ -58,3 +58,15 @@ def test_scanner_identifies_overbought_momentum():
     result = score_latest_candle(frame, "HOT")
 
     assert "RSI_OVERBOUGHT" in result["risk_flags"] or result["rsi14"] <= 70
+
+
+def test_scan_symbol_labels_yahoo_historical_data_source(monkeypatch):
+    import scanner.scanner as scanner_module
+
+    monkeypatch.setattr(
+        scanner_module,
+        "fetch_history",
+        lambda symbol, period="6mo": _uptrend_frame(),
+    )
+    result = scanner_module.scan_symbol("RELIANCE.NS")
+    assert result["data_source"] == "Yahoo Finance historical (third-party)"
