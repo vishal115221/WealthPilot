@@ -9,7 +9,7 @@ from pathlib import Path
 
 from paper_trading.ledger import DEFAULT_DB_PATH as DEFAULT_PAPER_DB_PATH
 from paper_trading.ledger import _connect as _paper_connect
-from paper_trading.ledger import get_account
+from paper_trading.ledger import get_account, initialize_ledger
 from paper_trading.execution import (
     get_paper_orders,
     get_paper_positions,
@@ -119,6 +119,15 @@ def get_paper_portfolio(db_path=DEFAULT_PAPER_DB_PATH):
             "daily_pnl": None,
             "strategy_summary": {},
         }
+
+    # Existing installations may still have the pre-attribution SQLite
+    # schema. Run the idempotent ledger migration before reading strategy
+    # columns. INSERT OR IGNORE preserves the existing account and balances.
+    initialize_ledger(
+        initial_capital=account["initial_capital"],
+        db_path=db_path,
+    )
+    account = get_account(db_path)
 
     return {
         "mode": PAPER,
