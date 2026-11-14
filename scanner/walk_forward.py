@@ -57,6 +57,10 @@ def walk_forward_validate(
     step = test_sessions if step_sessions is None else step_sessions
     if step <= 0:
         raise ValueError("step_sessions must be positive.")
+    if step < test_sessions:
+        raise ValueError(
+            "step_sessions must be at least test_sessions to prevent overlapping test windows."
+        )
     if minimum_training_trades <= 0:
         raise ValueError("minimum_training_trades must be positive.")
     if not thresholds or any(
