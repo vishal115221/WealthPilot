@@ -1229,13 +1229,16 @@ def render_scanner():
             key="wp_intraday_round_trip_cost_bps",
         )
         setup_rows = []
+        eligible_candidates = []
         for item in automated_results:
             if item.get("overall") == "DATA_ERROR":
                 continue
-            setup_rows.append({
-                "symbol": item.get("symbol"),
-                **build_intraday_trade_setup(item, round_trip_cost_bps=cost_bps),
-            })
+            setup = build_intraday_trade_setup(
+                item, round_trip_cost_bps=cost_bps
+            )
+            setup_rows.append({"symbol": item.get("symbol"), **setup})
+            if setup.get("setup_status") == "ELIGIBLE_FOR_PAPER_RISK_REVIEW":
+                eligible_candidates.append((item.get("symbol"), setup))
         if setup_rows:
             setup_frame = pd.DataFrame(setup_rows)
             setup_columns = [
@@ -1255,11 +1258,78 @@ def render_scanner():
                 "setups with stop distance above 2 ATR are rejected. Targets are 1.5R/2.5R. "
                 "Net R:R deducts the illustrative round-trip cost assumption."
             )
-            st.warning(
-                "Quantity and rupee risk are deliberately not estimated here. "
-                "They require a separate central risk-engine review using current "
-                "Paper account cash, daily P&L, open positions and safety controls."
+            st.subheader("Central risk-engine Paper trade preview")
+            st.caption(
+                "Read-only sizing preview for eligible setups. It uses the isolated "
+                "Paper ledger, current daily P&L snapshot and persistent entry kill switch. "
+                "It does not submit or record an order."
             )
+            if st.button(
+                "Refresh Paper risk snapshot",
+                key="wp_refresh_paper_risk_snapshot",
+            ):
+                try:
+                    from brokers.zerodha.client import get_authenticated_client
+                    from paper_trading.daily_pnl_tracker import (
+                        capture_opening_baseline, update_daily_pnl,
+                    )
+                    from datetime import datetime
+                    from zoneinfo import ZoneInfo
+
+                    quote_client = get_authenticated_client()
+                    portfolio = get_paper_portfolio(PAPER_DB_PATH)
+                    today = datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()
+                    daily = portfolio.get("daily_pnl") if portfolio.get("available") else None
+                    if not daily or daily.get("trading_day") != today or not daily.get("baseline_at"):
+                        capture_opening_baseline(quote_client, db_path=PAPER_DB_PATH)
+                    update_daily_pnl(quote_client, db_path=PAPER_DB_PATH)
+                    st.success("Paper daily P&L and account snapshot refreshed from validated Zerodha quotes.")
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"Paper risk snapshot could not be refreshed: {exc}")
+
+            if not eligible_candidates:
+                st.info(
+                    "No scanner setups currently qualify for Paper risk review. "
+                    "The system will not calculate a trade size for ineligible setups."
+                )
+            else:
+                paper_portfolio = get_paper_portfolio(PAPER_DB_PATH)
+                paper_safety = get_paper_kill_switch(PAPER_DB_PATH)
+                from paper_trading.trade_preview import build_paper_trade_preview
+
+                preview_rows = []
+                for candidate_symbol, candidate_setup in eligible_candidates:
+                    preview = build_paper_trade_preview(
+                        candidate_setup,
+                        symbol=candidate_symbol,
+                        account=paper_portfolio.get("account") if paper_portfolio.get("available") else None,
+                        positions=paper_portfolio.get("positions", []),
+                        daily_pnl=paper_portfolio.get("daily_pnl"),
+                        safety=paper_safety,
+                        round_trip_cost_bps=cost_bps,
+                    )
+                    preview_rows.append({
+                        "symbol": candidate_symbol,
+                        "preview_status": preview["preview_status"],
+                        "quantity": preview["quantity"],
+                        "entry": preview["entry_price"],
+                        "stop": preview["stop_loss"],
+                        "target_1": preview["target_1"],
+                        "target_2": preview["target_2"],
+                        "estimated_stop_risk": preview["estimated_stop_risk"],
+                        "estimated_total_risk": preview["estimated_total_risk"],
+                        "required_cash": preview["required_cash"],
+                        "available_cash": preview["available_cash"],
+                        "remaining_cash": preview["remaining_cash"],
+                        "reason": preview["reason"],
+                    })
+                display_table(preview_rows)
+                st.warning(
+                    "A READY preview is not an order approval. No order is placed here. "
+                    "Risk estimates assume the stop executes as planned; gaps, slippage "
+                    "and actual fees can increase losses."
+                )
 
         successful = sum(
             1 for item in automated_results if item.get("overall") != "DATA_ERROR"
@@ -1271,8 +1341,8 @@ def render_scanner():
         )
         st.warning(
             "Research-only scanner. ATR levels are indicative calculations, not "
-            "approved orders or guaranteed fills. Position sizing is not yet "
-            "connected to the central risk engine. No orders are placed."
+            "approved orders or guaranteed fills. Any Paper preview is read-only "
+            "and requires a separate explicit approval workflow before execution."
         )
     else:
         st.info("Run the automated intraday scan to compare the selected NSE symbols.")
