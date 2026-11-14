@@ -114,6 +114,10 @@ def classify_intraday_setup(frame: pd.DataFrame) -> dict:
         "atr14": (
             float(latest["ATR_14"]) if pd.notna(latest["ATR_14"]) else None
         ),
+        "latest_high": float(latest["High"]),
+        "latest_low": float(latest["Low"]),
+        "prior_20_high": float(prior_high) if pd.notna(prior_high) else None,
+        "prior_20_low": float(prior_low) if pd.notna(prior_low) else None,
         "checks": checks if signal != "BEARISH_SETUP" else bearish_checks,
         "timestamp": data.index[-1].isoformat(),
         "warning": "Research signal only; not a probability or trade instruction.",
