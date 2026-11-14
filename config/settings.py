@@ -21,6 +21,12 @@ class Settings:
     live_trading_enabled: bool = False
     require_order_approval: bool = True
 
+    # AI research is disabled until a provider adapter is explicitly configured.
+    ai_enabled: bool = os.getenv("AI_ENABLED", "false").strip().lower() == "true"
+    ai_monthly_budget_inr: float = float(
+        os.getenv("AI_MONTHLY_BUDGET_INR", "3000")
+    )
+
     risk_per_trade: float = 0.005
     max_daily_loss: float = 0.01
 
