@@ -222,3 +222,42 @@ def test_kill_switch_rejects_non_boolean_value(tmp_path):
     initialize_ledger(50_000, db_path=db_path)
     with pytest.raises(ValueError, match="boolean"):
         set_paper_kill_switch(1, db_path=db_path)
+
+
+def test_trailing_stop_persistence_only_allows_tightening(tmp_path):
+    from paper_trading.ledger import tighten_position_stop_loss
+    from paper_trading.execution import _execute_paper_order, get_paper_positions
+
+    db_path = tmp_path / "trailing.db"
+    initialize_ledger(50_000, db_path)
+    _execute_paper_order(
+        "INFY", "NSE", "BUY", 10, 100, fee_rate=0,
+        stop_price=95, db_path=db_path,
+    )
+
+    tightened = tighten_position_stop_loss(
+        "INFY", "NSE", 102, 110, db_path
+    )
+    assert tightened["updated"] is True
+    assert get_paper_positions(db_path)[0]["stop_price"] == 102
+
+    ignored = tighten_position_stop_loss(
+        "INFY", "NSE", 99, 110, db_path
+    )
+    assert ignored["updated"] is False
+    assert get_paper_positions(db_path)[0]["stop_price"] == 102
+
+
+def test_trailing_stop_cannot_be_at_or_above_market(tmp_path):
+    from paper_trading.ledger import tighten_position_stop_loss
+    from paper_trading.execution import _execute_paper_order
+
+    db_path = tmp_path / "trailing_market.db"
+    initialize_ledger(50_000, db_path)
+    _execute_paper_order(
+        "INFY", "NSE", "BUY", 1, 100, fee_rate=0,
+        stop_price=95, db_path=db_path,
+    )
+
+    with pytest.raises(ValueError, match="below the current market"):
+        tighten_position_stop_loss("INFY", "NSE", 110, 110, db_path)
