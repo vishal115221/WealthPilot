@@ -74,6 +74,7 @@ def _execute_paper_order(
     db_path=DEFAULT_DB_PATH,
     connection=None,
     stop_price=None,
+    strategy="UNATTRIBUTED",
 ):
     """Internal ledger primitive; application code must use safe execution.
 
@@ -96,6 +97,10 @@ def _execute_paper_order(
         price,
         fee_rate,
     )
+
+    strategy = str(strategy).strip().upper()
+    if strategy not in {"INTRADAY", "SWING", "UNATTRIBUTED"}:
+        raise ValueError("Strategy must be INTRADAY, SWING or UNATTRIBUTED.")
 
     stop_price_paise = None
     if stop_price is not None:
@@ -159,6 +164,12 @@ def _execute_paper_order(
         current_cash = account["available_cash_paise"]
         current_realized_pnl = account["realized_pnl_paise"]
 
+        if position is not None and position["strategy"] != strategy:
+            raise ValueError(
+                "An open symbol position already belongs to strategy "
+                f"{position['strategy']}; close it before changing strategy attribution."
+            )
+
         if side == "BUY":
             total_debit = gross_paise + fee_paise
 
@@ -218,13 +229,15 @@ def _execute_paper_order(
                     exchange,
                     quantity,
                     average_price_paise,
-                    stop_price_paise
+                    stop_price_paise,
+                    strategy
                 )
-                VALUES (?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT(symbol, exchange) DO UPDATE SET
                     quantity = excluded.quantity,
                     average_price_paise = excluded.average_price_paise,
                     stop_price_paise = excluded.stop_price_paise,
+                    strategy = excluded.strategy,
                     updated_at = CURRENT_TIMESTAMP
             """, (
                 symbol,
@@ -232,6 +245,7 @@ def _execute_paper_order(
                 float(new_quantity),
                 new_average_price,
                 selected_stop,
+                strategy,
             ))
 
         else:
@@ -291,15 +305,17 @@ def _execute_paper_order(
                 order_type,
                 quantity,
                 price_paise,
-                status
+                status,
+                strategy
             )
-            VALUES (?, ?, ?, 'MARKET', ?, ?, 'FILLED')
+            VALUES (?, ?, ?, 'MARKET', ?, ?, 'FILLED', ?)
         """, (
             symbol,
             exchange,
             side,
             quantity,
             price_paise,
+            strategy,
         ))
 
         order_id = cursor.lastrowid
@@ -313,9 +329,10 @@ def _execute_paper_order(
                 quantity,
                 price_paise,
                 fees_paise,
-                realized_pnl_paise
+                realized_pnl_paise,
+                strategy
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             order_id,
             symbol,
@@ -325,6 +342,7 @@ def _execute_paper_order(
             price_paise,
             fee_paise,
             realized_pnl_change,
+            strategy,
         ))
 
         new_realized_pnl = (
@@ -378,6 +396,7 @@ def get_paper_positions(db_path=DEFAULT_DB_PATH):
                 and row["stop_price_paise"] is not None
                 else None
             ),
+            "strategy": row["strategy"] if "strategy" in row.keys() else "UNATTRIBUTED",
         }
         for row in rows
     ]
