@@ -715,6 +715,9 @@ def render_markets():
                     # Never leave an older symbol's candles visible after a failed refresh.
                     st.session_state.pop("wp_intraday_candles", None)
                     st.session_state.pop("wp_intraday_source", None)
+                    st.session_state.pop("wp_daily_candles", None)
+                    st.session_state.pop("wp_daily_symbol", None)
+                    st.session_state.pop("wp_daily_error", None)
                     try:
                         from brokers.zerodha.client import get_authenticated_client
                         with st.spinner(
@@ -762,6 +765,20 @@ def render_markets():
                                 f"Zerodha candles unavailable: {zerodha_exc}. "
                                 f"Yahoo Finance fallback also failed: {yahoo_exc}"
                             )
+
+                    if st.session_state.get("wp_intraday_candles") is not None:
+                        try:
+                            from data.market_data import fetch_history
+                            with st.spinner("Loading daily historical candles for trend context..."):
+                                daily_candles = fetch_history(
+                                    f"{selected_instrument.symbol}.NS",
+                                    period="6mo",
+                                    interval="1d",
+                                )
+                            st.session_state["wp_daily_candles"] = daily_candles
+                            st.session_state["wp_daily_symbol"] = selected_instrument.symbol
+                        except Exception as daily_exc:
+                            st.session_state["wp_daily_error"] = str(daily_exc)
 
                 candles = st.session_state.get("wp_intraday_candles")
                 if candles is not None and not candles.empty:
@@ -820,9 +837,37 @@ def render_markets():
                     if display_enriched.index.tz is not None:
                         display_enriched.index = display_enriched.index.tz_convert("Asia/Kolkata")
                     try:
-                        from scanner.multi_timeframe import build_multi_timeframe_summary
+                        from scanner.multi_timeframe import (
+                            build_multi_timeframe_summary,
+                            classify_daily_trend,
+                            combine_three_timeframes,
+                        )
                         multi_timeframe = build_multi_timeframe_summary(candles)
-                        st.subheader("Multi-timeframe research alignment")
+                        daily_candles = st.session_state.get("wp_daily_candles")
+                        daily_symbol = st.session_state.get("wp_daily_symbol")
+                        daily_error = st.session_state.get("wp_daily_error")
+                        if daily_candles is not None and daily_symbol == st.session_state.get("wp_intraday_symbol"):
+                            daily_trend = classify_daily_trend(daily_candles)
+                            multi_timeframe = combine_three_timeframes(
+                                daily_trend,
+                                multi_timeframe["timeframes"]["15-minute"],
+                                multi_timeframe["timeframes"]["5-minute"],
+                            )
+                            st.subheader("Three-timeframe research alignment")
+                            st.caption(
+                                f'Daily trend source: Yahoo Finance historical daily candles · '
+                                f'Last daily candle: {pd.Timestamp(daily_trend["as_of"]).strftime("%Y-%m-%d")}'
+                            )
+                            daily_cols = st.columns(3)
+                            daily_cols[0].metric("Daily trend", daily_trend["direction"])
+                            daily_cols[1].metric("Close vs SMA 20", f'{daily_trend["close"]:.2f} / {daily_trend["sma20"]:.2f}')
+                            daily_cols[2].metric("SMA 50", f'{daily_trend["sma50"]:.2f}')
+                        else:
+                            st.subheader("Multi-timeframe research alignment")
+                            if daily_error:
+                                st.warning(f"Daily trend unavailable: {daily_error}")
+                            else:
+                                st.info("Daily trend data is not available for this symbol yet.")
                         alignment_label = multi_timeframe["overall"].replace("_", " ")
                         st.metric("Combined context", alignment_label)
                         alignment_cols = st.columns(2)
