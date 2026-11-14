@@ -175,3 +175,47 @@ def test_legacy_rows_are_preserved_and_marked_unattributed(tmp_path):
         "UNATTRIBUTED", "UNATTRIBUTED", "UNATTRIBUTED"
     )
     assert original_capital == 5_000_000
+
+
+
+def test_safe_execution_preserves_strategy_attribution(tmp_path):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from paper_trading.daily_pnl_tracker import capture_opening_baseline
+    from paper_trading.safe_execution import execute_approved_paper_order
+
+    class FakeQuoteClient:
+        def quote(self, instruments):
+            return {
+                instrument: {
+                    "last_price": 100,
+                    "timestamp": "2026-11-13 09:16:20",
+                }
+                for instrument in instruments
+            }
+
+    db_path = tmp_path / "safe_strategy.db"
+    initialize_ledger(50_000, db_path)
+    now = datetime(2026, 11, 13, 9, 16, 30, tzinfo=ZoneInfo("Asia/Kolkata"))
+    capture_opening_baseline(
+        FakeQuoteClient(),
+        now=datetime(2026, 11, 13, 9, 15, 30, tzinfo=ZoneInfo("Asia/Kolkata")),
+        db_path=db_path,
+    )
+    result = execute_approved_paper_order(
+        symbol="INFY",
+        exchange="NSE",
+        quantity=10,
+        entry_price=100,
+        stop_price=95,
+        quote_client=FakeQuoteClient(),
+        fee_rate=0,
+        db_path=db_path,
+        now=now,
+        strategy="SWING",
+    )
+
+    assert result["status"] == "FILLED"
+    assert get_paper_positions(db_path)[0]["strategy"] == "SWING"
+    assert get_paper_trades(db_path)[0]["strategy"] == "SWING"
