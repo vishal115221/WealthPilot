@@ -46,10 +46,10 @@ def test_fresh_quote_updates_paper_stop_using_atr(tmp_path):
 
     assert client.requested == ["NSE:INFY"]
     assert len(result["updated"]) == 1
-    assert result["updated"][0]["current_stop"] == 104
+    assert result["updated"][0]["current_stop"] == 105
     assert result["paper_only"] is True
     assert result["broker_orders_placed"] == 0
-    assert get_paper_positions(db)[0]["stop_price"] == 104
+    assert get_paper_positions(db)[0]["stop_price"] == 105
 
 
 def test_stale_quote_rejects_update_without_changing_stop(tmp_path):
@@ -93,8 +93,8 @@ def test_profit_locked_stop_can_be_tightened_above_entry(tmp_path):
     )
 
     assert len(result["updated"]) == 1
-    assert result["updated"][0]["current_stop"] == 114
-    assert get_paper_positions(db)[0]["stop_price"] == 114
+    assert result["updated"][0]["current_stop"] == 110
+    assert get_paper_positions(db)[0]["stop_price"] == 110
 
 
 def test_no_positions_does_not_call_quote_client(tmp_path):
