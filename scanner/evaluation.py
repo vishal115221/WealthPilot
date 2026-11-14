@@ -68,17 +68,29 @@ def _summary(returns: list[float], *, include_sequence_drawdown: bool = False) -
         return result
     winners = [value for value in returns if value > 0]
     losers = [value for value in returns if value < 0]
+    gross_profit = sum(winners)
+    gross_loss = abs(sum(losers))
+    compounded_equity = 1.0
+    for value in returns:
+        compounded_equity *= 1.0 + value / 100.0
     result = {
         "trades": len(returns),
         "win_rate_pct": round(len(winners) / len(returns) * 100, 2),
         "average_return_pct": round(sum(returns) / len(returns), 3),
+        "expectancy_per_trade_pct": round(sum(returns) / len(returns), 3),
         "median_return_pct": round(float(pd.Series(returns).median()), 3),
         "average_win_pct": (
-            round(sum(winners) / len(winners), 3) if winners else 0.0
+            round(gross_profit / len(winners), 3) if winners else 0.0
         ),
         "average_loss_pct": (
             round(sum(losers) / len(losers), 3) if losers else 0.0
         ),
+        "gross_profit_pct_sum": round(gross_profit, 3),
+        "gross_loss_pct_sum": round(gross_loss, 3),
+        "profit_factor": (
+            round(gross_profit / gross_loss, 3) if gross_loss > 0 else None
+        ),
+        "compounded_return_pct": round((compounded_equity - 1.0) * 100.0, 3),
     }
     if include_sequence_drawdown:
         result["trade_sequence_drawdown_pct"] = round(
