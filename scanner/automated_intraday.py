@@ -26,16 +26,61 @@ def normalize_nse_symbol(symbol: str) -> str:
     return value if value.endswith(".NS") else f"{value}.NS"
 
 
-def _alignment_rank(overall: str) -> int:
+def _directional_score(
+    daily_direction: str,
+    fifteen_signal: str,
+    five_signal: str,
+    relative_volume: float,
+) -> tuple[int, str]:
+    """Score evidence alignment on a transparent 0-10 research scale."""
+    five_direction = five_signal.replace("_SETUP", "")
+    fifteen_direction = fifteen_signal.replace("_SETUP", "")
+    direction = daily_direction if daily_direction in {"BULLISH", "BEARISH"} else "NO_CLEAR"
+
+    if direction == "NO_CLEAR":
+        return 0, direction
+
+    score = 2  # daily trend aligned with its SMA20/SMA50 structure
+    if fifteen_direction == direction:
+        score += 3
+    if five_direction == direction:
+        score += 3
+    if relative_volume >= 1.5:
+        score += 2
+    elif relative_volume >= 1.0:
+        score += 1
+    return min(score, 10), direction
+
+
+def assess_intraday_data_age(timestamp, *, now=None) -> dict:
+    """Describe candle age in IST; historical Yahoo data is never called live."""
+    candle_time = pd.Timestamp(timestamp)
+    if candle_time.tzinfo is None:
+        raise ValueError("Intraday candle timestamp must be timezone-aware.")
+    candle_time = candle_time.tz_convert("Asia/Kolkata")
+    current = pd.Timestamp.now(tz="Asia/Kolkata") if now is None else pd.Timestamp(now)
+    if current.tzinfo is None:
+        raise ValueError("Current time must be timezone-aware.")
+    current = current.tz_convert("Asia/Kolkata")
+    age_minutes = max(0.0, (current - candle_time).total_seconds() / 60.0)
+    in_regular_session = (
+        current.weekday() < 5
+        and (current.hour, current.minute) >= (9, 15)
+        and (current.hour, current.minute) < (15, 30)
+    )
+    if in_regular_session and age_minutes > 20:
+        status = "STALE_DURING_MARKET_HOURS"
+    elif in_regular_session:
+        status = "RECENT_HISTORICAL_DATA"
+    elif current.weekday() >= 5:
+        status = "MARKET_CLOSED"
+    else:
+        status = "OUTSIDE_MARKET_HOURS"
     return {
-        "BULLISH_ALIGNMENT": 4,
-        "BEARISH_ALIGNMENT": 4,
-        "5M_COUNTER_TREND": 3,
-        "5M_SETUP_UNCONFIRMED": 2,
-        "15M_NOT_CONFIRMED": 1,
-        "DAILY_TREND_UNCONFIRMED": 1,
-        "DAILY_15M_CONFLICT": 1,
-    }.get(overall, 0)
+        "intraday_age_minutes": round(age_minutes, 1),
+        "data_status": status,
+        "data_is_live": False,
+    }
 
 
 def scan_intraday_symbol(
@@ -63,15 +108,25 @@ def scan_intraday_symbol(
 
     five = combined["timeframes"]["5-minute"]
     fifteen = combined["timeframes"]["15-minute"]
+    intraday_timestamp = pd.Timestamp(five["timestamp"]).tz_convert("Asia/Kolkata")
+    relative_volume = float(five["relative_volume"])
+    rank_score, score_direction = _directional_score(
+        daily_trend["direction"],
+        fifteen["signal"],
+        five["signal"],
+        relative_volume,
+    )
+    data_age = assess_intraday_data_age(intraday_timestamp)
     return {
         "symbol": yahoo_symbol,
         "overall": combined["overall"],
-        "rank_score": _alignment_rank(combined["overall"]),
+        "rank_score": rank_score,
+        "score_direction": score_direction,
         "daily_trend": daily_trend["direction"],
         "daily_close": round(daily_trend["close"], 2),
         "sma20": round(daily_trend["sma20"], 2),
         "sma50": round(daily_trend["sma50"], 2),
-        "daily_as_of": str(daily_trend["as_of"]),
+        "daily_as_of_ist": pd.Timestamp(daily_trend["as_of"]).tz_convert("Asia/Kolkata").isoformat(),
         "15m_signal": fifteen["signal"].replace("_SETUP", ""),
         "15m_bullish_checks": fifteen["bullish_points"],
         "15m_bearish_checks": fifteen["bearish_points"],
@@ -79,11 +134,13 @@ def scan_intraday_symbol(
         "5m_bullish_checks": five["bullish_points"],
         "5m_bearish_checks": five["bearish_points"],
         "last_intraday_close": round(five["close"], 2),
-        "intraday_as_of": pd.Timestamp(five["timestamp"]).tz_convert("Asia/Kolkata").isoformat(),
-        "relative_volume": round(five["relative_volume"], 2),
+        "intraday_as_of_ist": intraday_timestamp.isoformat(),
+        **data_age,
+        "relative_volume": round(relative_volume, 2),
         "atr14": round(five["atr14"], 2) if five["atr14"] is not None else None,
         "data_source": "Yahoo Finance historical (third-party)",
         "research_only": True,
+        "score_method": "Daily alignment 2 + 15m alignment 3 + 5m alignment 3 + relative volume 0-2; max 10",
     }
 
 
@@ -122,6 +179,6 @@ def scan_intraday_universe(
 
     return sorted(
         results,
-        key=lambda item: (item["rank_score"], item["symbol"]),
+        key=lambda item: (item["rank_score"], item.get("intraday_age_minutes", float("inf")) * -1, item["symbol"]),
         reverse=True,
     )
