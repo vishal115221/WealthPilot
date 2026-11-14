@@ -4,6 +4,8 @@ import pytest
 from scanner.multi_timeframe import (
     build_multi_timeframe_summary,
     resample_intraday_candles,
+    classify_daily_trend,
+    combine_three_timeframes,
 )
 
 
@@ -60,3 +62,42 @@ def test_multi_timeframe_summary_reports_both_timeframes():
 def test_resample_rejects_unsupported_interval():
     with pytest.raises(ValueError, match="Only 5-minute"):
         resample_intraday_candles(make_frame(), interval="30min")
+
+
+def make_daily_frame(days=80, trend=1.0):
+    index = pd.date_range("2026-07-01", periods=days, freq="B", tz="UTC")
+    close = [100 + trend * i for i in range(days)]
+    return pd.DataFrame({
+        "Open": [value - 0.2 for value in close],
+        "High": [value + 0.5 for value in close],
+        "Low": [value - 0.5 for value in close],
+        "Close": close,
+        "Volume": [100_000] * days,
+    }, index=index)
+
+
+def test_daily_trend_uses_sma20_and_sma50_alignment():
+    result = classify_daily_trend(make_daily_frame())
+    assert result["direction"] == "BULLISH"
+    assert result["close"] > result["sma20"] > result["sma50"]
+
+
+def test_daily_trend_requires_at_least_50_daily_candles():
+    with pytest.raises(ValueError, match="at least 50"):
+        classify_daily_trend(make_daily_frame(days=49))
+
+
+def test_three_timeframe_alignment_preserves_daily_context():
+    daily = classify_daily_trend(make_daily_frame())
+    bullish = {"signal": "BULLISH_SETUP"}
+    result = combine_three_timeframes(daily, bullish, bullish)
+    assert result["overall"] == "BULLISH_ALIGNMENT"
+    assert result["daily"]["direction"] == "BULLISH"
+    assert "not a probability" in result["warning"]
+
+
+def test_three_timeframe_conflict_is_not_forced_into_alignment():
+    daily = classify_daily_trend(make_daily_frame())
+    bearish = {"signal": "BEARISH_SETUP"}
+    result = combine_three_timeframes(daily, bearish, bearish)
+    assert result["overall"] == "DAILY_15M_CONFLICT"
