@@ -37,6 +37,10 @@ class ProjectBudgetExceededError(RuntimeError):
     """Raised when a reservation or expense exceeds a project/category cap."""
 
 
+# Backward-compatible exception name for older AI-only callers.
+AIBudgetExceededError = ProjectBudgetExceededError
+
+
 class ProjectBudget:
     """Atomic shared budget for AI, data, hosting and miscellaneous expenses."""
 
@@ -330,6 +334,11 @@ class AIBudget(ProjectBudget):
             db_path=db_path,
             today_provider=today_provider,
         )
+
+    def snapshot(self):
+        result = super().snapshot()
+        result.pop("categories", None)
+        return result
 
     def reserve(self, estimated_cost_inr):
         return super().reserve("AI", estimated_cost_inr)
