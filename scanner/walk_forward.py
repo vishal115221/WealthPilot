@@ -161,18 +161,7 @@ def walk_forward_validate(
     if not folds:
         raise ValueError("No complete walk-forward folds could be constructed.")
 
-    tested_returns = [
-        value for fold in folds if fold["test_status"] == "TESTED"
-        for value in _returns(
-            _non_overlapping(
-                events[
-                    (events["signal_position"] >= date_to_position[pd.Timestamp(fold["test_start"])])
-                    & (events["exit_position"] <= date_to_position[pd.Timestamp(fold["test_end"])])
-                ],
-                fold["selected_threshold"],
-            )
-        )
-    ]
+    tested_returns = all_test_returns
     return {
         "symbol": symbol,
         "horizon_sessions": horizon,
