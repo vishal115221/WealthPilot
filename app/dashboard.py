@@ -9,7 +9,11 @@ import streamlit as st
 
 from backtesting.engine import run_backtest
 from config.settings import settings
-from ai_layer.budget import ProjectBudget, ProjectBudgetExceededError
+from ai_layer.budget import (
+    DEFAULT_DB_PATH as PROJECT_BUDGET_DB_PATH,
+    ProjectBudget,
+    ProjectBudgetExceededError,
+)
 from data.market_data import fetch_history
 from scanner.scanner import scan_watchlist
 from scanner.evaluation import evaluate_scanner_history
@@ -2237,7 +2241,7 @@ def render_settings():
                 "HOSTING": 500,
                 "MISC": 500,
             },
-            db_path=Path("data") / "project_budget.db",
+            db_path=PROJECT_BUDGET_DB_PATH,
         )
         budget_state = budget.snapshot()
         budget_cols = st.columns(4)
