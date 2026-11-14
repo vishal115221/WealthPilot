@@ -1,0 +1,115 @@
+"""Fresh-quote-driven trailing-stop updates for the Paper portfolio.
+
+No broker orders are sent. ATR values must be supplied by the caller from
+completed candles; missing ATR data leaves that position unchanged.
+"""
+from paper_trading.execution import get_paper_positions
+from paper_trading.ledger import DEFAULT_DB_PATH, tighten_position_stop_loss
+from data.zerodha_quote_service import fetch_paper_position_quotes
+from risk_manager.trailing_stop import calculate_trailing_stop
+
+
+STRATEGY_TRAILING_CONFIG = {
+    "INTRADAY": {"atr_multiple": 2.0, "profit_lock_trigger_atr": 1.5, "profit_lock_fraction": 0.5},
+    "SWING": {"atr_multiple": 3.0, "profit_lock_trigger_atr": 2.0, "profit_lock_fraction": 0.5},
+    "UNATTRIBUTED": {"atr_multiple": 2.5, "profit_lock_trigger_atr": 2.0, "profit_lock_fraction": 0.5},
+}
+
+
+def update_paper_trailing_stops(
+    quote_client,
+    atr_by_instrument,
+    *,
+    now=None,
+    db_path=DEFAULT_DB_PATH,
+):
+    """Tighten paper stops using validated fresh quotes and supplied ATRs.
+
+    atr_by_instrument keys use 'NSE:SYMBOL'. Values must be positive ATR
+    values calculated from completed candles. A missing ATR skips that
+    position; a stale/missing quote rejects the whole update before writes.
+    """
+    if quote_client is None:
+        raise ValueError("A read-only Zerodha quote client is required.")
+    if not isinstance(atr_by_instrument, dict):
+        raise ValueError("atr_by_instrument must be a mapping.")
+
+    positions = get_paper_positions(db_path)
+    if not positions:
+        return {"updated": [], "unchanged": [], "skipped": [], "paper_only": True}
+
+    quotes = fetch_paper_position_quotes(
+        quote_client, positions, now=now
+    )
+
+    # Calculate every proposal before persisting any change. Bad inputs cannot
+    # cause a partially updated batch.
+    proposals = []
+    skipped = []
+    for position in positions:
+        key = f'{position["exchange"]}:{position["symbol"]}'
+        if position["stop_price"] is None:
+            skipped.append({"instrument": key, "reason": "INITIAL_STOP_MISSING"})
+            continue
+        if key not in atr_by_instrument:
+            skipped.append({"instrument": key, "reason": "ATR_MISSING"})
+            continue
+
+        strategy = position.get("strategy", "UNATTRIBUTED")
+        config = STRATEGY_TRAILING_CONFIG.get(
+            strategy, STRATEGY_TRAILING_CONFIG["UNATTRIBUTED"]
+        )
+        result = calculate_trailing_stop(
+            entry_price=position["average_price"],
+            current_price=quotes[key]["last_price"],
+            current_stop=position["stop_price"],
+            atr=atr_by_instrument[key],
+            **config,
+        )
+        proposals.append((position, key, quotes[key], result))
+
+    updated = []
+    unchanged = []
+    for position, key, quote, result in proposals:
+        if result["triggered"]:
+            unchanged.append({
+                "instrument": key,
+                "stop_price": result["stop_price"],
+                "reason": "STOP_TOUCHED_EXIT_REVIEW_REQUIRED",
+                "quote_timestamp": quote["quote_timestamp"],
+            })
+            continue
+        if not result["changed"]:
+            unchanged.append({
+                "instrument": key,
+                "stop_price": result["stop_price"],
+                "reason": result["reason"],
+                "quote_timestamp": quote["quote_timestamp"],
+            })
+            continue
+
+        persisted = tighten_position_stop_loss(
+            position["symbol"],
+            position["exchange"],
+            result["stop_price"],
+            quote["last_price"],
+            db_path,
+        )
+        record = {
+            "instrument": key,
+            "previous_stop": position["stop_price"],
+            "current_stop": persisted["stop_price"],
+            "market_price": quote["last_price"],
+            "reason": result["reason"],
+            "quote_timestamp": quote["quote_timestamp"],
+            "strategy": position.get("strategy", "UNATTRIBUTED"),
+        }
+        (updated if persisted["updated"] else unchanged).append(record)
+
+    return {
+        "updated": updated,
+        "unchanged": unchanged,
+        "skipped": skipped,
+        "paper_only": True,
+        "broker_orders_placed": 0,
+    }
