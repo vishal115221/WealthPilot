@@ -23,7 +23,9 @@ from paper_trading.ledger import (
     get_paper_kill_switch,
     set_paper_kill_switch,
 )
-from paper_trading.execution import get_aggregate_open_risk
+from paper_trading.execution import get_aggregate_open_risk, get_paper_positions
+from paper_trading.trailing_stop_service import update_paper_trailing_stops
+from data.zerodha_trailing_atr import build_paper_position_atrs
 from instruments.store import InstrumentStore
 from instruments.importers.zerodha import ZerodhaInstrumentImporter
 from data.zerodha_intraday import fetch_intraday_candles
@@ -2155,6 +2157,121 @@ def render_risk_management():
         st.info("There are no open Paper positions.")
 
     st.caption(aggregate["warning"])
+
+    st.divider()
+    st.subheader("Paper trailing stop management")
+    st.caption(
+        "ATR-based stop proposals use completed Zerodha candles and a fresh quote. "
+        "Preview does not change the ledger; applying re-fetches data and recalculates."
+    )
+    if positions:
+        if st.button("Preview trailing-stop changes", key="wp_preview_trailing_stops"):
+            try:
+                from brokers.zerodha.client import get_authenticated_client
+
+                client = get_authenticated_client()
+                paper_positions = get_paper_positions(PAPER_DB_PATH)
+                atr_result = build_paper_position_atrs(client, paper_positions)
+                preview_result = update_paper_trailing_stops(
+                    client,
+                    atr_result["atr_by_instrument"],
+                    db_path=PAPER_DB_PATH,
+                    apply=False,
+                )
+                preview_result["skipped"].extend(atr_result["skipped"])
+                st.session_state["wp_trailing_stop_preview"] = preview_result
+                st.session_state["wp_trailing_stop_preview_at"] = pd.Timestamp.now(
+                    tz="Asia/Kolkata"
+                ).isoformat()
+            except Exception as exc:
+                st.session_state.pop("wp_trailing_stop_preview", None)
+                st.error(f"Could not build a trailing-stop preview: {exc}")
+
+        preview = st.session_state.get("wp_trailing_stop_preview")
+        if preview:
+            st.caption(
+                "Preview generated at "
+                + st.session_state.get("wp_trailing_stop_preview_at", "unknown time")
+            )
+            preview_rows = [
+                {
+                    "Instrument": item["instrument"],
+                    "Previous stop": item["previous_stop"],
+                    "Proposed stop": item["proposed_stop"],
+                    "Market price": item["market_price"],
+                    "Strategy": item["strategy"],
+                    "Action": "Tighten stop",
+                }
+                for item in preview.get("preview", [])
+            ]
+            preview_rows.extend([
+                {
+                    "Instrument": item["instrument"],
+                    "Previous stop": item.get("stop_price"),
+                    "Proposed stop": None,
+                    "Market price": None,
+                    "Strategy": "",
+                    "Action": item["reason"],
+                }
+                for item in preview.get("unchanged", [])
+            ])
+            preview_rows.extend([
+                {
+                    "Instrument": item["instrument"],
+                    "Previous stop": None,
+                    "Proposed stop": None,
+                    "Market price": None,
+                    "Strategy": "",
+                    "Action": "Skipped: " + item["reason"],
+                }
+                for item in preview.get("skipped", [])
+            ])
+            if preview_rows:
+                display_table(preview_rows)
+            else:
+                st.info("No trailing-stop changes are currently proposed.")
+            if preview.get("preview"):
+                confirm_apply = st.checkbox(
+                    "I reviewed the proposed Paper stop changes and want to apply them.",
+                    key="wp_confirm_apply_trailing_stops",
+                )
+                if st.button(
+                    "Confirm and apply trailing stops",
+                    type="primary",
+                    disabled=not confirm_apply,
+                    key="wp_apply_trailing_stops",
+                ):
+                    try:
+                        from brokers.zerodha.client import get_authenticated_client
+
+                        client = get_authenticated_client()
+                        paper_positions = get_paper_positions(PAPER_DB_PATH)
+                        atr_result = build_paper_position_atrs(client, paper_positions)
+                        applied_result = update_paper_trailing_stops(
+                            client,
+                            atr_result["atr_by_instrument"],
+                            db_path=PAPER_DB_PATH,
+                            apply=True,
+                        )
+                        applied_result["skipped"].extend(atr_result["skipped"])
+                        st.session_state.pop("wp_trailing_stop_preview", None)
+                        st.session_state.pop("wp_confirm_apply_trailing_stops", None)
+                        st.success(
+                            f"Paper stops updated: {len(applied_result['updated'])}. "
+                            "No broker orders were placed."
+                        )
+                        if applied_result["updated"]:
+                            display_table(applied_result["updated"])
+                        if applied_result["unchanged"] or applied_result["skipped"]:
+                            st.info(
+                                f"Unchanged: {len(applied_result['unchanged'])} · "
+                                f"Skipped: {len(applied_result['skipped'])}"
+                            )
+                        st.rerun()
+                    except Exception as exc:
+                        st.error(f"Could not apply Paper trailing stops: {exc}")
+    else:
+        st.info("Open a Paper position to use trailing-stop management.")
 
     st.subheader("Daily loss control")
     daily_limit = available_cash * float(settings.max_daily_loss)
