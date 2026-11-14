@@ -66,3 +66,17 @@ def test_stop_is_rounded_to_paise():
         atr=2.51, atr_multiple=2,
     )
     assert round(result["stop_price"], 2) == result["stop_price"]
+
+
+def test_profit_locked_stop_can_trail_again_on_later_price_update():
+    first = calculate_trailing_stop(
+        entry_price=100, current_price=112, current_stop=95, atr=4,
+        atr_multiple=2, profit_lock_trigger_atr=2, profit_lock_fraction=0.5,
+    )
+    second = calculate_trailing_stop(
+        entry_price=100, current_price=116, current_stop=first["stop_price"],
+        atr=4, atr_multiple=2, profit_lock_trigger_atr=2,
+        profit_lock_fraction=0.5,
+    )
+    assert first["stop_price"] == 106
+    assert second["stop_price"] >= first["stop_price"]
