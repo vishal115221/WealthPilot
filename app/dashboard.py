@@ -1203,7 +1203,7 @@ def render_scanner():
     if automated_results:
         scan_frame = pd.DataFrame(automated_results)
         visible_scan_columns = [
-            "symbol", "overall", "rank_score", "score_direction", "daily_trend",
+            "symbol", "overall", "rank_score", "score_direction", "timeframe_conflict", "daily_trend",
             "15m_signal", "15m_bullish_checks", "15m_bearish_checks",
             "5m_signal", "5m_bullish_checks", "5m_bearish_checks",
             "last_intraday_close", "relative_volume", "atr14",
