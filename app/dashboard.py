@@ -387,7 +387,7 @@ with st.sidebar:
     pages = [
         "Dashboard", "Markets & Opportunities", "Stock Scanner", "Portfolio",
         "Orders & Trades", "AI Strategies", "Risk Management",
-        "Analytics", "Settings",
+        "Backtesting & Analytics", "Settings",
     ]
     selected_page = st.radio(
         "Navigation",
@@ -1376,85 +1376,182 @@ def render_scanner():
 
 def render_analytics():
     page_header(
-        "Analytics & Backtesting",
-        "Evaluate scanner scores against forward returns and Nifty 50.",
+        "Backtesting & Analytics",
+        "Test strategy rules, evaluate scanner signals and review out-of-sample validation plans.",
     )
-    c1, c2, c3 = st.columns([2, 1, 1])
-    symbol = c1.text_input(
-        "Stock symbol", "RELIANCE.NS", key="wp_eval_symbol"
-    )
-    period = c2.selectbox(
-        "Historical period", ["1y", "2y", "5y"], index=1,
-        key="wp_eval_period",
-    )
-    cost_bps = c3.number_input(
-        "Costs (bps)", min_value=0.0,
-        max_value=500.0, value=20.0, step=5.0,
-        help="Illustrative combined fees and slippage estimate. "
-             "Not a broker/exchange tax calculation.",
-    )
-    minimum_score = st.slider(
-        "Minimum score for simulated entries",
-        min_value=50, max_value=95, value=70, step=5,
-    )
-    if st.button("Evaluate scanner history", type="primary"):
-        try:
-            with st.spinner("Evaluating historical signals and Nifty 50..."):
-                prices = fetch_history(
-                    symbol.strip(), period=period, interval="1d"
-                )
-                benchmark = fetch_history(
-                    "^NSEI", period=period, interval="1d"
-                )
-                result = evaluate_scanner_history(
-                    prices,
-                    benchmark,
-                    symbol=symbol.strip().upper(),
-                    benchmark_symbol="^NSEI",
-                    round_trip_cost_bps=cost_bps,
-                    minimum_score=minimum_score,
-                )
-            st.session_state["wp_scanner_evaluation"] = result
-        except Exception as exc:
-            st.error(f"Scanner evaluation could not be completed: {exc}")
+    strategy_tab, scanner_tab, walk_forward_tab = st.tabs([
+        "Strategy Backtesting",
+        "Scanner Performance",
+        "Walk-Forward Validation",
+    ])
 
-    result = st.session_state.get("wp_scanner_evaluation")
-    if result:
-        st.subheader("Evaluation coverage")
+    with strategy_tab:
+        st.subheader("Moving Average + RSI strategy")
         st.caption(
-            f'{result["symbol"]} · {result["date_start"]} to '
-            f'{result["date_end"]} · {result["event_count"]:,} '
-            f'signal/horizon observations · benchmark: '
-            f'{result["benchmark_symbol"] or "not available"}'
+            "Long-only research baseline: enter when Close > SMA20 > SMA50 and "
+            "RSI is 45–70; exit when Close < SMA20 or RSI >= 75. Signals execute "
+            "at the following session open."
         )
-        st.subheader("Score-band forward returns")
-        display_table(result["score_bands"])
-        st.subheader("Non-overlapping threshold simulation")
-        display_table(result["threshold_simulation"])
-        st.caption(
-            "The threshold table now includes expectancy per trade, profit factor, "
-            "gross winning/losing return totals, compounded return and trade-sequence "
-            "drawdown. Profit factor is unavailable when there are no losing trades. "
-            "Compounded return assumes sequential full-capital reinvestment; it is "
-            "not a position-sized portfolio result."
+        c1, c2, c3 = st.columns([2, 1, 1])
+        strategy_symbol = c1.text_input(
+            "Stock symbol", "RELIANCE.NS", key="wp_strategy_bt_symbol"
         )
-        st.caption(result["methodology"])
-        if result["threshold_simulation"]["trades"].max() < 30:
-            st.warning(
-                "Small historical sample: fewer than 30 non-overlapping trades "
-                "were generated for at least one reported horizon. Treat metrics "
-                "as preliminary, not statistically reliable evidence."
+        strategy_period = c2.selectbox(
+            "Historical period", ["1y", "2y", "5y"], index=1,
+            key="wp_strategy_bt_period",
+        )
+        initial_capital = c3.number_input(
+            "Initial capital (₹)", min_value=1000.0,
+            max_value=100000000.0, value=50000.0, step=5000.0,
+            key="wp_strategy_bt_capital",
+        )
+        fee_rate = st.number_input(
+            "Estimated fee per side (%)",
+            min_value=0.0, max_value=2.0, value=0.1, step=0.05,
+            key="wp_strategy_bt_fee",
+            help="Simplified per-side fee assumption; not a full Indian tax/charges model.",
+        ) / 100.0
+        if st.button(
+            "Run strategy backtest", type="primary",
+            key="wp_run_strategy_backtest",
+        ):
+            try:
+                with st.spinner("Running moving-average/RSI historical simulation..."):
+                    strategy_prices = fetch_history(
+                        strategy_symbol.strip(), period=strategy_period, interval="1d"
+                    )
+                    strategy_result = run_backtest(
+                        strategy_prices,
+                        initial_capital=initial_capital,
+                        fee_rate=fee_rate,
+                    )
+                st.session_state["wp_strategy_backtest_result"] = {
+                    **strategy_result,
+                    "symbol": strategy_symbol.strip().upper(),
+                    "period": strategy_period,
+                }
+            except Exception as exc:
+                st.error(f"Strategy backtest could not be completed: {exc}")
+
+        strategy_result = st.session_state.get("wp_strategy_backtest_result")
+        if strategy_result:
+            st.caption(
+                f'{strategy_result["symbol"]} · {strategy_result["period"]} · '
+                "daily historical candles"
             )
-        st.warning(
-            "Historical results are not predictions. Score-band event studies "
-            "contain overlapping observations; use the separate non-overlapping "
-            "simulation for a more realistic single-instrument view. "
-            "The cost assumption is an estimate."
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("Initial capital", money(strategy_result["initial_capital"]))
+            m2.metric("Final equity", money(strategy_result["final_equity"]))
+            m3.metric(
+                "Total return",
+                f'{strategy_result["total_return_pct"]:.2f}%',
+            )
+            m4.metric(
+                "Maximum drawdown",
+                f'{strategy_result["max_drawdown_pct"]:.2f}%',
+            )
+            st.metric("Trade events (entries + exits)", strategy_result["trade_events"])
+            st.line_chart(strategy_result["equity_curve"])
+            st.warning(
+                "This is a simplified, all-in/all-out strategy backtest. It does not "
+                "model slippage, liquidity, partial fills, taxes or all broker charges. "
+                "It is not a live or Paper trade recommendation."
+            )
+        else:
+            st.info("Run the strategy backtest to view its equity curve and results.")
+
+    with scanner_tab:
+        st.subheader("Scanner signal performance")
+        c1, c2, c3 = st.columns([2, 1, 1])
+        symbol = c1.text_input(
+            "Stock symbol", "RELIANCE.NS", key="wp_eval_symbol"
         )
-    else:
+        period = c2.selectbox(
+            "Historical period", ["1y", "2y", "5y"], index=1,
+            key="wp_eval_period",
+        )
+        cost_bps = c3.number_input(
+            "Costs (bps)", min_value=0.0,
+            max_value=500.0, value=20.0, step=5.0,
+            help="Illustrative combined fees and slippage estimate. "
+                 "Not a broker/exchange tax calculation.",
+        )
+        minimum_score = st.slider(
+            "Minimum score for simulated entries",
+            min_value=50, max_value=95, value=70, step=5,
+            key="wp_eval_minimum_score",
+        )
+        if st.button("Evaluate scanner history", type="primary", key="wp_evaluate_scanner"):
+            try:
+                with st.spinner("Evaluating historical signals and Nifty 50..."):
+                    prices = fetch_history(
+                        symbol.strip(), period=period, interval="1d"
+                    )
+                    benchmark = fetch_history(
+                        "^NSEI", period=period, interval="1d"
+                    )
+                    result = evaluate_scanner_history(
+                        prices,
+                        benchmark,
+                        symbol=symbol.strip().upper(),
+                        benchmark_symbol="^NSEI",
+                        round_trip_cost_bps=cost_bps,
+                        minimum_score=minimum_score,
+                    )
+                st.session_state["wp_scanner_evaluation"] = result
+            except Exception as exc:
+                st.error(f"Scanner evaluation could not be completed: {exc}")
+
+        result = st.session_state.get("wp_scanner_evaluation")
+        if result:
+            st.subheader("Evaluation coverage")
+            st.caption(
+                f'{result["symbol"]} · {result["date_start"]} to '
+                f'{result["date_end"]} · {result["event_count"]:,} '
+                f'signal/horizon observations · benchmark: '
+                f'{result["benchmark_symbol"] or "not available"}'
+            )
+            st.subheader("Score-band forward returns")
+            display_table(result["score_bands"])
+            st.subheader("Non-overlapping threshold simulation")
+            display_table(result["threshold_simulation"])
+            st.caption(
+                "Metrics include expectancy, profit factor, gross winning/losing "
+                "return totals, compounded return and trade-sequence drawdown. "
+                "Compounding assumes sequential full-capital reinvestment."
+            )
+            st.caption(result["methodology"])
+            if result["threshold_simulation"]["trades"].max() < 30:
+                st.warning(
+                    "Small historical sample: fewer than 30 non-overlapping trades "
+                    "were generated for at least one horizon. Treat metrics as preliminary."
+                )
+            st.warning(
+                "Historical results are not predictions. Score-band event studies "
+                "contain overlapping observations; use the separate non-overlapping "
+                "simulation for a more realistic single-instrument view. Costs are estimates."
+            )
+        else:
+            st.info(
+                "Run an evaluation to measure 5-, 10- and 20-session outcomes "
+                "for each score band and compare with Nifty 50."
+            )
+
+    with walk_forward_tab:
+        st.subheader("Walk-forward validation")
         st.info(
-            "Run an evaluation to measure 5-, 10- and 20-session outcomes "
-            "for each score band and compare with Nifty 50."
+            "This section is planned and is not yet an executable validation workflow."
+        )
+        st.markdown(
+            "- Calibrate strategy parameters only on an earlier training window.\n"
+            "- Freeze those parameters before testing on the next unseen period.\n"
+            "- Roll the windows forward and repeat across multiple NSE instruments.\n"
+            "- Aggregate out-of-sample returns, drawdown, trade count and costs.\n"
+            "- Keep a final untouched holdout period for the last robustness check."
+        )
+        st.warning(
+            "No walk-forward performance is calculated or displayed yet. "
+            "We will not label in-sample results as out-of-sample evidence."
         )
 
 
@@ -1874,7 +1971,7 @@ routes = {
         ],
     ),
     "Risk Management": render_risk_management,
-    "Analytics": render_analytics,
+    "Backtesting & Analytics": render_analytics,
     "Settings": render_settings,
 }
 
