@@ -1154,6 +1154,84 @@ def render_scanner():
             "price action (25). Coverage shows which inputs were available. "
             "Signals are research information, not orders or guaranteed recommendations."
         )
+
+        st.divider()
+        st.subheader("Swing research setups")
+        st.caption(
+            "Daily long-only research candidates for a 1–4 week holding horizon. "
+            "Uses the daily scanner's latest available OHLCV candle and third-party "
+            "Yahoo Finance historical data. Levels are indicative; no orders or "
+            "position sizes are created here."
+        )
+        swing_cost_bps = st.number_input(
+            "Swing illustrative round-trip cost (bps)",
+            min_value=0.0, max_value=500.0, value=20.0, step=5.0,
+            key="wp_swing_round_trip_cost_bps",
+            help="Research assumption only; not an exact Zerodha fee/tax quote.",
+        )
+        from scanner.swing_trade_setup import build_swing_trade_setup
+        from scanner.signal_adapters import swing_result_to_signal
+
+        swing_rows = []
+        swing_signals = []
+        for item in results:
+            if item.get("signal") == "DATA_ERROR" or item.get("error"):
+                continue
+            try:
+                setup = build_swing_trade_setup(
+                    item, round_trip_cost_bps=swing_cost_bps
+                )
+                signal = swing_result_to_signal(item, setup)
+                swing_signals.append(signal)
+                swing_rows.append({
+                    "symbol": signal.symbol,
+                    "as_of": signal.as_of,
+                    "direction": signal.direction,
+                    "score": signal.score,
+                    "coverage": f"{signal.score_coverage}%",
+                    "entry_reference": setup.get("entry_reference"),
+                    "stop_loss": setup.get("stop_loss"),
+                    "stop_method": setup.get("stop_method"),
+                    "target_1": setup.get("target_1"),
+                    "target_2": setup.get("target_2"),
+                    "net_rr_1": setup.get("net_risk_reward_1"),
+                    "setup_status": setup.get("setup_status"),
+                    "risk_flags": ", ".join(signal.risk_flags) or "NONE",
+                    "data_source": signal.data_source,
+                })
+            except (TypeError, ValueError, KeyError) as exc:
+                swing_rows.append({
+                    "symbol": item.get("symbol", "UNKNOWN"),
+                    "direction": "NO_TRADE",
+                    "setup_status": f"INVALID_SCAN_RESULT: {exc}",
+                })
+
+        if swing_rows:
+            swing_frame = pd.DataFrame(swing_rows)
+            swing_columns = [
+                "symbol", "as_of", "direction", "score", "coverage",
+                "entry_reference", "stop_loss", "stop_method",
+                "target_1", "target_2", "net_rr_1", "setup_status",
+                "risk_flags", "data_source",
+            ]
+            display_table(swing_frame[
+                [name for name in swing_columns if name in swing_frame.columns]
+            ])
+            eligible_swing_count = sum(
+                signal.direction == "LONG" for signal in swing_signals
+            )
+            st.metric("Swing candidates eligible for central risk review", eligible_swing_count)
+            st.caption(
+                "LONG means the daily scanner and deterministic setup checks passed. "
+                "It is not an order instruction. NO_TRADE rows remain visible for "
+                "transparency. Quantity sizing and paper order approval are not enabled "
+                "for swing signals yet."
+            )
+        else:
+            st.info(
+                "No valid daily scanner results are available for swing setup analysis. "
+                "Run the stock scanner first."
+            )
     else:
         st.info("Run the scanner to see technical research results.")
 
