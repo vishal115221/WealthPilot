@@ -27,6 +27,8 @@ def test_multifactor_scanner_returns_explainable_score():
     assert result["trend_score"] == 30
     assert result["components"]["trend"]["max"] == 30
     assert result["volume_score"] is not None
+    assert result["atr14"] > 0
+    assert result["prior_20_low"] > 0
 
 
 def test_scanner_reports_missing_volume_and_normalizes_coverage():
