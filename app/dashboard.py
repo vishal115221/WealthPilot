@@ -1431,7 +1431,20 @@ def render_analytics():
         display_table(result["score_bands"])
         st.subheader("Non-overlapping threshold simulation")
         display_table(result["threshold_simulation"])
+        st.caption(
+            "The threshold table now includes expectancy per trade, profit factor, "
+            "gross winning/losing return totals, compounded return and trade-sequence "
+            "drawdown. Profit factor is unavailable when there are no losing trades. "
+            "Compounded return assumes sequential full-capital reinvestment; it is "
+            "not a position-sized portfolio result."
+        )
         st.caption(result["methodology"])
+        if result["threshold_simulation"]["trades"].max() < 30:
+            st.warning(
+                "Small historical sample: fewer than 30 non-overlapping trades "
+                "were generated for at least one reported horizon. Treat metrics "
+                "as preliminary, not statistically reliable evidence."
+            )
         st.warning(
             "Historical results are not predictions. Score-band event studies "
             "contain overlapping observations; use the separate non-overlapping "
