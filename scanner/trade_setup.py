@@ -47,6 +47,11 @@ def build_intraday_trade_setup(
     stop = max(valid_stops)
     risk_per_share = entry_reference - stop
     structural_risk_atr = risk_per_share / atr
+    structure_risk_atr = (
+        (entry_reference - structure_stop) / atr
+        if structure_stop is not None and structure_stop < entry_reference
+        else None
+    )
     stop_method = (
         "STRUCTURE" if structure_stop is not None and stop == structure_stop
         else "ATR"
@@ -77,9 +82,9 @@ def build_intraday_trade_setup(
             f"Data status is {data_status or 'UNKNOWN'}; recent market-hour "
             "data is required for a Paper risk preview."
         )
-    elif structural_risk_atr > 2.0:
+    elif structure_risk_atr is not None and structure_risk_atr > 2.0:
         status = "NOT_ELIGIBLE_STOP_TOO_WIDE"
-        reason = "Selected stop is more than 2 ATR from entry; skip rather than widen risk."
+        reason = "The 20-bar structural stop is more than 2 ATR from entry; skip rather than ignore the wider market structure."
     elif net_rr_1 is None or net_rr_1 < 1.0:
         status = "NOT_ELIGIBLE_AFTER_COSTS"
         reason = "Estimated transaction costs reduce Target 1 below 1:1 net reward/risk."
@@ -112,7 +117,7 @@ def build_intraday_trade_setup(
         "stop_method": stop_method,
         "atr_stop": round(atr_stop, 2),
         "structure_stop": round(structure_stop, 2) if structure_stop is not None else None,
-        "structural_risk_atr": round(structural_risk_atr, 2),
+        "structural_risk_atr": round(structure_risk_atr, 2) if structure_risk_atr is not None else round(structural_risk_atr, 2),
         "target_1": round(target_1, 2),
         "target_2": round(target_2, 2),
         "resistance_20bar": round(resistance, 2) if resistance is not None else None,
