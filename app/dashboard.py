@@ -1222,28 +1222,38 @@ def render_scanner():
         st.subheader("ATR-based research trade setups")
         from scanner.trade_setup import build_intraday_trade_setup
 
+        cost_bps = st.number_input(
+            "Illustrative round-trip trading cost (bps)",
+            min_value=0.0, max_value=500.0, value=20.0, step=5.0,
+            help="Assumption for research comparison only; not an exact Zerodha fee/tax quote.",
+            key="wp_intraday_round_trip_cost_bps",
+        )
         setup_rows = []
         for item in automated_results:
             if item.get("overall") == "DATA_ERROR":
                 continue
             setup_rows.append({
                 "symbol": item.get("symbol"),
-                **build_intraday_trade_setup(item),
+                **build_intraday_trade_setup(item, round_trip_cost_bps=cost_bps),
             })
         if setup_rows:
             setup_frame = pd.DataFrame(setup_rows)
             setup_columns = [
-                "symbol", "setup_status", "entry_low", "entry_high",
-                "stop_loss", "target_1", "target_2", "risk_reward_1",
-                "risk_reward_2", "quantity_status", "setup_reason",
+                "symbol", "setup_status", "entry_trigger", "trigger_status",
+                "entry_low", "entry_high", "stop_loss", "stop_method",
+                "target_1", "target_2", "resistance_20bar", "resistance_flag",
+                "net_risk_reward_1", "net_risk_reward_2",
+                "estimated_cost_per_share", "structural_risk_atr",
+                "quantity_status", "setup_reason",
             ]
             display_table(setup_frame[
                 [name for name in setup_columns if name in setup_frame.columns]
             ])
             st.caption(
-                "Entry zone = latest completed 5-minute close to 0.10 × ATR above it; "
-                "stop = 1.50 × ATR below entry zone low; targets = 1.5R and 2.5R. "
-                "These are deterministic research levels, not guaranteed fills."
+                "Entry trigger is the latest completed 5-minute candle high. "
+                "Stop uses the tighter of 1.5 ATR or the 20-bar swing low buffer; "
+                "setups with stop distance above 2 ATR are rejected. Targets are 1.5R/2.5R. "
+                "Net R:R deducts the illustrative round-trip cost assumption."
             )
             st.warning(
                 "Quantity and rupee risk are deliberately not estimated here. "
