@@ -100,3 +100,74 @@ def build_multi_timeframe_summary(frame: pd.DataFrame) -> dict:
             "price prediction, or trade instruction."
         ),
     }
+
+
+def classify_daily_trend(frame: pd.DataFrame) -> dict:
+    """Classify broad daily trend from completed daily candles using SMA20/SMA50."""
+    data = validate_candles(frame)
+    if len(data) < 50:
+        raise ValueError("Daily trend needs at least 50 valid daily candles.")
+
+    close = data["Close"]
+    sma20 = close.rolling(20, min_periods=20).mean()
+    sma50 = close.rolling(50, min_periods=50).mean()
+    latest_close = float(close.iloc[-1])
+    latest_sma20 = float(sma20.iloc[-1])
+    latest_sma50 = float(sma50.iloc[-1])
+
+    if latest_close > latest_sma20 > latest_sma50:
+        direction = "BULLISH"
+        signal = "BULLISH_DAILY_TREND"
+    elif latest_close < latest_sma20 < latest_sma50:
+        direction = "BEARISH"
+        signal = "BEARISH_DAILY_TREND"
+    else:
+        direction = "NEUTRAL"
+        signal = "NO_CLEAR_DAILY_TREND"
+
+    return {
+        "signal": signal,
+        "direction": direction,
+        "close": latest_close,
+        "sma20": latest_sma20,
+        "sma50": latest_sma50,
+        "as_of": data.index[-1],
+        "method": "Close vs SMA20 and SMA50 alignment",
+    }
+
+
+def combine_three_timeframes(daily: dict, fifteen_minute: dict, five_minute: dict) -> dict:
+    """Apply daily context, 15-minute confirmation and 5-minute setup hierarchy."""
+    daily_direction = daily["direction"]
+    fifteen_direction = _direction(fifteen_minute["signal"])
+    five_direction = _direction(five_minute["signal"])
+
+    if daily_direction == "NEUTRAL":
+        overall = "DAILY_TREND_UNCONFIRMED"
+        explanation = "Daily price is not aligned above/below both SMA20 and SMA50."
+    elif daily_direction != fifteen_direction and fifteen_direction != "NEUTRAL":
+        overall = "DAILY_15M_CONFLICT"
+        explanation = "The daily trend and 15-minute direction conflict."
+    elif fifteen_direction == "NEUTRAL":
+        overall = "15M_NOT_CONFIRMED"
+        explanation = "Daily trend exists, but the 15-minute signal has no clear direction."
+    elif daily_direction == fifteen_direction and five_direction == daily_direction:
+        overall = f"{daily_direction}_ALIGNMENT"
+        explanation = "Daily, 15-minute and 5-minute research directions agree."
+    elif daily_direction == fifteen_direction and five_direction == "NEUTRAL":
+        overall = "5M_SETUP_UNCONFIRMED"
+        explanation = "Daily and 15-minute directions agree; 5-minute setup is not clear."
+    else:
+        overall = "5M_COUNTER_TREND"
+        explanation = "Daily and 15-minute directions agree, but 5-minute points the other way."
+
+    return {
+        "overall": overall,
+        "explanation": explanation,
+        "daily": daily,
+        "timeframes": {"5-minute": five_minute, "15-minute": fifteen_minute},
+        "warning": (
+            "Research context only. Trend alignment is not a probability, "
+            "price prediction, or trade instruction."
+        ),
+    }
