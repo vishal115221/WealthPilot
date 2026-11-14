@@ -9,6 +9,7 @@ import streamlit as st
 
 from backtesting.engine import run_backtest
 from config.settings import settings
+from ai_layer.budget import ProjectBudget, ProjectBudgetExceededError
 from data.market_data import fetch_history
 from scanner.scanner import scan_watchlist
 from scanner.evaluation import evaluate_scanner_history
@@ -2221,6 +2222,68 @@ def render_settings():
         "Settings",
         "Application configuration and integration status.",
     )
+
+    st.subheader("WealthPilot monthly operating budget")
+    st.caption(
+        "One shared cap covers AI, market data, hosting and miscellaneous "
+        "project expenses. Category limits are sub-limits, not extra budgets."
+    )
+    try:
+        budget = ProjectBudget(
+            monthly_budget_inr=settings.project_monthly_budget_inr,
+            category_budgets_inr={
+                "AI": settings.ai_monthly_budget_inr,
+                "MARKET_DATA": 1000,
+                "HOSTING": 500,
+                "MISC": 500,
+            },
+            db_path=Path("data") / "project_budget.db",
+        )
+        budget_state = budget.snapshot()
+        budget_cols = st.columns(4)
+        budget_cols[0].metric(
+            "Monthly project cap", money(budget_state["monthly_budget_inr"])
+        )
+        budget_cols[1].metric("Recorded expenses", money(budget_state["spent_inr"]))
+        budget_cols[2].metric("Reserved", money(budget_state["reserved_inr"]))
+        budget_cols[3].metric("Remaining", money(budget_state["remaining_inr"]))
+        category_rows = []
+        for category, values in budget_state["categories"].items():
+            category_rows.append({
+                "Category": category.replace("_", " ").title(),
+                "Monthly limit": money(values["monthly_budget_inr"]),
+                "Spent": money(values["spent_inr"]),
+                "Reserved": money(values["reserved_inr"]),
+                "Remaining": money(values["remaining_inr"]),
+            })
+        display_table(category_rows)
+
+        with st.expander("Record a project expense"):
+            with st.form("wp_record_project_expense", clear_on_submit=True):
+                expense_category = st.selectbox(
+                    "Expense category",
+                    ["AI", "MARKET_DATA", "HOSTING", "MISC"],
+                )
+                expense_amount = st.number_input(
+                    "Amount (₹)", min_value=0.01, step=10.0, format="%.2f"
+                )
+                expense_description = st.text_input(
+                    "Description", max_chars=120,
+                    placeholder="e.g. monthly hosting charge",
+                )
+                expense_submitted = st.form_submit_button("Record expense")
+            if expense_submitted:
+                try:
+                    budget.record_expense(
+                        expense_category, expense_amount, expense_description
+                    )
+                    st.success("Expense recorded in the shared project budget.")
+                    st.rerun()
+                except (ValueError, ProjectBudgetExceededError) as exc:
+                    st.error(str(exc))
+    except Exception as exc:
+        st.error(f"Project budget could not be loaded: {exc}")
+
     st.subheader("Trading safety")
     a, b, c = st.columns(3)
     a.metric("Trading mode", settings.trading_mode)
