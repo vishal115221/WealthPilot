@@ -1218,6 +1218,39 @@ def render_scanner():
                 {True: "YES", False: "NO"}
             )
         display_table(scan_frame)
+
+        st.subheader("ATR-based research trade setups")
+        from scanner.trade_setup import build_intraday_trade_setup
+
+        setup_rows = []
+        for item in automated_results:
+            if item.get("overall") == "DATA_ERROR":
+                continue
+            setup_rows.append({
+                "symbol": item.get("symbol"),
+                **build_intraday_trade_setup(item),
+            })
+        if setup_rows:
+            setup_frame = pd.DataFrame(setup_rows)
+            setup_columns = [
+                "symbol", "setup_status", "entry_low", "entry_high",
+                "stop_loss", "target_1", "target_2", "risk_reward_1",
+                "risk_reward_2", "quantity_status", "setup_reason",
+            ]
+            display_table(setup_frame[
+                [name for name in setup_columns if name in setup_frame.columns]
+            ])
+            st.caption(
+                "Entry zone = latest completed 5-minute close to 0.10 × ATR above it; "
+                "stop = 1.50 × ATR below entry zone low; targets = 1.5R and 2.5R. "
+                "These are deterministic research levels, not guaranteed fills."
+            )
+            st.warning(
+                "Quantity and rupee risk are deliberately not estimated here. "
+                "They require a separate central risk-engine review using current "
+                "Paper account cash, daily P&L, open positions and safety controls."
+            )
+
         successful = sum(
             1 for item in automated_results if item.get("overall") != "DATA_ERROR"
         )
