@@ -1805,7 +1805,7 @@ def render_portfolio():
             strategy_rows.append({
                 "Strategy": strategy_name,
                 "Realised P&L": money(metrics["realized_pnl"]),
-                "Closed trade fills": metrics["trade_count"],
+                "Executed fills": metrics["trade_count"],
                 "Open positions": metrics["open_positions"],
                 "Deployed cost basis": money(metrics["deployed_cost"]),
             })
