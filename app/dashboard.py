@@ -1538,21 +1538,107 @@ def render_analytics():
             )
 
     with walk_forward_tab:
-        st.subheader("Walk-forward validation")
-        st.info(
-            "This section is planned and is not yet an executable validation workflow."
+        st.subheader("Rolling walk-forward validation")
+        st.caption(
+            "The score threshold is selected using only completed trades in each "
+            "training window, then frozen for the next unseen test window."
         )
-        st.markdown(
-            "- Calibrate strategy parameters only on an earlier training window.\n"
-            "- Freeze those parameters before testing on the next unseen period.\n"
-            "- Roll the windows forward and repeat across multiple NSE instruments.\n"
-            "- Aggregate out-of-sample returns, drawdown, trade count and costs.\n"
-            "- Keep a final untouched holdout period for the last robustness check."
+        c1, c2, c3 = st.columns([2, 1, 1])
+        wf_symbol = c1.text_input(
+            "Stock symbol", "RELIANCE.NS", key="wp_wf_symbol"
         )
-        st.warning(
-            "No walk-forward performance is calculated or displayed yet. "
-            "We will not label in-sample results as out-of-sample evidence."
+        wf_period = c2.selectbox(
+            "Historical period", ["3y", "5y"], index=1, key="wp_wf_period"
         )
+        wf_horizon = c3.selectbox(
+            "Holding horizon (sessions)", [5, 10, 20], index=0,
+            key="wp_wf_horizon",
+        )
+        c4, c5, c6 = st.columns(3)
+        wf_train = c4.number_input(
+            "Training window (sessions)", min_value=100, max_value=1000,
+            value=252, step=21, key="wp_wf_train",
+        )
+        wf_test = c5.number_input(
+            "Unseen test window (sessions)", min_value=20, max_value=252,
+            value=63, step=21, key="wp_wf_test",
+        )
+        wf_step = c6.number_input(
+            "Roll forward by (sessions)", min_value=20, max_value=252,
+            value=63, step=21, key="wp_wf_step",
+        )
+        wf_cost = st.number_input(
+            "Estimated round-trip costs (bps)", min_value=0.0,
+            max_value=500.0, value=20.0, step=5.0,
+            key="wp_wf_cost",
+        )
+        wf_min_trades = st.number_input(
+            "Minimum completed training trades", min_value=1,
+            max_value=100, value=5, step=1, key="wp_wf_min_trades",
+        )
+        if st.button(
+            "Run walk-forward validation", type="primary",
+            key="wp_run_walk_forward",
+        ):
+            try:
+                from scanner.walk_forward import walk_forward_validate
+
+                with st.spinner("Running rolling training and unseen test windows..."):
+                    wf_prices = fetch_history(
+                        wf_symbol.strip(), period=wf_period, interval="1d"
+                    )
+                    wf_result = walk_forward_validate(
+                        wf_prices,
+                        symbol=wf_symbol.strip().upper(),
+                        horizon=int(wf_horizon),
+                        round_trip_cost_bps=float(wf_cost),
+                        train_sessions=int(wf_train),
+                        test_sessions=int(wf_test),
+                        step_sessions=int(wf_step),
+                        minimum_training_trades=int(wf_min_trades),
+                    )
+                st.session_state["wp_walk_forward_result"] = wf_result
+            except Exception as exc:
+                st.error(f"Walk-forward validation could not be completed: {exc}")
+
+        wf_result = st.session_state.get("wp_walk_forward_result")
+        if wf_result:
+            st.subheader("Out-of-sample aggregate")
+            summary = wf_result["out_of_sample_summary"]
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("Completed test trades", summary["trades"])
+            m2.metric(
+                "Win rate",
+                f'{summary["win_rate_pct"]:.2f}%' if summary["win_rate_pct"] is not None else "N/A",
+            )
+            m3.metric(
+                "Expectancy / trade",
+                f'{summary["expectancy_per_trade_pct"]:.3f}%' if summary["expectancy_per_trade_pct"] is not None else "N/A",
+            )
+            m4.metric(
+                "Profit factor",
+                f'{summary["profit_factor"]:.2f}' if summary["profit_factor"] is not None else "N/A",
+            )
+            st.caption(
+                f'{wf_result["symbol"]} · {wf_result["tested_fold_count"]}/'
+                f'{wf_result["fold_count"]} folds had sufficient training trades · '
+                f'{wf_result["horizon_sessions"]}-session holding horizon · '
+                f'{wf_result["round_trip_cost_bps"]:.1f} bps estimated round-trip cost'
+            )
+            st.subheader("Fold-by-fold training and unseen test results")
+            display_table(wf_result["folds"])
+            st.caption(wf_result["methodology"])
+            st.warning(
+                "Research only. Thresholds are selected in-sample within each "
+                "training window and evaluated only in the following test window. "
+                "This is not a position-sized portfolio simulation and does not "
+                "include slippage, taxes, liquidity or broker execution."
+            )
+        else:
+            st.info(
+                "Choose a symbol and window sizes, then run validation. "
+                "Five years of daily history is recommended for multiple folds."
+            )
 
 
 def render_portfolio():
