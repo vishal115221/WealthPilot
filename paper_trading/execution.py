@@ -371,6 +371,7 @@ def _execute_paper_order(
         "fees": fee_paise / 100,
         "realized_pnl": realized_pnl_change / 100,
         "available_cash": new_cash / 100,
+        "strategy": strategy,
         "status": "FILLED",
     }
 
