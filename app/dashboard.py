@@ -2166,6 +2166,8 @@ def render_risk_management():
     )
     if positions:
         if st.button("Preview trailing-stop changes", key="wp_preview_trailing_stops"):
+            st.session_state.pop("wp_confirm_apply_trailing_stops", None)
+            st.session_state.pop("wp_trailing_stop_preview", None)
             try:
                 from brokers.zerodha.client import get_authenticated_client
 
