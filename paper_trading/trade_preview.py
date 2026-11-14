@@ -107,10 +107,12 @@ def build_paper_trade_preview(
     positions = positions or []
     if not isinstance(positions, list):
         return block("Paper positions snapshot is invalid.")
+    if any(not isinstance(position, dict) for position in positions):
+        return block("Paper positions snapshot contains an invalid record.")
     unknown_stops = [
-        f"{p.get('exchange')}:{p.get('symbol')}"
-        for p in positions
-        if not isinstance(p, dict) or p.get("stop_price") is None
+        f"{position.get('exchange')}:{position.get('symbol')}"
+        for position in positions
+        if position.get("stop_price") is None
     ]
     if unknown_stops:
         return block("Existing Paper positions have unknown stops: " + ", ".join(unknown_stops))
