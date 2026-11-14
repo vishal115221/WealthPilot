@@ -88,3 +88,18 @@ def test_profit_factor_is_unavailable_when_there_are_no_losses():
 
     assert result["profit_factor"] is None
     assert result["gross_loss_pct_sum"] == 0.0
+
+
+
+def test_empty_trade_summary_has_consistent_metric_fields():
+    from scanner.evaluation import _summary
+
+    result = _summary([], include_sequence_drawdown=True)
+
+    assert result["trades"] == 0
+    assert result["expectancy_per_trade_pct"] is None
+    assert result["profit_factor"] is None
+    assert result["compounded_return_pct"] is None
+    assert result["gross_profit_pct_sum"] == 0.0
+    assert result["gross_loss_pct_sum"] == 0.0
+    assert result["trade_sequence_drawdown_pct"] is None
