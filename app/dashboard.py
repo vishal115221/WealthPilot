@@ -2291,7 +2291,11 @@ def render_settings():
         for index, (category, values) in enumerate(category_items):
             with category_columns[index % 2]:
                 with st.container(border=True):
-                    st.markdown(f"**{category.replace('_', ' ').title()}**")
+                    category_label = (
+                        "AI" if category == "AI"
+                        else category.replace("_", " ").title()
+                    )
+                    st.markdown(f"**{category_label}**")
                     st.caption(f"Monthly limit: {money(values['monthly_budget_inr'])}")
                     st.write(
                         f"Spent: {money(values['spent_inr'])}  ·  "
