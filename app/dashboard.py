@@ -1157,6 +1157,77 @@ def render_scanner():
     else:
         st.info("Run the scanner to see technical research results.")
 
+    st.divider()
+    st.subheader("Automated intraday scanner")
+    st.caption(
+        "Scans a bounded NSE watchlist using daily, 15-minute and 5-minute "
+        "historical candles. Yahoo Finance is a third-party research source, "
+        "not a live market feed. No orders are placed."
+    )
+    intraday_default = (
+        "RELIANCE\nTCS\nINFY\nHDFCBANK\nICICIBANK"
+    )
+    intraday_watchlist = st.text_area(
+        "Intraday scan universe — up to 25 NSE symbols, one per line",
+        value=st.session_state.get("wp_intraday_scan_watchlist", intraday_default),
+        height=130,
+        key="wp_intraday_scan_watchlist_input",
+    )
+    st.session_state["wp_intraday_scan_watchlist"] = intraday_watchlist
+    intraday_symbols = list(dict.fromkeys(
+        line.strip().upper()
+        for line in intraday_watchlist.splitlines()
+        if line.strip()
+    ))
+    st.caption(f"{len(intraday_symbols)} unique symbols selected · maximum 25 per scan")
+
+    if st.button("Run automated intraday scan", type="primary", key="wp_run_intraday_scan"):
+        if not intraday_symbols:
+            st.warning("Add at least one NSE symbol.")
+        elif len(intraday_symbols) > 25:
+            st.error("The automated intraday scanner is limited to 25 symbols per run.")
+        else:
+            try:
+                from scanner.automated_intraday import scan_intraday_universe
+                with st.spinner(
+                    f"Scanning {len(intraday_symbols)} symbols across daily, 15-minute "
+                    "and 5-minute timeframes. This may take a few minutes..."
+                ):
+                    st.session_state["wp_automated_intraday_results"] = (
+                        scan_intraday_universe(intraday_symbols)
+                    )
+            except Exception as exc:
+                st.error(f"Automated intraday scan failed: {exc}")
+
+    automated_results = st.session_state.get("wp_automated_intraday_results")
+    if automated_results:
+        scan_frame = pd.DataFrame(automated_results)
+        visible_scan_columns = [
+            "symbol", "overall", "rank_score", "daily_trend",
+            "15m_signal", "15m_bullish_checks", "15m_bearish_checks",
+            "5m_signal", "5m_bullish_checks", "5m_bearish_checks",
+            "last_intraday_close", "relative_volume", "atr14",
+            "daily_as_of", "intraday_as_of", "data_source", "error",
+        ]
+        scan_frame = scan_frame[
+            [name for name in visible_scan_columns if name in scan_frame.columns]
+        ]
+        display_table(scan_frame)
+        successful = sum(
+            1 for item in automated_results if item.get("overall") != "DATA_ERROR"
+        )
+        st.caption(
+            f"{successful}/{len(automated_results)} symbols scanned successfully. "
+            "Ranking prioritizes timeframe alignment; it is not a probability or "
+            "a recommendation. Historical data may be delayed or incomplete."
+        )
+        st.warning(
+            "Research-only scanner. It does not calculate approved trade entries, "
+            "stop-loss orders or position sizes, and it never places orders."
+        )
+    else:
+        st.info("Run the automated intraday scan to compare the selected NSE symbols.")
+
 
 def render_analytics():
     page_header(
