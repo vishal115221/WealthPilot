@@ -1,6 +1,12 @@
 """WealthPilot dark dashboard — Release 1.3 input, table and date contrast fixes."""
 
 from pathlib import Path
+import sys
+
+# Ensure repository-root packages resolve regardless of the directory used to launch Streamlit.
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 import pandas as pd
 import plotly.express as px
