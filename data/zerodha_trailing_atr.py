@@ -1,6 +1,6 @@
 """Read-only ATR sourcing for Paper trailing-stop previews and updates."""
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from math import isfinite
 from zoneinfo import ZoneInfo
 
@@ -50,7 +50,17 @@ def _instrument_tokens(positions, instrument_store):
                 "reason": "INSTRUMENT_TOKEN_MISSING_OR_AMBIGUOUS",
             })
             continue
-        tokens[symbol] = int(matches[0])
+        try:
+            token = int(matches[0])
+            if token <= 0:
+                raise ValueError
+        except (TypeError, ValueError):
+            missing.append({
+                "instrument": f"NSE:{symbol}",
+                "reason": "INVALID_INSTRUMENT_TOKEN",
+            })
+            continue
+        tokens[symbol] = token
     return tokens, missing
 
 
