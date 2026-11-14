@@ -2,7 +2,7 @@ from datetime import date
 
 import pytest
 
-from ai_layer.budget import AIBudget, AIBudgetExceededError
+from ai_layer.budget import ProjectBudget, ProjectBudgetExceededError
 from ai_layer.service import (
     AIProviderNotConfiguredError,
     AIResearchService,
@@ -41,7 +41,9 @@ class FakeProvider:
 
 
 def make_budget(tmp_path):
-    return AIBudget(3000, tmp_path / "ai.db", FixedDate(date(2026, 11, 14)))
+    return ProjectBudget(3000, {
+        "AI": 1000, "MARKET_DATA": 1000, "HOSTING": 500, "MISC": 500
+    }, tmp_path / "project.db", FixedDate(date(2026, 11, 14)))
 
 
 def signal():
@@ -99,7 +101,7 @@ def test_service_blocks_over_budget_before_provider_call(tmp_path):
     budget = make_budget(tmp_path)
     provider = FakeProvider()
     service = AIResearchService(budget, provider=provider, enabled=True)
-    with pytest.raises(AIBudgetExceededError):
+    with pytest.raises(ProjectBudgetExceededError):
         service.analyze("EXPLAIN_SIGNAL", [signal()], 3000.01)
     assert provider.calls == []
 
