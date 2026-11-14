@@ -1203,11 +1203,12 @@ def render_scanner():
     if automated_results:
         scan_frame = pd.DataFrame(automated_results)
         visible_scan_columns = [
-            "symbol", "overall", "rank_score", "daily_trend",
+            "symbol", "overall", "rank_score", "score_direction", "daily_trend",
             "15m_signal", "15m_bullish_checks", "15m_bearish_checks",
             "5m_signal", "5m_bullish_checks", "5m_bearish_checks",
             "last_intraday_close", "relative_volume", "atr14",
-            "daily_as_of", "intraday_as_of", "data_source", "error",
+            "data_status", "intraday_age_minutes", "daily_as_of_ist",
+            "intraday_as_of_ist", "data_source", "error",
         ]
         scan_frame = scan_frame[
             [name for name in visible_scan_columns if name in scan_frame.columns]
@@ -1218,8 +1219,8 @@ def render_scanner():
         )
         st.caption(
             f"{successful}/{len(automated_results)} symbols scanned successfully. "
-            "Ranking prioritizes timeframe alignment; it is not a probability or "
-            "a recommendation. Historical data may be delayed or incomplete."
+            "Ranking uses daily/15m/5m alignment and relative volume; it is not a probability "
+            "or recommendation. Data status and candle age are shown; Yahoo data is never live."
         )
         st.warning(
             "Research-only scanner. It does not calculate approved trade entries, "
