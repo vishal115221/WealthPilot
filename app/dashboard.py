@@ -162,6 +162,29 @@ div[data-baseweb="textarea"] * {
 }
 hr { border-color: var(--wp-border) !important; }
 
+/* Budget Settings: keep native table headers and expander labels readable
+   against the dashboard's dark theme. */
+[data-testid="stDataFrame"] [role="columnheader"],
+[data-testid="stDataFrame"] [role="columnheader"] *,
+[data-testid="stTable"] thead th,
+[data-testid="stTable"] thead th * {
+    background-color: #26384c !important;
+    color: #edf3fa !important;
+}
+[data-testid="stExpander"] summary,
+[data-testid="stExpander"] summary *,
+[data-testid="stExpander"] [data-testid="stMarkdownContainer"] p {
+    color: #edf3fa !important;
+}
+[data-testid="stExpander"] details {
+    background: var(--wp-panel) !important;
+    border: 1px solid var(--wp-border) !important;
+    border-radius: 10px !important;
+}
+[data-testid="stExpander"] summary:hover {
+    background: var(--wp-panel-hover) !important;
+}
+
 /* Alerts: dark surfaces with readable text. */
 [data-testid="stAlert"],
 [data-testid="stAlert"] > div,
