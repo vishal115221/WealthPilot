@@ -113,7 +113,7 @@ def build_paper_position_atrs(
     if not isinstance(positions, (list, tuple)):
         raise TypeError("positions must be a list or tuple.")
     current = _as_ist(datetime.now(IST) if now is None else now)
-    store = instrument_store or InstrumentStore()
+    store = instrument_store if instrument_store is not None else InstrumentStore()
     tokens, skipped = _instrument_tokens(positions, store)
     atrs = {}
 
