@@ -48,3 +48,12 @@ if settings.live_trading_enabled:
 
 if settings.initial_capital_inr <= 0:
     raise ValueError("Initial capital must be positive.")
+
+if settings.project_monthly_budget_inr <= 0:
+    raise ValueError("Project monthly budget must be positive.")
+
+if settings.ai_monthly_budget_inr < 0:
+    raise ValueError("AI monthly budget cannot be negative.")
+
+if settings.ai_monthly_budget_inr > settings.project_monthly_budget_inr:
+    raise ValueError("AI category budget cannot exceed the global project budget.")
