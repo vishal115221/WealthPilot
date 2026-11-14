@@ -219,3 +219,56 @@ def test_safe_execution_preserves_strategy_attribution(tmp_path):
     assert result["status"] == "FILLED"
     assert get_paper_positions(db_path)[0]["strategy"] == "SWING"
     assert get_paper_trades(db_path)[0]["strategy"] == "SWING"
+
+
+def test_portfolio_applies_strategy_schema_migration_before_summary(tmp_path):
+    db_path = tmp_path / "pre_attribution_portfolio.db"
+    with sqlite3.connect(db_path) as connection:
+        connection.execute("""
+            CREATE TABLE paper_account (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                initial_capital_paise INTEGER NOT NULL,
+                available_cash_paise INTEGER NOT NULL,
+                realized_pnl_paise INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        connection.execute("""
+            INSERT INTO paper_account
+            (id, initial_capital_paise, available_cash_paise, realized_pnl_paise)
+            VALUES (1, 5000000, 5000000, 0)
+        """)
+        connection.execute("""
+            CREATE TABLE paper_trades (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                order_id INTEGER, symbol TEXT NOT NULL, exchange TEXT NOT NULL,
+                side TEXT NOT NULL, quantity REAL NOT NULL,
+                price_paise INTEGER NOT NULL, fees_paise INTEGER NOT NULL DEFAULT 0,
+                realized_pnl_paise INTEGER NOT NULL DEFAULT 0,
+                executed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        connection.execute("""
+            CREATE TABLE paper_positions (
+                symbol TEXT NOT NULL, exchange TEXT NOT NULL,
+                quantity REAL NOT NULL, average_price_paise INTEGER NOT NULL,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (symbol, exchange)
+            )
+        """)
+
+    portfolio = get_paper_portfolio(db_path)
+
+    assert portfolio["available"] is True
+    assert portfolio["account"]["initial_capital"] == 50_000
+    assert portfolio["account"]["available_cash"] == 50_000
+    assert portfolio["strategy_summary"]["INTRADAY"]["trade_count"] == 0
+    assert portfolio["strategy_summary"]["SWING"]["trade_count"] == 0
+    assert portfolio["strategy_summary"]["UNATTRIBUTED"]["trade_count"] == 0
+
+    with sqlite3.connect(db_path) as connection:
+        trade_columns = {
+            row[1] for row in connection.execute("PRAGMA table_info(paper_trades)")
+        }
+    assert "strategy" in trade_columns
