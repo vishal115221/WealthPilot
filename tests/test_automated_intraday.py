@@ -4,6 +4,7 @@ import pytest
 from scanner.automated_intraday import (
     MAX_SCAN_SYMBOLS,
     normalize_nse_symbol,
+    assess_intraday_data_age,
     scan_intraday_symbol,
     scan_intraday_universe,
 )
@@ -78,3 +79,39 @@ def test_universe_scan_rejects_more_than_limit():
 def test_universe_scan_rejects_empty_input():
     with pytest.raises(ValueError, match="at least one"):
         scan_intraday_universe([])
+
+
+
+def test_scanner_exposes_weighted_score_and_ist_freshness():
+    result = scan_intraday_symbol(
+        "RELIANCE",
+        daily_fetcher=lambda *args, **kwargs: _daily_frame(),
+        intraday_fetcher=lambda *args, **kwargs: _intraday_frame(),
+    )
+    assert 0 <= result["rank_score"] <= 10
+    assert result["score_direction"] in {"BULLISH", "BEARISH", "NO_CLEAR"}
+    assert result["data_is_live"] is False
+    assert result["data_status"] in {
+        "MARKET_CLOSED", "OUTSIDE_MARKET_HOURS", "RECENT_HISTORICAL_DATA",
+        "STALE_DURING_MARKET_HOURS",
+    }
+    assert result["intraday_as_of_ist"].endswith("+05:30")
+    assert "daily_as_of_ist" in result
+
+
+def test_data_age_flags_old_candle_during_nse_market_hours():
+    result = assess_intraday_data_age(
+        "2026-11-13T09:15:00+05:30",
+        now="2026-11-13T11:00:00+05:30",
+    )
+    assert result["intraday_age_minutes"] == 105.0
+    assert result["data_status"] == "STALE_DURING_MARKET_HOURS"
+    assert result["data_is_live"] is False
+
+
+def test_data_age_identifies_closed_market():
+    result = assess_intraday_data_age(
+        "2026-11-13T15:25:00+05:30",
+        now="2026-11-14T10:00:00+05:30",
+    )
+    assert result["data_status"] == "MARKET_CLOSED"
