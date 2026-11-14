@@ -1235,13 +1235,24 @@ def render_scanner():
                 [name for name in level_columns if name in swing_frame.columns]
             ])
 
-            st.subheader("Eligibility diagnostics")
-            diagnostic_columns = [
-                "symbol", "status_label", "setup_reason", "rsi14",
-                "macd_hist", "close", "sma20", "sma50", "risk_flags",
+            st.subheader("Eligibility decisions")
+            decision_columns = ["symbol", "status_label", "setup_reason"]
+            display_table(swing_frame[
+                [name for name in decision_columns if name in swing_frame.columns]
+            ])
+
+            st.subheader("Indicator diagnostics")
+            indicator_columns = [
+                "symbol", "rsi14", "macd_hist", "close", "sma20", "sma50",
             ]
             display_table(swing_frame[
-                [name for name in diagnostic_columns if name in swing_frame.columns]
+                [name for name in indicator_columns if name in swing_frame.columns]
+            ])
+
+            st.subheader("Risk flags")
+            flag_columns = ["symbol", "risk_flags"]
+            display_table(swing_frame[
+                [name for name in flag_columns if name in swing_frame.columns]
             ])
             eligible_swing_count = sum(
                 signal.direction == "LONG" for signal in swing_signals
