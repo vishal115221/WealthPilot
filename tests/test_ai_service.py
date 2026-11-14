@@ -1,0 +1,146 @@
+from datetime import date
+
+import pytest
+
+from ai_layer.budget import AIBudget, AIBudgetExceededError
+from ai_layer.service import (
+    AIProviderNotConfiguredError,
+    AIResearchService,
+    AIServiceDisabledError,
+    ProviderResult,
+)
+
+
+class FixedDate:
+    def __init__(self, value):
+        self.value = value
+
+    def __call__(self):
+        return self.value
+
+
+class FakeProvider:
+    def __init__(self, result=None, error=None):
+        self.result = result or ProviderResult(
+            payload={
+                "summary": "Signal is positive but requires confirmation.",
+                "evidence_refs": ["INFY"],
+                "risks": ["Momentum is weakening."],
+                "uncertainties": ["Historical data may be delayed."],
+            },
+            actual_cost_inr=2.50,
+        )
+        self.error = error
+        self.calls = []
+
+    def generate(self, task, context, max_output_tokens):
+        self.calls.append((task, context, max_output_tokens))
+        if self.error:
+            raise self.error
+        return self.result
+
+
+def make_budget(tmp_path):
+    return AIBudget(3000, tmp_path / "ai.db", FixedDate(date(2026, 11, 14)))
+
+
+def signal():
+    return {
+        "symbol": "INFY",
+        "strategy": "SWING",
+        "direction": "LONG",
+        "score": 80,
+        "score_coverage": 100,
+        "research_only": True,
+    }
+
+
+def test_service_is_disabled_by_default_and_sends_no_request(tmp_path):
+    provider = FakeProvider()
+    service = AIResearchService(make_budget(tmp_path), provider=provider)
+    with pytest.raises(AIServiceDisabledError):
+        service.analyze("EXPLAIN_SIGNAL", [signal()], 5)
+    assert provider.calls == []
+    assert make_budget(tmp_path).snapshot()["spent_inr"] == 0
+
+
+def test_service_requires_provider_before_reserving_budget(tmp_path):
+    budget = make_budget(tmp_path)
+    service = AIResearchService(budget, enabled=True)
+    with pytest.raises(AIProviderNotConfiguredError):
+        service.analyze("EXPLAIN_SIGNAL", [signal()], 5)
+    assert budget.snapshot()["reserved_inr"] == 0
+
+
+def test_service_sends_allowlisted_context_and_settles_actual_cost(tmp_path):
+    budget = make_budget(tmp_path)
+    provider = FakeProvider()
+    service = AIResearchService(
+        budget, provider=provider, enabled=True, max_output_tokens=400
+    )
+    result = service.analyze(
+        "explain_signal",
+        [signal()],
+        estimated_cost_inr=5,
+        market_context={"market_regime": "NEUTRAL"},
+    )
+
+    assert result.brief.summary.startswith("Signal is positive")
+    assert result.provider_cost_inr == 2.50
+    assert result.budget_snapshot["spent_inr"] == 2.50
+    assert result.budget_snapshot["reserved_inr"] == 0
+    task, context, token_limit = provider.calls[0]
+    assert task == "EXPLAIN_SIGNAL"
+    assert context["execution_authority"] is False
+    assert token_limit == 400
+
+
+def test_service_blocks_over_budget_before_provider_call(tmp_path):
+    budget = make_budget(tmp_path)
+    provider = FakeProvider()
+    service = AIResearchService(budget, provider=provider, enabled=True)
+    with pytest.raises(AIBudgetExceededError):
+        service.analyze("EXPLAIN_SIGNAL", [signal()], 3000.01)
+    assert provider.calls == []
+
+
+def test_service_releases_reservation_if_provider_fails_before_billing(tmp_path):
+    budget = make_budget(tmp_path)
+    provider = FakeProvider(error=RuntimeError("connection failed before request"))
+    service = AIResearchService(budget, provider=provider, enabled=True)
+    with pytest.raises(RuntimeError, match="connection failed"):
+        service.analyze("EXPLAIN_SIGNAL", [signal()], 5)
+    snapshot = budget.snapshot()
+    assert snapshot["reserved_inr"] == 0
+    assert snapshot["spent_inr"] == 0
+
+
+def test_service_rejects_unsafe_provider_output_after_settling_usage(tmp_path):
+    budget = make_budget(tmp_path)
+    provider = FakeProvider(result=ProviderResult(
+        payload={"summary": "Unsafe", "order": {"symbol": "INFY"}},
+        actual_cost_inr=1,
+    ))
+    service = AIResearchService(budget, provider=provider, enabled=True)
+    with pytest.raises(ValueError, match="forbidden"):
+        service.analyze("EXPLAIN_SIGNAL", [signal()], 5)
+    snapshot = budget.snapshot()
+    assert snapshot["spent_inr"] == 1
+    assert snapshot["reserved_inr"] == 0
+
+
+def test_service_rejects_provider_cost_above_reservation_but_records_it(tmp_path):
+    budget = make_budget(tmp_path)
+    provider = FakeProvider(result=ProviderResult(
+        payload={"summary": "Research only.", "evidence_refs": [], "risks": [], "uncertainties": []},
+        actual_cost_inr=6,
+    ))
+    service = AIResearchService(budget, provider=provider, enabled=True)
+    result = service.analyze("EXPLAIN_SIGNAL", [signal()], 5)
+    assert result.budget_snapshot["spent_inr"] == 6
+    assert result.budget_snapshot["remaining_inr"] == 2994
+
+
+def test_service_rejects_invalid_token_limit(tmp_path):
+    with pytest.raises(ValueError, match="max_output_tokens"):
+        AIResearchService(make_budget(tmp_path), max_output_tokens=0)
