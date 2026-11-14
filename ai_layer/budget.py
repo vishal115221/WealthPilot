@@ -315,23 +315,18 @@ class ProjectBudget:
 
 
 class AIBudget(ProjectBudget):
-    """Compatibility facade for AI-only callers using the shared project cap.
+    """Backward-compatible AI-only facade.
 
-    The AI cap is a category sub-limit; all categories still share the same
-    global project budget database and monthly ceiling.
+    New application code should use ProjectBudget directly so every expense
+    category shares the same global cap. This facade exists for older callers
+    and tests that intentionally track AI in isolation.
     """
 
     def __init__(self, monthly_budget_inr=DEFAULT_PROJECT_BUDGET_INR,
-                 db_path=DEFAULT_DB_PATH, today_provider=date.today,
-                 project_monthly_budget_inr=DEFAULT_PROJECT_BUDGET_INR,
-                 category_budgets_inr=None):
-        categories = category_budgets_inr or DEFAULT_CATEGORY_BUDGETS_INR
-        if monthly_budget_inr != DEFAULT_PROJECT_BUDGET_INR:
-            categories = dict(categories)
-            categories["AI"] = monthly_budget_inr
+                 db_path=DEFAULT_DB_PATH, today_provider=date.today):
         super().__init__(
-            monthly_budget_inr=project_monthly_budget_inr,
-            category_budgets_inr=categories,
+            monthly_budget_inr=monthly_budget_inr,
+            category_budgets_inr={"AI": monthly_budget_inr},
             db_path=db_path,
             today_provider=today_provider,
         )
