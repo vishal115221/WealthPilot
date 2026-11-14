@@ -66,3 +66,25 @@ def test_overlapping_score_band_events_do_not_claim_portfolio_drawdown():
     result = evaluate_scanner_history(_prices(), horizons=(5,))
     assert "max_drawdown_pct" not in result["score_bands"].columns
     assert "trade_sequence_drawdown_pct" in result["threshold_simulation"].columns
+
+
+
+def test_threshold_summary_reports_expectancy_profit_factor_and_compounding():
+    from scanner.evaluation import _summary
+
+    result = _summary([2.0, -1.0, 3.0], include_sequence_drawdown=True)
+
+    assert result["trades"] == 3
+    assert result["expectancy_per_trade_pct"] == pytest.approx(1.333)
+    assert result["profit_factor"] == pytest.approx(5.0)
+    assert result["compounded_return_pct"] == pytest.approx(4.019)
+    assert "trade_sequence_drawdown_pct" in result
+
+
+def test_profit_factor_is_unavailable_when_there_are_no_losses():
+    from scanner.evaluation import _summary
+
+    result = _summary([1.0, 2.0, 3.0])
+
+    assert result["profit_factor"] is None
+    assert result["gross_loss_pct_sum"] == 0.0
