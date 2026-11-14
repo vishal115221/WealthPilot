@@ -1224,6 +1224,10 @@ def render_scanner():
                     "setup_status": f"INVALID_SCAN_RESULT: {exc}",
                 })
 
+        st.session_state["wp_latest_swing_allocation_signals"] = [
+            signal.to_dict() for signal in swing_signals
+        ]
+
         if swing_rows:
             swing_frame = pd.DataFrame(swing_rows)
             st.subheader("Setup levels")
@@ -1352,6 +1356,8 @@ def render_scanner():
         )
         setup_rows = []
         eligible_candidates = []
+        intraday_allocation_signals = []
+        from scanner.signal_adapters import intraday_result_to_signal
         for item in automated_results:
             if item.get("overall") == "DATA_ERROR":
                 continue
@@ -1359,8 +1365,17 @@ def render_scanner():
                 item, round_trip_cost_bps=cost_bps
             )
             setup_rows.append({"symbol": item.get("symbol"), **setup})
+            try:
+                intraday_allocation_signals.append(
+                    intraday_result_to_signal(item, setup).to_dict()
+                )
+            except (TypeError, ValueError, KeyError):
+                pass
             if setup.get("setup_status") == "ELIGIBLE_FOR_PAPER_RISK_REVIEW":
                 eligible_candidates.append((item.get("symbol"), setup))
+        st.session_state["wp_latest_intraday_allocation_signals"] = (
+            intraday_allocation_signals
+        )
         if setup_rows:
             setup_frame = pd.DataFrame(setup_rows)
             setup_columns = [
@@ -1813,6 +1828,58 @@ def render_portfolio():
         st.caption(
             "UNATTRIBUTED records are legacy trades created before strategy "
             "tracking was introduced; they are not assigned retrospectively."
+        )
+
+        st.subheader("Strategy capital allocation planner")
+        st.caption(
+            "Planning-only envelopes based on the latest eligible research signals "
+            "from this dashboard session. Allocation uses available paper cash, "
+            "retains a 20% cash reserve and caps each strategy at 70% of the "
+            "deployable budget. It does not size, approve or place orders."
+        )
+        from risk_manager.capital_allocation import allocate_strategy_capital
+
+        latest_intraday = st.session_state.get(
+            "wp_latest_intraday_allocation_signals", []
+        )
+        latest_swing = st.session_state.get(
+            "wp_latest_swing_allocation_signals", []
+        )
+        allocation_signals = list(latest_intraday) + list(latest_swing)
+        allocation = allocate_strategy_capital(
+            available_cash=account["available_cash"],
+            candidates=allocation_signals,
+        )
+        allocation_rows = []
+        for strategy_name in ("INTRADAY", "SWING"):
+            allocation_rows.append({
+                "Strategy": strategy_name,
+                "Eligible candidates": allocation["eligible_candidate_counts"][strategy_name],
+                "Average quality": allocation["strategy_quality"].get(strategy_name, "—"),
+                "Recommended cash envelope": money(
+                    allocation["allocations"][strategy_name]
+                ),
+            })
+        display_table(allocation_rows)
+        reserve_col, deploy_col, unused_col = st.columns(3)
+        reserve_col.metric("Protected cash reserve", money(allocation["cash_reserve"]))
+        deploy_col.metric("Allocated envelopes", money(allocation["allocated_total"]))
+        unused_col.metric("Additional unallocated cash", money(allocation["unallocated_cash"]))
+        if not allocation_signals:
+            st.info(
+                "No scanner results are available in this dashboard session yet. "
+                "Run the intraday and/or daily swing scanner first. Until then, "
+                "both strategy envelopes remain zero."
+            )
+        elif allocation["allocated_total"] == 0:
+            st.info(
+                "No eligible LONG research candidates were found. All available "
+                "cash remains unallocated apart from the displayed reserve."
+            )
+        st.warning(
+            "Research allocation only. These cash envelopes are not position sizes "
+            "or risk budgets. Every future paper trade must independently pass the "
+            "central risk engine. No orders are created here."
         )
 
         st.subheader("Open paper positions")
