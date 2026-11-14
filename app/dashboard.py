@@ -1260,8 +1260,9 @@ def render_scanner():
             "or recommendation. Data status and candle age are shown; Yahoo data is never live."
         )
         st.warning(
-            "Research-only scanner. It does not calculate approved trade entries, "
-            "stop-loss orders or position sizes, and it never places orders."
+            "Research-only scanner. ATR levels are indicative calculations, not "
+            "approved orders or guaranteed fills. Position sizing is not yet "
+            "connected to the central risk engine. No orders are placed."
         )
     else:
         st.info("Run the automated intraday scan to compare the selected NSE symbols.")
