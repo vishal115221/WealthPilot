@@ -1799,6 +1799,22 @@ def render_portfolio():
         else:
             st.info("No paper daily P&L baseline has been recorded yet.")
 
+        st.subheader("Strategy performance")
+        strategy_rows = []
+        for strategy_name, metrics in portfolio.get("strategy_summary", {}).items():
+            strategy_rows.append({
+                "Strategy": strategy_name,
+                "Realised P&L": money(metrics["realized_pnl"]),
+                "Closed trade fills": metrics["trade_count"],
+                "Open positions": metrics["open_positions"],
+                "Deployed cost basis": money(metrics["deployed_cost"]),
+            })
+        display_table(strategy_rows)
+        st.caption(
+            "UNATTRIBUTED records are legacy trades created before strategy "
+            "tracking was introduced; they are not assigned retrospectively."
+        )
+
         st.subheader("Open paper positions")
         display_table(portfolio["positions"])
         st.caption("Paper data source: data/paper_trading.db")
