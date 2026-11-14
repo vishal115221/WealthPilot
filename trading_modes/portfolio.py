@@ -17,6 +17,45 @@ from paper_trading.execution import (
 )
 
 
+STRATEGY_NAMES = ("INTRADAY", "SWING", "UNATTRIBUTED")
+
+
+def _paper_strategy_summary(db_path):
+    """Return realized trade P&L and open exposure grouped by strategy."""
+    with _paper_connect(db_path) as connection:
+        rows = connection.execute("""
+            SELECT strategy, COALESCE(SUM(realized_pnl_paise), 0) AS realized_pnl_paise,
+                   COUNT(*) AS trade_count
+            FROM paper_trades
+            GROUP BY strategy
+        """).fetchall()
+        positions = connection.execute("""
+            SELECT strategy, COUNT(*) AS position_count,
+                   COALESCE(SUM(quantity * average_price_paise), 0) AS deployed_cost_paise
+            FROM paper_positions
+            GROUP BY strategy
+        """).fetchall()
+
+    summary = {
+        name: {
+            "realized_pnl": 0.0,
+            "trade_count": 0,
+            "open_positions": 0,
+            "deployed_cost": 0.0,
+        }
+        for name in STRATEGY_NAMES
+    }
+    for row in rows:
+        name = row["strategy"] if row["strategy"] in summary else "UNATTRIBUTED"
+        summary[name]["realized_pnl"] = row["realized_pnl_paise"] / 100
+        summary[name]["trade_count"] = row["trade_count"]
+    for row in positions:
+        name = row["strategy"] if row["strategy"] in summary else "UNATTRIBUTED"
+        summary[name]["open_positions"] = row["position_count"]
+        summary[name]["deployed_cost"] = row["deployed_cost_paise"] / 100
+    return summary
+
+
 PAPER = "PAPER"
 LIVE = "LIVE"
 
@@ -78,6 +117,7 @@ def get_paper_portfolio(db_path=DEFAULT_PAPER_DB_PATH):
             "orders": [],
             "trades": [],
             "daily_pnl": None,
+            "strategy_summary": {},
         }
 
     return {
@@ -89,6 +129,7 @@ def get_paper_portfolio(db_path=DEFAULT_PAPER_DB_PATH):
         "orders": get_paper_orders(db_path),
         "trades": get_paper_trades(db_path),
         "daily_pnl": _latest_paper_daily_pnl(db_path),
+        "strategy_summary": _paper_strategy_summary(db_path),
     }
 
 
