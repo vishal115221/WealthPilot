@@ -23,8 +23,12 @@ class Settings:
 
     # AI research is disabled until a provider adapter is explicitly configured.
     ai_enabled: bool = os.getenv("AI_ENABLED", "false").strip().lower() == "true"
+    # One shared operating cap across AI, market data, hosting and misc.
+    project_monthly_budget_inr: float = float(
+        os.getenv("PROJECT_MONTHLY_BUDGET_INR", "3000")
+    )
     ai_monthly_budget_inr: float = float(
-        os.getenv("AI_MONTHLY_BUDGET_INR", "3000")
+        os.getenv("AI_MONTHLY_BUDGET_INR", "1000")
     )
 
     risk_per_trade: float = 0.005
