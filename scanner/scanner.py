@@ -143,11 +143,13 @@ def score_latest_candle(frame: pd.DataFrame, symbol: str) -> dict:
 
 
 def scan_symbol(symbol: str, period: str = "6mo") -> dict:
-    """Fetch historical candles and score the latest available candle."""
-    return score_latest_candle(
+    """Fetch Yahoo Finance historical candles and score the latest available candle."""
+    result = score_latest_candle(
         fetch_history(symbol, period=period),
         symbol.strip().upper(),
     )
+    result["data_source"] = "Yahoo Finance historical (third-party)"
+    return result
 
 
 def scan_watchlist(symbols: list[str]) -> list[dict]:
