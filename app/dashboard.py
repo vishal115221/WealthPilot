@@ -171,18 +171,29 @@ hr { border-color: var(--wp-border) !important; }
     background-color: #26384c !important;
     color: #edf3fa !important;
 }
-[data-testid="stExpander"] summary,
-[data-testid="stExpander"] summary *,
-[data-testid="stExpander"] [data-testid="stMarkdownContainer"] p {
+[data-testid="stExpander"] details,
+[data-testid="stExpander"] details > summary,
+[data-testid="stExpander"] details > summary p,
+[data-testid="stExpander"] details > summary span,
+[data-testid="stExpander"] details > summary svg {
+    background: var(--wp-panel) !important;
     color: #edf3fa !important;
+    fill: #edf3fa !important;
 }
 [data-testid="stExpander"] details {
-    background: var(--wp-panel) !important;
     border: 1px solid var(--wp-border) !important;
     border-radius: 10px !important;
 }
-[data-testid="stExpander"] summary:hover {
+[data-testid="stExpander"] details > summary:hover {
     background: var(--wp-panel-hover) !important;
+}
+div[data-testid="stFormSubmitButton"] button,
+div[data-testid="stFormSubmitButton"] button p {
+    background: #1d4b42 !important;
+    color: #eafff6 !important;
+    -webkit-text-fill-color: #eafff6 !important;
+    border: 1px solid #3b806d !important;
+    border-radius: 9px !important;
 }
 
 /* Alerts: dark surfaces with readable text. */
@@ -2274,16 +2285,19 @@ def render_settings():
         budget_cols[1].metric("Recorded expenses", money(budget_state["spent_inr"]))
         budget_cols[2].metric("Reserved", money(budget_state["reserved_inr"]))
         budget_cols[3].metric("Remaining", money(budget_state["remaining_inr"]))
-        category_rows = []
-        for category, values in budget_state["categories"].items():
-            category_rows.append({
-                "Category": category.replace("_", " ").title(),
-                "Monthly limit": money(values["monthly_budget_inr"]),
-                "Spent": money(values["spent_inr"]),
-                "Reserved": money(values["reserved_inr"]),
-                "Remaining": money(values["remaining_inr"]),
-            })
-        display_table(category_rows)
+        st.markdown("**Category budgets**")
+        category_items = list(budget_state["categories"].items())
+        category_columns = st.columns(2)
+        for index, (category, values) in enumerate(category_items):
+            with category_columns[index % 2]:
+                with st.container(border=True):
+                    st.markdown(f"**{category.replace('_', ' ').title()}**")
+                    st.caption(f"Monthly limit: {money(values['monthly_budget_inr'])}")
+                    st.write(
+                        f"Spent: {money(values['spent_inr'])}  ·  "
+                        f"Reserved: {money(values['reserved_inr'])}"
+                    )
+                    st.metric("Remaining", money(values["remaining_inr"]))
 
         with st.expander("Record a project expense"):
             with st.form("wp_record_project_expense", clear_on_submit=True):
