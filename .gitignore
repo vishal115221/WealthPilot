@@ -226,3 +226,5 @@ data/*.csv
 .vscode/
 .secrets/
 data/*.lock
+# SQLite runtime files
+data/*.db-*
