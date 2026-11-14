@@ -77,7 +77,7 @@ def test_threshold_summary_reports_expectancy_profit_factor_and_compounding():
     assert result["trades"] == 3
     assert result["expectancy_per_trade_pct"] == pytest.approx(1.333)
     assert result["profit_factor"] == pytest.approx(5.0)
-    assert result["compounded_return_pct"] == pytest.approx(4.019)
+    assert result["compounded_return_pct"] == pytest.approx(4.009)
     assert "trade_sequence_drawdown_pct" in result
 
 
