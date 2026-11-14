@@ -299,3 +299,55 @@ def set_position_stop_loss(symbol, exchange, stop_price, db_path=DEFAULT_DB_PATH
             WHERE symbol = ? AND exchange = ?
         """, (stop_paise, symbol, exchange))
     return True
+
+
+def tighten_position_stop_loss(
+    symbol,
+    exchange,
+    stop_price,
+    current_price,
+    db_path=DEFAULT_DB_PATH,
+):
+    """Persist a strictly tighter stop for an existing long Paper position.
+
+    The stop may move above entry after profit locking, but it must remain
+    below the validated current market price and can never move backwards.
+    """
+    symbol = str(symbol).strip().upper()
+    exchange = str(exchange).strip().upper()
+    stop_paise = _to_paise(stop_price)
+    market_paise = _to_paise(current_price)
+    if not symbol or not exchange or stop_paise <= 0 or market_paise <= 0:
+        raise ValueError("A valid instrument, stop and market price are required.")
+    if stop_paise >= market_paise:
+        raise ValueError("Trailing stop must remain below the current market price.")
+
+    with _connect(db_path) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute("""
+            SELECT stop_price_paise
+            FROM paper_positions
+            WHERE symbol = ? AND exchange = ?
+        """, (symbol, exchange)).fetchone()
+        if row is None:
+            raise ValueError("Paper position does not exist.")
+        existing_stop = row["stop_price_paise"]
+        if existing_stop is None:
+            raise ValueError("Position has no initial stop-loss; configure it first.")
+        if stop_paise <= existing_stop:
+            return {
+                "updated": False,
+                "reason": "STOP_NOT_TIGHTER",
+                "stop_price": existing_stop / 100,
+            }
+        connection.execute("""
+            UPDATE paper_positions
+            SET stop_price_paise = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE symbol = ? AND exchange = ?
+        """, (stop_paise, symbol, exchange))
+
+    return {
+        "updated": True,
+        "reason": "TRAILING_STOP_TIGHTENED",
+        "stop_price": stop_paise / 100,
+    }
