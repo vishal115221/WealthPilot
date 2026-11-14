@@ -48,8 +48,6 @@ def calculate_trailing_stop(
     if not lock_fraction.is_finite() or not Decimal("0") <= lock_fraction <= Decimal("1"):
         raise ValueError("profit_lock_fraction must be between 0 and 1.")
 
-    if stop >= entry:
-        raise ValueError("current_stop must be below entry_price for this long-only policy.")
     if current <= stop:
         return {
             "stop_price": float(stop),
