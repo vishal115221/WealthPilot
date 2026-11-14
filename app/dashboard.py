@@ -1264,21 +1264,47 @@ def render_scanner():
                 "Paper ledger, current daily P&L snapshot and persistent entry kill switch. "
                 "It does not submit or record an order."
             )
+            from datetime import datetime
+            from zoneinfo import ZoneInfo
+            from data.market_calendar import is_trading_day
+
+            risk_refresh_date = datetime.now(
+                ZoneInfo("Asia/Kolkata")
+            ).date()
+            try:
+                risk_refresh_is_trading_day = is_trading_day(
+                    "NSE", risk_refresh_date
+                )
+                risk_calendar_available = True
+            except Exception as calendar_error:
+                risk_refresh_is_trading_day = False
+                risk_calendar_available = False
+                st.error(
+                    "NSE calendar could not be verified. Paper risk refresh is "
+                    f"disabled for safety: {calendar_error}"
+                )
+
+            if risk_calendar_available and not risk_refresh_is_trading_day:
+                st.info(
+                    "NSE is closed today. Daily Paper P&L baselines and risk "
+                    "snapshots can only be refreshed on an NSE trading day. "
+                    "Try again on the next exchange trading day."
+                )
+
             if st.button(
                 "Refresh Paper risk snapshot",
                 key="wp_refresh_paper_risk_snapshot",
+                disabled=not risk_refresh_is_trading_day or not risk_calendar_available,
             ):
                 try:
                     from brokers.zerodha.client import get_authenticated_client
                     from paper_trading.daily_pnl_tracker import (
                         capture_opening_baseline, update_daily_pnl,
                     )
-                    from datetime import datetime
-                    from zoneinfo import ZoneInfo
 
                     quote_client = get_authenticated_client()
                     portfolio = get_paper_portfolio(PAPER_DB_PATH)
-                    today = datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()
+                    today = risk_refresh_date.isoformat()
                     daily = portfolio.get("daily_pnl") if portfolio.get("available") else None
                     if not daily or daily.get("trading_day") != today or not daily.get("baseline_at"):
                         capture_opening_baseline(quote_client, db_path=PAPER_DB_PATH)
