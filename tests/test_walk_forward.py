@@ -68,6 +68,7 @@ def test_insufficient_training_trades_are_not_reported_as_tested():
         ({"train_sessions": 0}, "train_sessions"),
         ({"test_sessions": 0}, "test_sessions"),
         ({"step_sessions": 0}, "step_sessions"),
+        ({"step_sessions": 20}, "at least test_sessions"),
         ({"minimum_training_trades": 0}, "minimum_training_trades"),
         ({"thresholds": ()}, "thresholds"),
         ({"thresholds": (70, 70)}, "unique"),
