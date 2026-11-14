@@ -62,7 +62,7 @@ def test_uses_breakout_trigger_and_structure_stop_when_tighter():
         latest_high=101.0,
         latest_low=99.0,
         prior_20_low=99.5,
-        prior_20_high=105.0,
+        prior_20_high=103.5,
     ))
     assert result["entry_trigger"] == 101.0
     assert result["entry_low"] == 101.0
