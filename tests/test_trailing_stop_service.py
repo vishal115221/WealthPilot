@@ -105,3 +105,31 @@ def test_no_positions_does_not_call_quote_client(tmp_path):
 
     assert result["updated"] == []
     assert client.requested is None
+
+
+
+def test_preview_returns_proposal_without_persisting_stop(tmp_path):
+    db = make_db(tmp_path)
+    client = FakeKiteClient({"NSE:INFY": quote(110)})
+    result = update_paper_trailing_stops(
+        client, {"NSE:INFY": 3},
+        now=datetime(2026, 11, 13, 10, 0, 30, tzinfo=IST),
+        db_path=db,
+        apply=False,
+    )
+
+    assert result["applied"] is False
+    assert result["updated"] == []
+    assert len(result["preview"]) == 1
+    assert result["preview"][0]["previous_stop"] == 95
+    assert result["preview"][0]["proposed_stop"] == 105
+    assert get_paper_positions(db)[0]["stop_price"] == 95
+
+
+def test_preview_rejects_invalid_apply_flag(tmp_path):
+    db = make_db(tmp_path)
+    client = FakeKiteClient({"NSE:INFY": quote(110)})
+    with pytest.raises(ValueError, match="apply must be a boolean"):
+        update_paper_trailing_stops(
+            client, {"NSE:INFY": 3}, db_path=db, apply="yes"
+        )
