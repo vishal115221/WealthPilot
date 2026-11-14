@@ -141,7 +141,6 @@ def execute_approved_paper_order(
                     str(row["exchange"]).upper(),
                     int(row["quantity"]),
                     int(row["average_price_paise"]),
-                    str(row["strategy"]),
                 )
                 for row in position_rows
             )
