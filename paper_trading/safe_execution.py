@@ -30,6 +30,7 @@ def execute_approved_paper_order(
     db_path=DEFAULT_DB_PATH,
     now=None,
     max_entry_deviation_fraction=0.01,
+    strategy="UNATTRIBUTED",
 ):
     """Validate and execute a paper BUY using tracker-derived daily P&L.
 
@@ -47,6 +48,10 @@ def execute_approved_paper_order(
 
     if not symbol or not exchange:
         raise ValueError("Symbol and exchange are required.")
+
+    strategy = str(strategy).strip().upper()
+    if strategy not in {"INTRADAY", "SWING", "UNATTRIBUTED"}:
+        raise ValueError("Strategy must be INTRADAY, SWING or UNATTRIBUTED.")
 
     if exchange != "NSE":
         raise ValueError(
@@ -124,7 +129,7 @@ def execute_approved_paper_order(
 
         position_rows = connection.execute("""
             SELECT symbol, exchange, quantity, average_price_paise,
-                   stop_price_paise
+                   stop_price_paise, strategy
             FROM paper_positions
             ORDER BY symbol, exchange
         """).fetchall()
@@ -136,6 +141,7 @@ def execute_approved_paper_order(
                     str(row["exchange"]).upper(),
                     int(row["quantity"]),
                     int(row["average_price_paise"]),
+                    str(row["strategy"]),
                 )
                 for row in position_rows
             )
@@ -202,6 +208,7 @@ def execute_approved_paper_order(
             db_path=db_path,
             connection=connection,
             stop_price=stop_price,
+            strategy=strategy,
         )
 
         execution_result["risk_check"] = risk_result
