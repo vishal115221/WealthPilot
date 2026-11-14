@@ -1213,6 +1213,10 @@ def render_scanner():
         scan_frame = scan_frame[
             [name for name in visible_scan_columns if name in scan_frame.columns]
         ]
+        if "timeframe_conflict" in scan_frame.columns:
+            scan_frame["timeframe_conflict"] = scan_frame["timeframe_conflict"].map(
+                {True: "YES", False: "NO"}
+            )
         display_table(scan_frame)
         successful = sum(
             1 for item in automated_results if item.get("overall") != "DATA_ERROR"
