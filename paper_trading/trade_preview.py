@@ -1,0 +1,156 @@
+"""Read-only Paper trade risk preview for NSE cash-equity research setups."""
+from datetime import datetime
+from math import isfinite
+from zoneinfo import ZoneInfo
+
+from risk_manager.engine import evaluate_paper_trade
+from risk_manager.position_sizing import calculate_quantity
+
+
+IST = ZoneInfo("Asia/Kolkata")
+
+
+def build_paper_trade_preview(
+    setup,
+    *,
+    symbol,
+    account,
+    positions,
+    daily_pnl,
+    safety,
+    round_trip_cost_bps=20.0,
+    fee_rate=0.001,
+    now=None,
+):
+    """Calculate a candidate quantity and run central risk checks; never places orders."""
+    result = {
+        "symbol": str(symbol or "").strip().upper(),
+        "preview_status": "BLOCKED",
+        "quantity": None,
+        "entry_price": None,
+        "stop_loss": None,
+        "target_1": None,
+        "target_2": None,
+        "estimated_stop_risk": None,
+        "estimated_round_trip_cost": None,
+        "estimated_total_risk": None,
+        "required_cash": None,
+        "available_cash": None,
+        "remaining_cash": None,
+        "risk_budget": None,
+        "daily_pnl": None,
+        "reason": None,
+        "research_only": True,
+        "trading_mode": "PAPER",
+    }
+
+    def block(reason):
+        result["reason"] = reason
+        return result
+
+    if not result["symbol"]:
+        return block("A valid NSE symbol is required.")
+    if not isinstance(setup, dict) or setup.get("setup_status") != "ELIGIBLE_FOR_PAPER_RISK_REVIEW":
+        return block("Scanner setup is not eligible for central Paper risk review.")
+    if not isinstance(account, dict):
+        return block("Paper account is not initialized.")
+    if not isinstance(safety, dict) or safety.get("entries_halted") is not False:
+        return block("Paper entry kill switch is active or unavailable.")
+    if not isinstance(daily_pnl, dict):
+        return block("Today's Paper daily P&L snapshot is unavailable.")
+
+    current_time = now or datetime.now(IST)
+    if not isinstance(current_time, datetime) or current_time.tzinfo is None:
+        return block("Preview time must include a timezone.")
+    today = current_time.astimezone(IST).date().isoformat()
+    if daily_pnl.get("trading_day") != today:
+        return block("A current IST trading-day P&L snapshot is required.")
+    if not daily_pnl.get("baseline_at"):
+        return block("Today's Paper opening-equity baseline is missing.")
+
+    try:
+        cash = float(account["available_cash"])
+        entry = float(setup["entry_reference"])
+        stop = float(setup["stop_loss"])
+        target_1 = float(setup["target_1"])
+        target_2 = float(setup["target_2"])
+        cost_bps = float(round_trip_cost_bps)
+        fee = float(fee_rate)
+        day_pnl = float(daily_pnl["realized_pnl"]) + float(
+            daily_pnl["daily_mark_to_market_pnl"]
+        )
+    except (KeyError, TypeError, ValueError):
+        return block("Required account, setup, cost or P&L values are invalid.")
+
+    values = [cash, entry, stop, target_1, target_2, cost_bps, fee, day_pnl]
+    if not all(isfinite(value) for value in values):
+        return block("Preview inputs must be finite numbers.")
+    if cash <= 0 or entry <= 0 or stop <= 0 or stop >= entry:
+        return block("Available cash and entry/stop prices are invalid.")
+    if target_1 <= entry or target_2 <= target_1:
+        return block("Targets must be above entry and Target 2 above Target 1.")
+    if not 0 <= cost_bps <= 500 or not 0 <= fee < 1:
+        return block("Cost assumption or simulated fee rate is outside allowed bounds.")
+
+    positions = positions or []
+    if not isinstance(positions, list):
+        return block("Paper positions snapshot is invalid.")
+    unknown_stops = [
+        f"{p.get('exchange')}:{p.get('symbol')}"
+        for p in positions
+        if not isinstance(p, dict) or p.get("stop_price") is None
+    ]
+    if unknown_stops:
+        return block("Existing Paper positions have unknown stops: " + ", ".join(unknown_stops))
+    if any(str(p.get("exchange", "")).upper() != "NSE" for p in positions):
+        return block("Only NSE cash-equity Paper positions are supported.")
+
+    matching = [
+        p for p in positions
+        if str(p.get("symbol", "")).upper() == result["symbol"]
+        and str(p.get("exchange", "")).upper() == "NSE"
+    ]
+    position_count = len(positions) - len(matching)
+
+    try:
+        quantity = calculate_quantity(cash, entry, stop)
+        if quantity <= 0:
+            return block("Risk budget or available cash is too small for one share.")
+        risk_check = evaluate_paper_trade(
+            capital=cash,
+            entry_price=entry,
+            stop_price=stop,
+            quantity=quantity,
+            daily_pnl=day_pnl,
+            open_positions_count=position_count,
+        )
+    except (ValueError, TypeError) as exc:
+        return block(str(exc))
+
+    gross = entry * quantity
+    estimated_buy_fee = gross * fee
+    required_cash = gross + estimated_buy_fee
+    if required_cash > cash:
+        return block("Estimated purchase value and simulated fee exceed available Paper cash.")
+
+    stop_risk = (entry - stop) * quantity
+    round_trip_cost = gross * cost_bps / 10000.0
+    total_risk = stop_risk + round_trip_cost
+    result.update({
+        "preview_status": "READY_FOR_EXPLICIT_PAPER_APPROVAL",
+        "quantity": quantity,
+        "entry_price": round(entry, 2),
+        "stop_loss": round(stop, 2),
+        "target_1": round(target_1, 2),
+        "target_2": round(target_2, 2),
+        "estimated_stop_risk": round(stop_risk, 2),
+        "estimated_round_trip_cost": round(round_trip_cost, 2),
+        "estimated_total_risk": round(total_risk, 2),
+        "required_cash": round(required_cash, 2),
+        "available_cash": round(cash, 2),
+        "remaining_cash": round(cash - required_cash, 2),
+        "risk_budget": round(risk_check["risk_budget"], 2),
+        "daily_pnl": round(day_pnl, 2),
+        "reason": "Central risk checks passed. Preview only; no order was placed.",
+    })
+    return result
