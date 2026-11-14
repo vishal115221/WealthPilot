@@ -5,6 +5,7 @@ from scanner.automated_intraday import (
     MAX_SCAN_SYMBOLS,
     normalize_nse_symbol,
     assess_intraday_data_age,
+    _directional_score,
     scan_intraday_symbol,
     scan_intraday_universe,
 )
@@ -115,3 +116,18 @@ def test_data_age_identifies_closed_market():
         now="2026-11-14T10:00:00+05:30",
     )
     assert result["data_status"] == "MARKET_CLOSED"
+
+
+
+def test_directional_score_penalizes_opposing_15m_signal():
+    aligned, _ = _directional_score("BULLISH", "BULLISH_SETUP", "BULLISH_SETUP", 2.0)
+    conflict, _ = _directional_score("BULLISH", "BEARISH_SETUP", "BULLISH_SETUP", 2.0)
+    assert aligned == 10
+    assert conflict == 4
+
+
+def test_directional_score_penalizes_opposing_5m_signal():
+    aligned, _ = _directional_score("BULLISH", "BULLISH_SETUP", "BULLISH_SETUP", 1.0)
+    counter, _ = _directional_score("BULLISH", "BULLISH_SETUP", "BEARISH_SETUP", 1.0)
+    assert aligned == 9
+    assert counter == 4
