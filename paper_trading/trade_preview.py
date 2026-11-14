@@ -1,5 +1,5 @@
 """Read-only Paper trade risk preview for NSE cash-equity research setups."""
-from datetime import datetime
+from datetime import datetime, timezone
 from math import isfinite
 from zoneinfo import ZoneInfo
 
@@ -8,6 +8,7 @@ from risk_manager.position_sizing import calculate_quantity
 
 
 IST = ZoneInfo("Asia/Kolkata")
+MAX_PNL_AGE_SECONDS = 120
 
 
 def build_paper_trade_preview(
@@ -67,6 +68,17 @@ def build_paper_trade_preview(
         return block("A current IST trading-day P&L snapshot is required.")
     if not daily_pnl.get("baseline_at"):
         return block("Today's Paper opening-equity baseline is missing.")
+    try:
+        updated_at = datetime.fromisoformat(str(daily_pnl["updated_at"]))
+        if updated_at.tzinfo is None:
+            updated_at = updated_at.replace(tzinfo=timezone.utc)
+        pnl_age = (
+            current_time.astimezone(timezone.utc) - updated_at.astimezone(timezone.utc)
+        ).total_seconds()
+    except (KeyError, TypeError, ValueError):
+        return block("Daily P&L refresh timestamp is unavailable or invalid.")
+    if pnl_age < -5 or pnl_age > MAX_PNL_AGE_SECONDS:
+        return block("Daily P&L snapshot is stale. Refresh Paper P&L before previewing.")
 
     try:
         cash = float(account["available_cash"])
