@@ -1150,407 +1150,410 @@ def render_scanner():
         "Stock Scanner",
         "Technical research signals from the existing WealthPilot scanner.",
     )
-    default_list = (
-        "RELIANCE.NS\nTCS.NS\nINFY.NS\nHDFCBANK.NS\nICICIBANK.NS"
-    )
-    watchlist = st.text_area(
-        "NSE watchlist — one symbol per line",
-        value=st.session_state.get("wp_watchlist", default_list),
-        height=145,
-    )
-    st.session_state["wp_watchlist"] = watchlist
-    symbols = list(dict.fromkeys(
-        line.strip().upper()
-        for line in watchlist.splitlines()
-        if line.strip()
-    ))
+    stock_tab, intraday_tab = st.tabs(["Stock Scanner · Swing Research", "Automated Intraday Scanner"])
 
-    if st.button("Run stock scanner", type="primary"):
-        if not symbols:
-            st.warning("Add at least one symbol.")
-        else:
-            with st.spinner(f"Scanning {len(symbols)} symbols..."):
-                st.session_state["wp_scanner_results"] = scan_watchlist(symbols)
-
-    results = st.session_state.get("wp_scanner_results")
-    if results:
-        frame = pd.DataFrame(results)
-        if "signal" in frame.columns:
-            frame["signal"] = frame["signal"].replace({
-                "BULLISH_SETUP": "BULLISH",
-                "BEARISH_SETUP": "BEARISH",
-                "NEUTRAL": "NEUTRAL",
-                "DATA_ERROR": "DATA ERROR",
-            })
-        visible_columns = [
-            "symbol", "date", "close", "score", "score_coverage",
-            "signal", "rsi14", "macd_hist", "relative_volume",
-            "risk_flags", "trend_score", "momentum_score",
-            "volume_score", "price_action_score", "error",
-        ]
-        frame = frame[[name for name in visible_columns if name in frame.columns]]
-        display_table(frame)
-        st.caption(
-            "Score combines trend (30), momentum (25), volume (20) and "
-            "price action (25). Coverage shows which inputs were available. "
-            "Signals are research information, not orders or guaranteed recommendations."
+    with stock_tab:
+        default_list = (
+            "RELIANCE.NS\nTCS.NS\nINFY.NS\nHDFCBANK.NS\nICICIBANK.NS"
         )
-
-        st.divider()
-        st.subheader("Swing research setups")
-        st.caption(
-            "Daily long-only research candidates for a 1–4 week holding horizon. "
-            "Uses the daily scanner's latest available OHLCV candle and third-party "
-            "Yahoo Finance historical data. Levels are indicative; no orders or "
-            "position sizes are created here."
+        watchlist = st.text_area(
+            "NSE watchlist — one symbol per line",
+            value=st.session_state.get("wp_watchlist", default_list),
+            height=145,
         )
-        swing_cost_bps = st.number_input(
-            "Swing illustrative round-trip cost (bps)",
-            min_value=0.0, max_value=500.0, value=20.0, step=5.0,
-            key="wp_swing_round_trip_cost_bps",
-            help="Research assumption only; not an exact Zerodha fee/tax quote.",
-        )
-        from scanner.swing_trade_setup import build_swing_trade_setup
-        from scanner.signal_adapters import swing_result_to_signal
+        st.session_state["wp_watchlist"] = watchlist
+        symbols = list(dict.fromkeys(
+            line.strip().upper()
+            for line in watchlist.splitlines()
+            if line.strip()
+        ))
 
-        swing_rows = []
-        swing_signals = []
-        for item in results:
-            if item.get("signal") == "DATA_ERROR" or item.get("error"):
-                continue
-            try:
-                setup = build_swing_trade_setup(
-                    item, round_trip_cost_bps=swing_cost_bps
-                )
-                signal = swing_result_to_signal(item, setup)
-                swing_signals.append(signal)
-                status_labels = {
-                    "ELIGIBLE_FOR_PAPER_RISK_REVIEW": "Eligible for risk review",
-                    "NOT_ELIGIBLE_TREND": "Trend conditions not met",
-                    "NOT_ELIGIBLE_MOMENTUM": "Momentum conditions not met",
-                    "NOT_ELIGIBLE_SCANNER_SCORE": "Scanner score / coverage too low",
-                    "NOT_ELIGIBLE_STOP_TOO_WIDE": "Stop-loss distance too wide",
-                    "NOT_ELIGIBLE_AFTER_COSTS": "Reward/risk too low after costs",
-                    "UNAVAILABLE": "Required indicator data unavailable",
-                }
-                swing_rows.append({
-                    "symbol": signal.symbol,
-                    "as_of": signal.as_of,
-                    "direction": signal.direction,
-                    "score": signal.score,
-                    "coverage": f"{signal.score_coverage}%",
-                    "entry_reference": setup.get("entry_reference"),
-                    "stop_loss": setup.get("stop_loss"),
-                    "stop_method": setup.get("stop_method"),
-                    "target_1": setup.get("target_1"),
-                    "target_2": setup.get("target_2"),
-                    "net_rr_1": setup.get("net_risk_reward_1"),
-                    "setup_status": setup.get("setup_status"),
-                    "status_label": status_labels.get(
-                        setup.get("setup_status"), setup.get("setup_status", "Unknown")
-                    ),
-                    "setup_reason": setup.get("setup_reason", "No reason supplied."),
-                    "rsi14": item.get("rsi14"),
-                    "macd_hist": item.get("macd_hist"),
-                    "close": item.get("close"),
-                    "sma20": item.get("sma20"),
-                    "sma50": item.get("sma50"),
-                    "risk_flags": ", ".join(signal.risk_flags) or "NONE",
-                    "data_source": signal.data_source,
+        if st.button("Run stock scanner", type="primary"):
+            if not symbols:
+                st.warning("Add at least one symbol.")
+            else:
+                with st.spinner(f"Scanning {len(symbols)} symbols..."):
+                    st.session_state["wp_scanner_results"] = scan_watchlist(symbols)
+
+        results = st.session_state.get("wp_scanner_results")
+        if results:
+            frame = pd.DataFrame(results)
+            if "signal" in frame.columns:
+                frame["signal"] = frame["signal"].replace({
+                    "BULLISH_SETUP": "BULLISH",
+                    "BEARISH_SETUP": "BEARISH",
+                    "NEUTRAL": "NEUTRAL",
+                    "DATA_ERROR": "DATA ERROR",
                 })
-            except (TypeError, ValueError, KeyError) as exc:
-                swing_rows.append({
-                    "symbol": item.get("symbol", "UNKNOWN"),
-                    "direction": "NO_TRADE",
-                    "setup_status": f"INVALID_SCAN_RESULT: {exc}",
-                })
-
-        st.session_state["wp_latest_swing_allocation_signals"] = [
-            signal.to_dict() for signal in swing_signals
-        ]
-
-        if swing_rows:
-            swing_frame = pd.DataFrame(swing_rows)
-            st.subheader("Setup levels")
-            level_columns = [
-                "symbol", "direction", "score", "entry_reference",
-                "stop_loss", "target_1", "target_2", "net_rr_1",
+            visible_columns = [
+                "symbol", "date", "close", "score", "score_coverage",
+                "signal", "rsi14", "macd_hist", "relative_volume",
+                "risk_flags", "trend_score", "momentum_score",
+                "volume_score", "price_action_score", "error",
             ]
-            display_table(swing_frame[
-                [name for name in level_columns if name in swing_frame.columns]
-            ])
-
-            st.subheader("Eligibility decisions")
-            decision_columns = ["symbol", "status_label", "setup_reason"]
-            display_table(swing_frame[
-                [name for name in decision_columns if name in swing_frame.columns]
-            ])
-
-            st.subheader("Indicator diagnostics")
-            indicator_columns = [
-                "symbol", "rsi14", "macd_hist", "close", "sma20", "sma50",
-            ]
-            display_table(swing_frame[
-                [name for name in indicator_columns if name in swing_frame.columns]
-            ])
-
-            st.subheader("Risk flags")
-            flag_columns = ["symbol", "risk_flags"]
-            display_table(swing_frame[
-                [name for name in flag_columns if name in swing_frame.columns]
-            ])
-            eligible_swing_count = sum(
-                signal.direction == "LONG" for signal in swing_signals
-            )
-            st.metric("Swing candidates eligible for central risk review", eligible_swing_count)
-            sources = sorted({
-                str(value) for value in swing_frame.get("data_source", [])
-                if value
-            })
-            if sources:
-                st.caption("Historical data source: " + " · ".join(sources))
+            frame = frame[[name for name in visible_columns if name in frame.columns]]
+            display_table(frame)
             st.caption(
-                "Diagnostics show the exact configured eligibility reason and the "
-                "indicator values used: RSI(14), MACD histogram, closing price, SMA20 "
-                "and SMA50. LONG means the daily scanner and deterministic setup checks "
-                "passed. It is not an order instruction. Quantity sizing and paper order "
-                "approval are not enabled for swing signals yet."
+                "Score combines trend (30), momentum (25), volume (20) and "
+                "price action (25). Coverage shows which inputs were available. "
+                "Signals are research information, not orders or guaranteed recommendations."
             )
-        else:
-            st.info(
-                "No valid daily scanner results are available for swing setup analysis. "
-                "Run the stock scanner first."
-            )
-    else:
-        st.info("Run the scanner to see technical research results.")
 
-    st.divider()
-    st.subheader("Automated intraday scanner")
-    st.caption(
-        "Scans a bounded NSE watchlist using daily, 15-minute and 5-minute "
-        "historical candles. Yahoo Finance is a third-party research source, "
-        "not a live market feed. No orders are placed."
-    )
-    intraday_default = (
-        "RELIANCE\nTCS\nINFY\nHDFCBANK\nICICIBANK"
-    )
-    intraday_watchlist = st.text_area(
-        "Intraday scan universe — up to 25 NSE symbols, one per line",
-        value=st.session_state.get("wp_intraday_scan_watchlist", intraday_default),
-        height=130,
-        key="wp_intraday_scan_watchlist_input",
-    )
-    st.session_state["wp_intraday_scan_watchlist"] = intraday_watchlist
-    intraday_symbols = list(dict.fromkeys(
-        line.strip().upper()
-        for line in intraday_watchlist.splitlines()
-        if line.strip()
-    ))
-    st.caption(f"{len(intraday_symbols)} unique symbols selected · maximum 25 per scan")
-
-    if st.button("Run automated intraday scan", type="primary", key="wp_run_intraday_scan"):
-        if not intraday_symbols:
-            st.warning("Add at least one NSE symbol.")
-        elif len(intraday_symbols) > 25:
-            st.error("The automated intraday scanner is limited to 25 symbols per run.")
-        else:
-            try:
-                from scanner.automated_intraday import scan_intraday_universe
-                with st.spinner(
-                    f"Scanning {len(intraday_symbols)} symbols across daily, 15-minute "
-                    "and 5-minute timeframes. This may take a few minutes..."
-                ):
-                    st.session_state["wp_automated_intraday_results"] = (
-                        scan_intraday_universe(intraday_symbols)
-                    )
-            except Exception as exc:
-                st.error(f"Automated intraday scan failed: {exc}")
-
-    automated_results = st.session_state.get("wp_automated_intraday_results")
-    if automated_results:
-        scan_frame = pd.DataFrame(automated_results)
-        visible_scan_columns = [
-            "symbol", "overall", "rank_score", "score_direction", "timeframe_conflict", "daily_trend",
-            "15m_signal", "15m_bullish_checks", "15m_bearish_checks",
-            "5m_signal", "5m_bullish_checks", "5m_bearish_checks",
-            "last_intraday_close", "relative_volume", "atr14",
-            "data_status", "intraday_age_minutes", "daily_as_of_ist",
-            "intraday_as_of_ist", "data_source", "error",
-        ]
-        scan_frame = scan_frame[
-            [name for name in visible_scan_columns if name in scan_frame.columns]
-        ]
-        if "timeframe_conflict" in scan_frame.columns:
-            scan_frame["timeframe_conflict"] = scan_frame["timeframe_conflict"].map(
-                {True: "YES", False: "NO"}
-            )
-        display_table(scan_frame)
-
-        st.subheader("ATR-based research trade setups")
-        from scanner.trade_setup import build_intraday_trade_setup
-
-        cost_bps = st.number_input(
-            "Illustrative round-trip trading cost (bps)",
-            min_value=0.0, max_value=500.0, value=20.0, step=5.0,
-            help="Assumption for research comparison only; not an exact Zerodha fee/tax quote.",
-            key="wp_intraday_round_trip_cost_bps",
-        )
-        setup_rows = []
-        eligible_candidates = []
-        intraday_allocation_signals = []
-        from scanner.signal_adapters import intraday_result_to_signal
-        for item in automated_results:
-            if item.get("overall") == "DATA_ERROR":
-                continue
-            setup = build_intraday_trade_setup(
-                item, round_trip_cost_bps=cost_bps
-            )
-            setup_rows.append({"symbol": item.get("symbol"), **setup})
-            try:
-                intraday_allocation_signals.append(
-                    intraday_result_to_signal(item, setup).to_dict()
-                )
-            except (TypeError, ValueError, KeyError):
-                pass
-            if setup.get("setup_status") == "ELIGIBLE_FOR_PAPER_RISK_REVIEW":
-                eligible_candidates.append((item.get("symbol"), setup))
-        st.session_state["wp_latest_intraday_allocation_signals"] = (
-            intraday_allocation_signals
-        )
-        if setup_rows:
-            setup_frame = pd.DataFrame(setup_rows)
-            setup_columns = [
-                "symbol", "setup_status", "entry_trigger", "trigger_status",
-                "entry_low", "entry_high", "stop_loss", "stop_method",
-                "target_1", "target_2", "resistance_20bar", "resistance_flag",
-                "net_risk_reward_1", "net_risk_reward_2",
-                "estimated_cost_per_share", "structural_risk_atr",
-                "quantity_status", "setup_reason",
-            ]
-            display_table(setup_frame[
-                [name for name in setup_columns if name in setup_frame.columns]
-            ])
+            st.divider()
+            st.subheader("Swing research setups")
             st.caption(
-                "Entry trigger is the latest completed 5-minute candle high. "
-                "Stop uses the tighter of 1.5 ATR or the 20-bar swing low buffer; "
-                "setups with stop distance above 2 ATR are rejected. Targets are 1.5R/2.5R. "
-                "Net R:R deducts the illustrative round-trip cost assumption."
+                "Daily long-only research candidates for a 1–4 week holding horizon. "
+                "Uses the daily scanner's latest available OHLCV candle and third-party "
+                "Yahoo Finance historical data. Levels are indicative; no orders or "
+                "position sizes are created here."
             )
-            st.subheader("Central risk-engine Paper trade preview")
-            st.caption(
-                "Read-only sizing preview for eligible setups. It uses the isolated "
-                "Paper ledger, current daily P&L snapshot and persistent entry kill switch. "
-                "It does not submit or record an order."
+            swing_cost_bps = st.number_input(
+                "Swing illustrative round-trip cost (bps)",
+                min_value=0.0, max_value=500.0, value=20.0, step=5.0,
+                key="wp_swing_round_trip_cost_bps",
+                help="Research assumption only; not an exact Zerodha fee/tax quote.",
             )
-            from datetime import datetime
-            from zoneinfo import ZoneInfo
-            from data.market_calendar import is_trading_day
+            from scanner.swing_trade_setup import build_swing_trade_setup
+            from scanner.signal_adapters import swing_result_to_signal
 
-            risk_refresh_date = datetime.now(
-                ZoneInfo("Asia/Kolkata")
-            ).date()
-            try:
-                risk_refresh_is_trading_day = is_trading_day(
-                    "NSE", risk_refresh_date
-                )
-                risk_calendar_available = True
-            except Exception as calendar_error:
-                risk_refresh_is_trading_day = False
-                risk_calendar_available = False
-                st.error(
-                    "NSE calendar could not be verified. Paper risk refresh is "
-                    f"disabled for safety: {calendar_error}"
-                )
-
-            if risk_calendar_available and not risk_refresh_is_trading_day:
-                st.info(
-                    "NSE is closed today. Daily Paper P&L baselines and risk "
-                    "snapshots can only be refreshed on an NSE trading day. "
-                    "Try again on the next exchange trading day."
-                )
-
-            if st.button(
-                "Refresh Paper risk snapshot",
-                key="wp_refresh_paper_risk_snapshot",
-                disabled=not risk_refresh_is_trading_day or not risk_calendar_available,
-            ):
+            swing_rows = []
+            swing_signals = []
+            for item in results:
+                if item.get("signal") == "DATA_ERROR" or item.get("error"):
+                    continue
                 try:
-                    from brokers.zerodha.client import get_authenticated_client
-                    from paper_trading.daily_pnl_tracker import (
-                        capture_opening_baseline, update_daily_pnl,
+                    setup = build_swing_trade_setup(
+                        item, round_trip_cost_bps=swing_cost_bps
                     )
+                    signal = swing_result_to_signal(item, setup)
+                    swing_signals.append(signal)
+                    status_labels = {
+                        "ELIGIBLE_FOR_PAPER_RISK_REVIEW": "Eligible for risk review",
+                        "NOT_ELIGIBLE_TREND": "Trend conditions not met",
+                        "NOT_ELIGIBLE_MOMENTUM": "Momentum conditions not met",
+                        "NOT_ELIGIBLE_SCANNER_SCORE": "Scanner score / coverage too low",
+                        "NOT_ELIGIBLE_STOP_TOO_WIDE": "Stop-loss distance too wide",
+                        "NOT_ELIGIBLE_AFTER_COSTS": "Reward/risk too low after costs",
+                        "UNAVAILABLE": "Required indicator data unavailable",
+                    }
+                    swing_rows.append({
+                        "symbol": signal.symbol,
+                        "as_of": signal.as_of,
+                        "direction": signal.direction,
+                        "score": signal.score,
+                        "coverage": f"{signal.score_coverage}%",
+                        "entry_reference": setup.get("entry_reference"),
+                        "stop_loss": setup.get("stop_loss"),
+                        "stop_method": setup.get("stop_method"),
+                        "target_1": setup.get("target_1"),
+                        "target_2": setup.get("target_2"),
+                        "net_rr_1": setup.get("net_risk_reward_1"),
+                        "setup_status": setup.get("setup_status"),
+                        "status_label": status_labels.get(
+                            setup.get("setup_status"), setup.get("setup_status", "Unknown")
+                        ),
+                        "setup_reason": setup.get("setup_reason", "No reason supplied."),
+                        "rsi14": item.get("rsi14"),
+                        "macd_hist": item.get("macd_hist"),
+                        "close": item.get("close"),
+                        "sma20": item.get("sma20"),
+                        "sma50": item.get("sma50"),
+                        "risk_flags": ", ".join(signal.risk_flags) or "NONE",
+                        "data_source": signal.data_source,
+                    })
+                except (TypeError, ValueError, KeyError) as exc:
+                    swing_rows.append({
+                        "symbol": item.get("symbol", "UNKNOWN"),
+                        "direction": "NO_TRADE",
+                        "setup_status": f"INVALID_SCAN_RESULT: {exc}",
+                    })
 
-                    quote_client = get_authenticated_client()
-                    portfolio = get_paper_portfolio(PAPER_DB_PATH)
-                    today = risk_refresh_date.isoformat()
-                    daily = portfolio.get("daily_pnl") if portfolio.get("available") else None
-                    if not daily or daily.get("trading_day") != today or not daily.get("baseline_at"):
-                        capture_opening_baseline(quote_client, db_path=PAPER_DB_PATH)
-                    update_daily_pnl(quote_client, db_path=PAPER_DB_PATH)
-                    st.success("Paper daily P&L and account snapshot refreshed from validated Zerodha quotes.")
-                    st.rerun()
-                except Exception as exc:
-                    st.error(f"Paper risk snapshot could not be refreshed: {exc}")
+            st.session_state["wp_latest_swing_allocation_signals"] = [
+                signal.to_dict() for signal in swing_signals
+            ]
 
-            if not eligible_candidates:
-                st.info(
-                    "No scanner setups currently qualify for Paper risk review. "
-                    "The system will not calculate a trade size for ineligible setups."
+            if swing_rows:
+                swing_frame = pd.DataFrame(swing_rows)
+                st.subheader("Setup levels")
+                level_columns = [
+                    "symbol", "direction", "score", "entry_reference",
+                    "stop_loss", "target_1", "target_2", "net_rr_1",
+                ]
+                display_table(swing_frame[
+                    [name for name in level_columns if name in swing_frame.columns]
+                ])
+
+                st.subheader("Eligibility decisions")
+                decision_columns = ["symbol", "status_label", "setup_reason"]
+                display_table(swing_frame[
+                    [name for name in decision_columns if name in swing_frame.columns]
+                ])
+
+                st.subheader("Indicator diagnostics")
+                indicator_columns = [
+                    "symbol", "rsi14", "macd_hist", "close", "sma20", "sma50",
+                ]
+                display_table(swing_frame[
+                    [name for name in indicator_columns if name in swing_frame.columns]
+                ])
+
+                st.subheader("Risk flags")
+                flag_columns = ["symbol", "risk_flags"]
+                display_table(swing_frame[
+                    [name for name in flag_columns if name in swing_frame.columns]
+                ])
+                eligible_swing_count = sum(
+                    signal.direction == "LONG" for signal in swing_signals
+                )
+                st.metric("Swing candidates eligible for central risk review", eligible_swing_count)
+                sources = sorted({
+                    str(value) for value in swing_frame.get("data_source", [])
+                    if value
+                })
+                if sources:
+                    st.caption("Historical data source: " + " · ".join(sources))
+                st.caption(
+                    "Diagnostics show the exact configured eligibility reason and the "
+                    "indicator values used: RSI(14), MACD histogram, closing price, SMA20 "
+                    "and SMA50. LONG means the daily scanner and deterministic setup checks "
+                    "passed. It is not an order instruction. Quantity sizing and paper order "
+                    "approval are not enabled for swing signals yet."
                 )
             else:
-                paper_portfolio = get_paper_portfolio(PAPER_DB_PATH)
-                paper_safety = get_paper_kill_switch(PAPER_DB_PATH)
-                from paper_trading.trade_preview import build_paper_trade_preview
-
-                preview_rows = []
-                for candidate_symbol, candidate_setup in eligible_candidates:
-                    preview = build_paper_trade_preview(
-                        candidate_setup,
-                        symbol=candidate_symbol,
-                        account=paper_portfolio.get("account") if paper_portfolio.get("available") else None,
-                        positions=paper_portfolio.get("positions", []),
-                        daily_pnl=paper_portfolio.get("daily_pnl"),
-                        safety=paper_safety,
-                        round_trip_cost_bps=cost_bps,
-                    )
-                    preview_rows.append({
-                        "symbol": candidate_symbol,
-                        "preview_status": preview["preview_status"],
-                        "quantity": preview["quantity"],
-                        "entry": preview["entry_price"],
-                        "stop": preview["stop_loss"],
-                        "target_1": preview["target_1"],
-                        "target_2": preview["target_2"],
-                        "estimated_stop_risk": preview["estimated_stop_risk"],
-                        "estimated_total_risk": preview["estimated_total_risk"],
-                        "required_cash": preview["required_cash"],
-                        "available_cash": preview["available_cash"],
-                        "remaining_cash": preview["remaining_cash"],
-                        "reason": preview["reason"],
-                    })
-                display_table(preview_rows)
-                st.warning(
-                    "A READY preview is not an order approval. No order is placed here. "
-                    "Risk estimates assume the stop executes as planned; gaps, slippage "
-                    "and actual fees can increase losses."
+                st.info(
+                    "No valid daily scanner results are available for swing setup analysis. "
+                    "Run the stock scanner first."
                 )
+        else:
+            st.info("Run the scanner to see technical research results.")
 
-        successful = sum(
-            1 for item in automated_results if item.get("overall") != "DATA_ERROR"
-        )
+
+    with intraday_tab:
+        st.subheader("Automated intraday scanner")
         st.caption(
-            f"{successful}/{len(automated_results)} symbols scanned successfully. "
-            "Ranking uses daily/15m/5m alignment and relative volume; it is not a probability "
-            "or recommendation. Data status and candle age are shown; Yahoo data is never live."
+            "Scans a bounded NSE watchlist using daily, 15-minute and 5-minute "
+            "historical candles. Yahoo Finance is a third-party research source, "
+            "not a live market feed. No orders are placed."
         )
-        st.warning(
-            "Research-only scanner. ATR levels are indicative calculations, not "
-            "approved orders or guaranteed fills. Any Paper preview is read-only "
-            "and requires a separate explicit approval workflow before execution."
+        intraday_default = (
+            "RELIANCE\nTCS\nINFY\nHDFCBANK\nICICIBANK"
         )
-    else:
-        st.info("Run the automated intraday scan to compare the selected NSE symbols.")
+        intraday_watchlist = st.text_area(
+            "Intraday scan universe — up to 25 NSE symbols, one per line",
+            value=st.session_state.get("wp_intraday_scan_watchlist", intraday_default),
+            height=130,
+            key="wp_intraday_scan_watchlist_input",
+        )
+        st.session_state["wp_intraday_scan_watchlist"] = intraday_watchlist
+        intraday_symbols = list(dict.fromkeys(
+            line.strip().upper()
+            for line in intraday_watchlist.splitlines()
+            if line.strip()
+        ))
+        st.caption(f"{len(intraday_symbols)} unique symbols selected · maximum 25 per scan")
 
+        if st.button("Run automated intraday scan", type="primary", key="wp_run_intraday_scan"):
+            if not intraday_symbols:
+                st.warning("Add at least one NSE symbol.")
+            elif len(intraday_symbols) > 25:
+                st.error("The automated intraday scanner is limited to 25 symbols per run.")
+            else:
+                try:
+                    from scanner.automated_intraday import scan_intraday_universe
+                    with st.spinner(
+                        f"Scanning {len(intraday_symbols)} symbols across daily, 15-minute "
+                        "and 5-minute timeframes. This may take a few minutes..."
+                    ):
+                        st.session_state["wp_automated_intraday_results"] = (
+                            scan_intraday_universe(intraday_symbols)
+                        )
+                except Exception as exc:
+                    st.error(f"Automated intraday scan failed: {exc}")
+
+        automated_results = st.session_state.get("wp_automated_intraday_results")
+        if automated_results:
+            scan_frame = pd.DataFrame(automated_results)
+            visible_scan_columns = [
+                "symbol", "overall", "rank_score", "score_direction", "timeframe_conflict", "daily_trend",
+                "15m_signal", "15m_bullish_checks", "15m_bearish_checks",
+                "5m_signal", "5m_bullish_checks", "5m_bearish_checks",
+                "last_intraday_close", "relative_volume", "atr14",
+                "data_status", "intraday_age_minutes", "daily_as_of_ist",
+                "intraday_as_of_ist", "data_source", "error",
+            ]
+            scan_frame = scan_frame[
+                [name for name in visible_scan_columns if name in scan_frame.columns]
+            ]
+            if "timeframe_conflict" in scan_frame.columns:
+                scan_frame["timeframe_conflict"] = scan_frame["timeframe_conflict"].map(
+                    {True: "YES", False: "NO"}
+                )
+            display_table(scan_frame)
+
+            st.subheader("ATR-based research trade setups")
+            from scanner.trade_setup import build_intraday_trade_setup
+
+            cost_bps = st.number_input(
+                "Illustrative round-trip trading cost (bps)",
+                min_value=0.0, max_value=500.0, value=20.0, step=5.0,
+                help="Assumption for research comparison only; not an exact Zerodha fee/tax quote.",
+                key="wp_intraday_round_trip_cost_bps",
+            )
+            setup_rows = []
+            eligible_candidates = []
+            intraday_allocation_signals = []
+            from scanner.signal_adapters import intraday_result_to_signal
+            for item in automated_results:
+                if item.get("overall") == "DATA_ERROR":
+                    continue
+                setup = build_intraday_trade_setup(
+                    item, round_trip_cost_bps=cost_bps
+                )
+                setup_rows.append({"symbol": item.get("symbol"), **setup})
+                try:
+                    intraday_allocation_signals.append(
+                        intraday_result_to_signal(item, setup).to_dict()
+                    )
+                except (TypeError, ValueError, KeyError):
+                    pass
+                if setup.get("setup_status") == "ELIGIBLE_FOR_PAPER_RISK_REVIEW":
+                    eligible_candidates.append((item.get("symbol"), setup))
+            st.session_state["wp_latest_intraday_allocation_signals"] = (
+                intraday_allocation_signals
+            )
+            if setup_rows:
+                setup_frame = pd.DataFrame(setup_rows)
+                setup_columns = [
+                    "symbol", "setup_status", "entry_trigger", "trigger_status",
+                    "entry_low", "entry_high", "stop_loss", "stop_method",
+                    "target_1", "target_2", "resistance_20bar", "resistance_flag",
+                    "net_risk_reward_1", "net_risk_reward_2",
+                    "estimated_cost_per_share", "structural_risk_atr",
+                    "quantity_status", "setup_reason",
+                ]
+                display_table(setup_frame[
+                    [name for name in setup_columns if name in setup_frame.columns]
+                ])
+                st.caption(
+                    "Entry trigger is the latest completed 5-minute candle high. "
+                    "Stop uses the tighter of 1.5 ATR or the 20-bar swing low buffer; "
+                    "setups with stop distance above 2 ATR are rejected. Targets are 1.5R/2.5R. "
+                    "Net R:R deducts the illustrative round-trip cost assumption."
+                )
+                st.subheader("Central risk-engine Paper trade preview")
+                st.caption(
+                    "Read-only sizing preview for eligible setups. It uses the isolated "
+                    "Paper ledger, current daily P&L snapshot and persistent entry kill switch. "
+                    "It does not submit or record an order."
+                )
+                from datetime import datetime
+                from zoneinfo import ZoneInfo
+                from data.market_calendar import is_trading_day
+
+                risk_refresh_date = datetime.now(
+                    ZoneInfo("Asia/Kolkata")
+                ).date()
+                try:
+                    risk_refresh_is_trading_day = is_trading_day(
+                        "NSE", risk_refresh_date
+                    )
+                    risk_calendar_available = True
+                except Exception as calendar_error:
+                    risk_refresh_is_trading_day = False
+                    risk_calendar_available = False
+                    st.error(
+                        "NSE calendar could not be verified. Paper risk refresh is "
+                        f"disabled for safety: {calendar_error}"
+                    )
+
+                if risk_calendar_available and not risk_refresh_is_trading_day:
+                    st.info(
+                        "NSE is closed today. Daily Paper P&L baselines and risk "
+                        "snapshots can only be refreshed on an NSE trading day. "
+                        "Try again on the next exchange trading day."
+                    )
+
+                if st.button(
+                    "Refresh Paper risk snapshot",
+                    key="wp_refresh_paper_risk_snapshot",
+                    disabled=not risk_refresh_is_trading_day or not risk_calendar_available,
+                ):
+                    try:
+                        from brokers.zerodha.client import get_authenticated_client
+                        from paper_trading.daily_pnl_tracker import (
+                            capture_opening_baseline, update_daily_pnl,
+                        )
+
+                        quote_client = get_authenticated_client()
+                        portfolio = get_paper_portfolio(PAPER_DB_PATH)
+                        today = risk_refresh_date.isoformat()
+                        daily = portfolio.get("daily_pnl") if portfolio.get("available") else None
+                        if not daily or daily.get("trading_day") != today or not daily.get("baseline_at"):
+                            capture_opening_baseline(quote_client, db_path=PAPER_DB_PATH)
+                        update_daily_pnl(quote_client, db_path=PAPER_DB_PATH)
+                        st.success("Paper daily P&L and account snapshot refreshed from validated Zerodha quotes.")
+                        st.rerun()
+                    except Exception as exc:
+                        st.error(f"Paper risk snapshot could not be refreshed: {exc}")
+
+                if not eligible_candidates:
+                    st.info(
+                        "No scanner setups currently qualify for Paper risk review. "
+                        "The system will not calculate a trade size for ineligible setups."
+                    )
+                else:
+                    paper_portfolio = get_paper_portfolio(PAPER_DB_PATH)
+                    paper_safety = get_paper_kill_switch(PAPER_DB_PATH)
+                    from paper_trading.trade_preview import build_paper_trade_preview
+
+                    preview_rows = []
+                    for candidate_symbol, candidate_setup in eligible_candidates:
+                        preview = build_paper_trade_preview(
+                            candidate_setup,
+                            symbol=candidate_symbol,
+                            account=paper_portfolio.get("account") if paper_portfolio.get("available") else None,
+                            positions=paper_portfolio.get("positions", []),
+                            daily_pnl=paper_portfolio.get("daily_pnl"),
+                            safety=paper_safety,
+                            round_trip_cost_bps=cost_bps,
+                        )
+                        preview_rows.append({
+                            "symbol": candidate_symbol,
+                            "preview_status": preview["preview_status"],
+                            "quantity": preview["quantity"],
+                            "entry": preview["entry_price"],
+                            "stop": preview["stop_loss"],
+                            "target_1": preview["target_1"],
+                            "target_2": preview["target_2"],
+                            "estimated_stop_risk": preview["estimated_stop_risk"],
+                            "estimated_total_risk": preview["estimated_total_risk"],
+                            "required_cash": preview["required_cash"],
+                            "available_cash": preview["available_cash"],
+                            "remaining_cash": preview["remaining_cash"],
+                            "reason": preview["reason"],
+                        })
+                    display_table(preview_rows)
+                    st.warning(
+                        "A READY preview is not an order approval. No order is placed here. "
+                        "Risk estimates assume the stop executes as planned; gaps, slippage "
+                        "and actual fees can increase losses."
+                    )
+
+            successful = sum(
+                1 for item in automated_results if item.get("overall") != "DATA_ERROR"
+            )
+            st.caption(
+                f"{successful}/{len(automated_results)} symbols scanned successfully. "
+                "Ranking uses daily/15m/5m alignment and relative volume; it is not a probability "
+                "or recommendation. Data status and candle age are shown; Yahoo data is never live."
+            )
+            st.warning(
+                "Research-only scanner. ATR levels are indicative calculations, not "
+                "approved orders or guaranteed fills. Any Paper preview is read-only "
+                "and requires a separate explicit approval workflow before execution."
+            )
+        else:
+            st.info("Run the automated intraday scan to compare the selected NSE symbols.")
 
 def render_analytics():
     page_header(
