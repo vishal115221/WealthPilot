@@ -1183,6 +1183,15 @@ def render_scanner():
                 )
                 signal = swing_result_to_signal(item, setup)
                 swing_signals.append(signal)
+                status_labels = {
+                    "ELIGIBLE_FOR_PAPER_RISK_REVIEW": "Eligible for risk review",
+                    "NOT_ELIGIBLE_TREND": "Trend conditions not met",
+                    "NOT_ELIGIBLE_MOMENTUM": "Momentum conditions not met",
+                    "NOT_ELIGIBLE_SCANNER_SCORE": "Scanner score / coverage too low",
+                    "NOT_ELIGIBLE_STOP_TOO_WIDE": "Stop-loss distance too wide",
+                    "NOT_ELIGIBLE_AFTER_COSTS": "Reward/risk too low after costs",
+                    "UNAVAILABLE": "Required indicator data unavailable",
+                }
                 swing_rows.append({
                     "symbol": signal.symbol,
                     "as_of": signal.as_of,
@@ -1196,6 +1205,15 @@ def render_scanner():
                     "target_2": setup.get("target_2"),
                     "net_rr_1": setup.get("net_risk_reward_1"),
                     "setup_status": setup.get("setup_status"),
+                    "status_label": status_labels.get(
+                        setup.get("setup_status"), setup.get("setup_status", "Unknown")
+                    ),
+                    "setup_reason": setup.get("setup_reason", "No reason supplied."),
+                    "rsi14": item.get("rsi14"),
+                    "macd_hist": item.get("macd_hist"),
+                    "close": item.get("close"),
+                    "sma20": item.get("sma20"),
+                    "sma50": item.get("sma50"),
                     "risk_flags": ", ".join(signal.risk_flags) or "NONE",
                     "data_source": signal.data_source,
                 })
@@ -1208,24 +1226,39 @@ def render_scanner():
 
         if swing_rows:
             swing_frame = pd.DataFrame(swing_rows)
-            swing_columns = [
-                "symbol", "as_of", "direction", "score", "coverage",
-                "entry_reference", "stop_loss", "stop_method",
-                "target_1", "target_2", "net_rr_1", "setup_status",
-                "risk_flags", "data_source",
+            st.subheader("Setup levels")
+            level_columns = [
+                "symbol", "direction", "score", "entry_reference",
+                "stop_loss", "target_1", "target_2", "net_rr_1",
             ]
             display_table(swing_frame[
-                [name for name in swing_columns if name in swing_frame.columns]
+                [name for name in level_columns if name in swing_frame.columns]
+            ])
+
+            st.subheader("Eligibility diagnostics")
+            diagnostic_columns = [
+                "symbol", "status_label", "setup_reason", "rsi14",
+                "macd_hist", "close", "sma20", "sma50", "risk_flags",
+            ]
+            display_table(swing_frame[
+                [name for name in diagnostic_columns if name in swing_frame.columns]
             ])
             eligible_swing_count = sum(
                 signal.direction == "LONG" for signal in swing_signals
             )
             st.metric("Swing candidates eligible for central risk review", eligible_swing_count)
+            sources = sorted({
+                str(value) for value in swing_frame.get("data_source", [])
+                if value
+            })
+            if sources:
+                st.caption("Historical data source: " + " · ".join(sources))
             st.caption(
-                "LONG means the daily scanner and deterministic setup checks passed. "
-                "It is not an order instruction. NO_TRADE rows remain visible for "
-                "transparency. Quantity sizing and paper order approval are not enabled "
-                "for swing signals yet."
+                "Diagnostics show the exact configured eligibility reason and the "
+                "indicator values used: RSI(14), MACD histogram, closing price, SMA20 "
+                "and SMA50. LONG means the daily scanner and deterministic setup checks "
+                "passed. It is not an order instruction. Quantity sizing and paper order "
+                "approval are not enabled for swing signals yet."
             )
         else:
             st.info(
