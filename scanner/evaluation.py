@@ -62,6 +62,11 @@ def _summary(returns: list[float], *, include_sequence_drawdown: bool = False) -
             "median_return_pct": None,
             "average_win_pct": None,
             "average_loss_pct": None,
+            "expectancy_per_trade_pct": None,
+            "gross_profit_pct_sum": 0.0,
+            "gross_loss_pct_sum": 0.0,
+            "profit_factor": None,
+            "compounded_return_pct": None,
         }
         if include_sequence_drawdown:
             result["trade_sequence_drawdown_pct"] = None
