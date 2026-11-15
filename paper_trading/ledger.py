@@ -456,7 +456,8 @@ def record_paper_risk_event(
     import json
     event_type = str(event_type).strip().upper()
     allowed = {"STOP_CALCULATED", "STOP_UNCHANGED", "STOP_MODIFIED",
-               "STOP_SKIPPED", "STOP_EXIT"}
+               "STOP_SKIPPED", "STOP_EXIT", "WORKER_STARTED",
+               "WORKER_STOPPED", "WORKER_HEARTBEAT", "WORKER_ERROR"}
     if event_type not in allowed:
         raise ValueError("Unsupported Paper risk audit event.")
     values = {
