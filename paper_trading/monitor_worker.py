@@ -113,6 +113,86 @@ def run_monitoring_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None, atr_
     }
 
 
+
+def run_live_data_self_test():
+    """Validate live Zerodha quote + completed-candle ATR on a temporary ledger.
+
+    This one-shot diagnostic never reads or writes the user's real Paper
+    ledger and never submits broker orders.
+    """
+    current = datetime.now(IST)
+    if not _market_session_open(current):
+        raise RuntimeError(
+            "Live-data self-test is available only Monday-Friday, 09:15-15:30 IST. "
+            "No ledger was created or changed."
+        )
+
+    from brokers.zerodha.client import get_authenticated_client
+    from data.zerodha_quote_service import fetch_paper_position_quotes
+    from data.zerodha_trailing_atr import build_paper_position_atrs
+
+    client = get_authenticated_client()
+    seed_position = {"symbol": "INFY", "exchange": "NSE", "strategy": "INTRADAY"}
+    atr_result = build_paper_position_atrs(client, [seed_position], now=current)
+    atr = atr_result["atr_by_instrument"].get("NSE:INFY")
+    if atr is None:
+        reasons = "; ".join(item["reason"] for item in atr_result["skipped"])
+        raise RuntimeError(
+            "Could not calculate INFY ATR from completed 5-minute candles: "
+            + (reasons or "ATR unavailable")
+        )
+
+    current = datetime.now(IST)
+    quote = fetch_paper_position_quotes(client, [seed_position], now=current)["NSE:INFY"]
+    market_price = float(quote["last_price"])
+    entry_price = market_price - (4.0 * float(atr))
+    initial_stop = entry_price - (2.0 * float(atr))
+    if initial_stop <= 0 or entry_price <= 0:
+        raise RuntimeError("INFY ATR is too large relative to its live price for a safe test setup.")
+    if entry_price > 60_000:
+        raise RuntimeError("Test position exceeds the isolated ₹60,000 test allocation.")
+
+    with TemporaryDirectory(prefix="wealthpilot-live-data-test-") as folder:
+        db_path = Path(folder) / "live_data_test.db"
+        initialize_ledger(60_000, db_path)
+        _execute_paper_order(
+            "INFY", "NSE", "BUY", 1, entry_price,
+            fee_rate=0, stop_price=initial_stop, strategy="INTRADAY",
+            db_path=db_path,
+        )
+        cycle_now = datetime.now(IST)
+        outcome = run_monitoring_cycle(
+            db_path=db_path,
+            now=cycle_now,
+            client=client,
+            atr_builder=lambda _client, _positions, now: {
+                "atr_by_instrument": {"NSE:INFY": float(atr)},
+                "skipped": [],
+            },
+        )
+        positions = get_paper_positions(db_path)
+        if outcome["status"] != "COMPLETED":
+            raise RuntimeError("Live-data monitor cycle failed: " + outcome["status"])
+        if outcome["broker_orders_placed"] != 0:
+            raise RuntimeError("Safety check failed: broker order count was not zero.")
+        if len(positions) != 1 or positions[0]["stop_price"] <= initial_stop:
+            raise RuntimeError("Live quote/ATR cycle did not tighten the isolated Paper stop.")
+        return {
+            "status": "LIVE_DATA_SELF_TEST_PASSED",
+            "instrument": "NSE:INFY",
+            "quote_timestamp": quote["quote_timestamp"],
+            "quote_age_seconds": round(quote["age_seconds"], 2),
+            "market_price": market_price,
+            "completed_candle_atr": float(atr),
+            "initial_test_entry": round(entry_price, 2),
+            "initial_stop": round(initial_stop, 2),
+            "new_stop": positions[0]["stop_price"],
+            "paper_ledger": "TEMPORARY_ONLY",
+            "paper_only": True,
+            "broker_orders_placed": 0,
+        }
+
+
 def run_offline_self_test():
     """Exercise a complete stop-tightening cycle against an isolated temp ledger."""
     class FakeQuoteClient:
@@ -234,11 +314,18 @@ def main():
                         help="Run one monitoring cycle and exit.")
     parser.add_argument("--self-test", action="store_true",
                         help="Run an offline stop-monitor test in a temporary Paper ledger.")
+    parser.add_argument("--live-data-self-test", action="store_true",
+                        help="Validate real Zerodha quote/ATR data in a temporary ledger during market hours.")
     parser.add_argument("--interval", type=int, default=DEFAULT_INTERVAL_SECONDS,
                         help="Polling interval in seconds (10-300, default 30).")
     args = parser.parse_args()
+    if args.self_test and args.live_data_self_test:
+        parser.error("Choose only one self-test mode.")
     if args.self_test:
         print(run_offline_self_test())
+        return
+    if args.live_data_self_test:
+        print(run_live_data_self_test())
         return
     if not args.enable:
         parser.error("Monitoring is OFF by default. Use --self-test or pass --enable to start Paper-only monitoring.")
