@@ -10,6 +10,7 @@ import pandas as pd
 
 from scanner.strategy_lab import evaluate_strategy_experiment
 from scanner.strategy_proposals import StrategyProposal
+from scanner.portfolio_strategy_comparison import evaluate_portfolio_strategy_comparison
 
 
 COMPARISON_FIELDS = (
@@ -36,6 +37,10 @@ def run_strategy_proposal_experiment(
     validation_end,
     minimum_trades_per_oos_period: int = 30,
     maximum_drawdown_pct: float = 20.0,
+    candidate_portfolio_result: dict | None = None,
+    baseline_portfolio_result: dict | None = None,
+    candidate_portfolio_config: dict | None = None,
+    baseline_portfolio_config: dict | None = None,
 ) -> dict:
     """Create an evidence report only when candidate and baseline are comparable.
 
@@ -66,6 +71,26 @@ def run_strategy_proposal_experiment(
         maximum_drawdown_pct=maximum_drawdown_pct,
     )
 
+    portfolio_inputs = (
+        candidate_portfolio_result, baseline_portfolio_result,
+        candidate_portfolio_config, baseline_portfolio_config,
+    )
+    if any(item is not None for item in portfolio_inputs) and not all(
+        item is not None for item in portfolio_inputs
+    ):
+        raise ValueError(
+            "Provide both portfolio results and both portfolio configs together."
+        )
+    portfolio_comparison = None
+    if all(item is not None for item in portfolio_inputs):
+        portfolio_comparison = evaluate_portfolio_strategy_comparison(
+            candidate_portfolio_result,
+            baseline_portfolio_result,
+            candidate_config=candidate_portfolio_config,
+            baseline_config=baseline_portfolio_config,
+            benchmark=benchmark,
+        )
+
     benchmark_periods = _benchmark_period_returns(
         benchmark,
         pd.Timestamp(train_end),
@@ -75,6 +100,7 @@ def run_strategy_proposal_experiment(
         "proposal": proposal_record,
         "comparison_contract": comparison,
         "experiment": evaluation,
+        "portfolio_level_comparison": portfolio_comparison,
         "nifty_benchmark": benchmark_periods,
         "evidence_comparison": {
             "validation": _compare_period(
