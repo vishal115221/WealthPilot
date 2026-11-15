@@ -173,3 +173,27 @@ def test_trailing_stop_audit_records_calculation_and_tightening(tmp_path):
     events = get_paper_risk_audit(db_path=db)
     types = {event["event_type"] for event in events}
     assert {"STOP_CALCULATED", "STOP_MODIFIED"}.issubset(types)
+
+
+
+def test_breached_stop_exits_even_when_atr_is_missing(tmp_path):
+    from paper_trading.execution import get_paper_orders
+    from paper_trading.ledger import get_paper_risk_audit
+
+    db = make_db(tmp_path)
+    client = FakeKiteClient({"NSE:INFY": quote(94)})
+    result = update_paper_trailing_stops(
+        client, {},
+        now=datetime(2026, 11, 13, 10, 0, 30, tzinfo=IST),
+        db_path=db,
+    )
+
+    assert result["updated"][0]["reason"] == "AUTOMATIC_PAPER_STOP_EXIT"
+    assert get_paper_positions(db) == []
+    assert get_paper_orders(db)[0]["side"] == "SELL"
+    events = get_paper_risk_audit(db_path=db)
+    assert any(event["event_type"] == "STOP_EXIT" for event in events)
+    assert not any(
+        event["event_type"] == "STOP_SKIPPED" and event["reason"] == "ATR_MISSING"
+        for event in events
+    )
