@@ -75,9 +75,9 @@ def build_swing_trade_setup(
     elif not scanner_ok:
         status = "NOT_ELIGIBLE_SCANNER_SCORE"
         reason = "The existing daily scanner must classify BULLISH_SETUP with at least 80% score coverage."
-    elif structure_risk_atr is not None and structure_risk_atr > 3.0:
+    elif stop_method == "STRUCTURE" and structure_risk_atr is not None and structure_risk_atr > 3.0:
         status = "NOT_ELIGIBLE_STOP_TOO_WIDE"
-        reason = "The 20-day structural stop is more than 3 ATR from entry."
+        reason = "The selected 20-day structural stop is more than 3 ATR from entry."
     elif net_rr_1 is None or net_rr_1 < 1.0:
         status = "NOT_ELIGIBLE_AFTER_COSTS"
         reason = "Estimated transaction costs reduce Target 1 below 1:1 net reward/risk."
