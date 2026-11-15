@@ -60,7 +60,7 @@ def test_shared_capital_portfolio_sizes_and_tracks_equity(monkeypatch):
     assert result["summary"]["trades"] == 1
     assert result["equity_curve"].iloc[-1]["open_positions"] == 0
     assert result["summary"]["days_with_positions"] == 1
-    assert result["summary"]["days_with_positions_pct"] == pytest.approx(100 / 3)
+    assert result["summary"]["days_with_positions_pct"] == pytest.approx(33.33)
     assert result["summary"]["average_invested_market_value"] == pytest.approx(1100)
     assert result["summary"]["average_cash_balance"] == pytest.approx(59000)
     assert result["summary"]["average_capital_utilisation_pct"] == pytest.approx(100 / 3 * 3300 / 60300)
