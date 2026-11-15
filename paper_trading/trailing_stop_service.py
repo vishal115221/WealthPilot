@@ -4,7 +4,8 @@ No broker orders are sent. ATR values must be supplied by the caller from
 completed candles; missing ATR data leaves that position unchanged.
 """
 from paper_trading.execution import get_paper_positions
-from paper_trading.ledger import DEFAULT_DB_PATH, tighten_position_stop_loss
+from paper_trading.ledger import DEFAULT_DB_PATH, tighten_position_stop_loss, record_paper_risk_event
+from paper_trading.execution import _execute_paper_order
 from data.zerodha_quote_service import fetch_paper_position_quotes
 from risk_manager.trailing_stop import calculate_trailing_stop
 
@@ -76,10 +77,39 @@ def update_paper_trailing_stops(
     preview = []
     for position, key, quote, result in proposals:
         if result["triggered"]:
-            unchanged.append({
+            if not apply:
+                unchanged.append({
+                    "instrument": key,
+                    "stop_price": result["stop_price"],
+                    "reason": "STOP_TRIGGERED_PREVIEW_ONLY",
+                    "quote_timestamp": quote["quote_timestamp"],
+                })
+                continue
+            exit_quantity = int(position["quantity"])
+            exit_fill = float(quote["last_price"])
+            execution = _execute_paper_order(
+                position["symbol"], position["exchange"], "SELL",
+                exit_quantity, exit_fill, fee_rate=0.001,
+                db_path=db_path, strategy=position.get("strategy", "UNATTRIBUTED"),
+            )
+            record_paper_risk_event(
+                "STOP_EXIT", position["symbol"], position["exchange"],
+                position.get("strategy", "UNATTRIBUTED"),
+                "STOP_LOSS_TRIGGERED_AUTOMATIC_PAPER_EXIT",
+                market_price=exit_fill, previous_stop=position["stop_price"],
+                executed_quantity=exit_quantity,
+                realized_pnl=execution["realized_pnl"],
+                quote_timestamp=quote["quote_timestamp"],
+                details={"order_id": execution["order_id"], "fees": execution["fees"]},
+                db_path=db_path,
+            )
+            updated.append({
                 "instrument": key,
-                "stop_price": result["stop_price"],
-                "reason": "STOP_TOUCHED_EXIT_REVIEW_REQUIRED",
+                "reason": "AUTOMATIC_PAPER_STOP_EXIT",
+                "exit_price": exit_fill,
+                "quantity": exit_quantity,
+                "order_id": execution["order_id"],
+                "realized_pnl": execution["realized_pnl"],
                 "quote_timestamp": quote["quote_timestamp"],
             })
             continue
