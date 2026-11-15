@@ -182,9 +182,20 @@ def evaluate_swing_portfolio(
     gross_profit, gross_loss = sum(wins), abs(sum(losses))
     benchmark_return = None
     if isinstance(benchmark, pd.DataFrame) and not benchmark.empty and "Close" in benchmark:
-        clean = pd.to_numeric(benchmark["Close"], errors="coerce").dropna()
-        if len(clean) >= 2 and float(clean.iloc[0]) > 0:
-            benchmark_return = (float(clean.iloc[-1]) / float(clean.iloc[0]) - 1) * 100
+        benchmark_frame = benchmark.copy().sort_index()
+        benchmark_close = pd.to_numeric(
+            benchmark_frame["Close"], errors="coerce"
+        ).dropna()
+        portfolio_start = pd.Timestamp(all_dates[0])
+        portfolio_end = pd.Timestamp(all_dates[-1])
+        benchmark_close = benchmark_close.loc[
+            (benchmark_close.index >= portfolio_start)
+            & (benchmark_close.index <= portfolio_end)
+        ]
+        if len(benchmark_close) >= 2 and float(benchmark_close.iloc[0]) > 0:
+            benchmark_return = (
+                float(benchmark_close.iloc[-1]) / float(benchmark_close.iloc[0]) - 1
+            ) * 100
 
     summary = {
         "initial_capital": round(float(initial_capital), 2),
