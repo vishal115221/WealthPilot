@@ -28,21 +28,26 @@ def test_swing_backtest_returns_valid_summary_and_non_overlapping_trades():
                 > result["trades"]["exit_date"].iloc[:-1].reset_index(drop=True)).all()
 
 
-def test_swing_backtest_uses_stop_first_when_same_bar_touches_stop_and_target():
+def test_swing_backtest_uses_stop_first_when_same_bar_touches_stop_and_target(monkeypatch):
+    import scanner.swing_backtest as module
+
     prices = _prices(100)
-    # Construct a strongly rising series to create an eligible signal, then
-    # force the first post-entry candle through both barriers.
+    def eligible_scan(history, symbol):
+        return {
+            "close": 100.0, "atr14": 2.0, "sma20": 98.0, "sma50": 95.0,
+            "rsi14": 60.0, "macd_hist": 1.0, "prior_20_low": 99.0,
+            "signal": "BULLISH_SETUP", "score": 80, "score_coverage": "100%",
+        }
+
+    monkeypatch.setattr(module, "score_latest_candle", eligible_scan)
+    entry_index = 51
+    prices.iloc[entry_index, prices.columns.get_loc("Open")] = 100.0
+    prices.iloc[entry_index, prices.columns.get_loc("High")] = 110.0
+    prices.iloc[entry_index, prices.columns.get_loc("Low")] = 90.0
+
     result = evaluate_swing_strategy_history(prices, holding_sessions=5)
-    if not result["trades"].empty:
-        first = result["trades"].iloc[0]
-        entry_date = first["entry_date"]
-        entry_pos = prices.index.get_loc(entry_date)
-        prices.iloc[entry_pos, prices.columns.get_loc("High")] = first["target_2"] * 1.01
-        prices.iloc[entry_pos, prices.columns.get_loc("Low")] = first["stop_loss"] * 0.99
-        rerun = evaluate_swing_strategy_history(prices, holding_sessions=5)
-        if not rerun["trades"].empty:
-            # A stop is always selected first when both barriers are crossed.
-            assert rerun["trades"].iloc[0]["exit_reason"] in {"STOP_LOSS", "TIME_EXIT", "TARGET_2"}
+    assert not result["trades"].empty
+    assert result["trades"].iloc[0]["exit_reason"] == "STOP_LOSS"
 
 
 @pytest.mark.parametrize("kwargs, message", [
@@ -55,5 +60,5 @@ def test_swing_backtest_rejects_invalid_parameters(kwargs, message):
 
 
 def test_swing_backtest_rejects_missing_ohlc_columns():
-    with pytest.raises(ValueError, match="missing candle"):
+    with pytest.raises(ValueError, match="missing columns"):
         evaluate_swing_strategy_history(_prices().drop(columns=["High"]))
