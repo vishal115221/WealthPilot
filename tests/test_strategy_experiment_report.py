@@ -124,3 +124,63 @@ def test_report_requires_benchmark_to_cover_experiment_dates():
     short_benchmark = _benchmark().iloc[:10]
     with pytest.raises(ValueError, match="cover the full"):
         _run(trades, trades, benchmark=short_benchmark)
+
+
+
+def _portfolio_config():
+    return {
+        "universe": "NSE_EQUITY",
+        "symbols": ["RELIANCE", "TCS"],
+        "timeframe": "daily",
+        "start_date": "2022-01-03",
+        "end_date": "2023-07-14",
+        "initial_capital": 60000,
+        "execution_model": "next_session_open",
+        "round_trip_cost_bps": 20,
+        "holding_sessions": 20,
+        "risk_per_trade_pct": 0.5,
+        "max_positions": 3,
+    }
+
+
+def _portfolio_result(dates, equities):
+    return {"equity_curve": pd.DataFrame({"date": dates, "equity": equities})}
+
+
+def test_report_can_include_matched_portfolio_level_comparison():
+    trades = _trades()
+    dates = _benchmark().index
+    candidate_result = _portfolio_result(
+        dates, [60000 + index * 10 for index in range(len(dates))]
+    )
+    baseline_result = _portfolio_result(
+        dates, [60000 + index * 5 for index in range(len(dates))]
+    )
+    report = run_strategy_proposal_experiment(
+        _proposal(), trades, trades, _benchmark(),
+        candidate_config=_config(trades), baseline_config=_config(trades),
+        train_end="2022-03-01", validation_end="2022-06-01",
+        minimum_trades_per_oos_period=5,
+        candidate_portfolio_result=candidate_result,
+        baseline_portfolio_result=baseline_result,
+        candidate_portfolio_config=_portfolio_config(),
+        baseline_portfolio_config=_portfolio_config(),
+    )
+    comparison = report["portfolio_level_comparison"]
+    assert comparison["candidate"]["final_equity"] > comparison["baseline"]["final_equity"]
+    assert comparison["benchmark"]["total_return_pct"] is not None
+    assert comparison["research_only"] is True
+    assert report["execution_performed"] is False
+
+
+def test_report_requires_both_portfolio_results_and_configs_together():
+    trades = _trades()
+    dates = _benchmark().index
+    with pytest.raises(ValueError, match="Provide both portfolio results"):
+        run_strategy_proposal_experiment(
+            _proposal(), trades, trades, _benchmark(),
+            candidate_config=_config(trades), baseline_config=_config(trades),
+            train_end="2022-03-01", validation_end="2022-06-01",
+            minimum_trades_per_oos_period=5,
+            candidate_portfolio_result=_portfolio_result(dates, [60000] * len(dates)),
+        )
