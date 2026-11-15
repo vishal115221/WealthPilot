@@ -59,6 +59,13 @@ def test_shared_capital_portfolio_sizes_and_tracks_equity(monkeypatch):
     assert result["summary"]["total_return_pct"] == pytest.approx(0.5)
     assert result["summary"]["trades"] == 1
     assert result["equity_curve"].iloc[-1]["open_positions"] == 0
+    assert result["summary"]["days_with_positions"] == 1
+    assert result["summary"]["days_with_positions_pct"] == pytest.approx(100 / 3)
+    assert result["summary"]["average_invested_market_value"] == pytest.approx(1100)
+    assert result["summary"]["average_cash_balance"] == pytest.approx(59000)
+    assert result["summary"]["average_capital_utilisation_pct"] == pytest.approx(100 / 3 * 3300 / 60300)
+    assert result["summary"]["exit_reason_counts"] == {"TARGET_2": 1}
+    assert result["summary"]["exit_reason_net_pnl_inr"] == {"TARGET_2": 300.0}
 
 
 def test_global_concurrent_position_limit_uses_one_shared_portfolio(monkeypatch):
@@ -94,6 +101,7 @@ def test_portfolio_backtest_includes_benchmark_return(monkeypatch):
         {"AAA": _history()}, benchmark=benchmark,
     )
     assert result["summary"]["benchmark_return_pct"] == pytest.approx(10.0)
+    assert result["summary"]["benchmark_cagr_pct"] > 0
 
 
 @pytest.mark.parametrize("kwargs, message", [
