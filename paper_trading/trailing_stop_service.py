@@ -104,7 +104,7 @@ def update_paper_trailing_stops(
                 previous_stop=position["stop_price"],
                 proposed_stop=result["stop_price"],
                 quote_timestamp=quotes[key]["quote_timestamp"],
-                details={"atr": atr_by_instrument[key], "triggered": result["triggered"]},
+                details={"atr": atr_by_instrument.get(key), "triggered": result["triggered"]},
                 db_path=db_path,
             )
 
