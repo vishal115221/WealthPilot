@@ -11,6 +11,7 @@ import pandas as pd
 from scanner.strategy_lab import evaluate_strategy_experiment
 from scanner.strategy_proposals import StrategyProposal
 from scanner.portfolio_strategy_comparison import evaluate_portfolio_strategy_comparison
+from scanner.strategy_evidence_report import render_strategy_evidence_report
 
 
 COMPARISON_FIELDS = (
@@ -96,7 +97,7 @@ def run_strategy_proposal_experiment(
         pd.Timestamp(train_end),
         pd.Timestamp(validation_end),
     )
-    return {
+    result = {
         "proposal": proposal_record,
         "comparison_contract": comparison,
         "experiment": evaluation,
@@ -119,6 +120,8 @@ def run_strategy_proposal_experiment(
             "approved paper-trading trial. This report does not promote or deploy the strategy."
         ),
     }
+    result["human_readable_report"] = render_strategy_evidence_report(result)
+    return result
 
 
 def _validate_comparable_configs(candidate: dict, baseline: dict, proposal: dict) -> dict:
