@@ -19,6 +19,10 @@ from paper_trading.execution import get_paper_positions
 
 IST = ZoneInfo("Asia/Kolkata")
 DEFAULT_INTERVAL_SECONDS = 30
+ATR_REFRESH_SECONDS = 300
+_ATR_CACHE = {}
+_ATR_CACHE_AT = None
+_ATR_CACHE_KEYS = frozenset()
 
 
 def _market_session_open(now):
@@ -59,12 +63,29 @@ def run_monitoring_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None):
     from data.zerodha_trailing_atr import build_paper_position_atrs
     from paper_trading.trailing_stop_service import update_paper_trailing_stops
 
-    atr_result = build_paper_position_atrs(client, positions, now=current)
+    global _ATR_CACHE, _ATR_CACHE_AT, _ATR_CACHE_KEYS
+    position_keys = frozenset(
+        f'{item["exchange"]}:{item["symbol"]}' for item in positions
+    )
+    refresh_atr = (
+        _ATR_CACHE_AT is None
+        or (current - _ATR_CACHE_AT).total_seconds() >= ATR_REFRESH_SECONDS
+        or not position_keys.issubset(_ATR_CACHE_KEYS)
+    )
+    if refresh_atr:
+        atr_result = build_paper_position_atrs(client, positions, now=current)
+        _ATR_CACHE = dict(atr_result["atr_by_instrument"])
+        _ATR_CACHE_AT = current
+        _ATR_CACHE_KEYS = position_keys
+        atr_skipped = atr_result["skipped"]
+    else:
+        atr_skipped = []
+
     result = update_paper_trailing_stops(
-        client, atr_result["atr_by_instrument"],
+        client, _ATR_CACHE,
         now=current, db_path=db_path, apply=True,
     )
-    result["skipped"].extend(atr_result["skipped"])
+    result["skipped"].extend(atr_skipped)
     _audit("WORKER_HEARTBEAT", "CYCLE_COMPLETED", db_path, {
         "positions_seen": len(positions),
         "stops_updated": len(result["updated"]),
