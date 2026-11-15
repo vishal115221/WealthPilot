@@ -65,9 +65,11 @@ def test_requires_bullish_scanner_and_minimum_coverage(overrides):
     assert result["setup_status"] == "NOT_ELIGIBLE_SCANNER_SCORE"
 
 
-def test_rejects_excessively_wide_structural_stop():
+def test_uses_tighter_atr_stop_when_structural_stop_is_too_far_away():
     result = build_swing_trade_setup(_scan(prior_20_low=94.0))
-    assert result["setup_status"] == "NOT_ELIGIBLE_STOP_TOO_WIDE"
+    assert result["stop_method"] == "ATR"
+    assert result["stop_loss"] == 96.0
+    assert result["setup_status"] == "ELIGIBLE_FOR_PAPER_RISK_REVIEW"
 
 
 def test_transaction_costs_reduce_net_reward_risk():
