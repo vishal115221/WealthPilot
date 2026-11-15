@@ -98,3 +98,10 @@ def test_rejects_invalid_cost_assumption():
 def test_rejects_non_dictionary_input():
     with pytest.raises(TypeError, match="scan_result"):
         build_swing_trade_setup([])
+
+
+
+def test_distant_unused_structural_stop_does_not_reject_tighter_atr_stop():
+    result = build_swing_trade_setup(_scan(prior_20_low=90.0))
+    assert result["stop_method"] == "ATR"
+    assert result["setup_status"] == "ELIGIBLE_FOR_PAPER_RISK_REVIEW"
