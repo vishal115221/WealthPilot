@@ -76,9 +76,16 @@ def classify_market_regime(
     latest_sma20 = float(sma20.iloc[-1])
     latest_sma50 = float(sma50.iloc[-1])
 
-    if latest_vol > vol_threshold:
+    # Require a material breach, not a tiny percentile overshoot caused by
+    # normal trend drift or rounding. This buffer is a noise filter, not a
+    # claim that the chosen threshold is an optimised trading parameter.
+    high_volatility_trigger = vol_threshold * 1.10
+    if latest_vol > high_volatility_trigger:
         regime = "HIGH_VOLATILITY"
-        reason = "ATR as a percentage of price is above its historical threshold."
+        reason = (
+            "ATR as a percentage of price is more than 10% above its "
+            "historical percentile threshold."
+        )
     elif latest_close > latest_sma20 > latest_sma50 and slope > 0:
         regime = "BULL_TREND"
         reason = "Close is above rising SMA20, and SMA20 is above SMA50."
@@ -110,6 +117,7 @@ def classify_market_regime(
         "sma20_slope_5_sessions_pct": round(float(slope) * 100, 4),
         "atr14_pct": round(latest_vol * 100, 4),
         "historical_volatility_threshold_pct": round(vol_threshold * 100, 4),
+        "high_volatility_trigger_pct": round(high_volatility_trigger * 100, 4),
         "volatility_rank_in_lookback": round(vol_rank, 4),
         "history_bars": len(data),
         "method": "SMA20/SMA50 trend alignment plus ATR14 percentile",
