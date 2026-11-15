@@ -6,16 +6,17 @@ Run explicitly with: python -m paper_trading.monitor_worker --enable
 """
 import argparse
 import time
+from tempfile import TemporaryDirectory
 from datetime import datetime, time as clock_time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from paper_trading.ledger import (
     DEFAULT_DB_PATH,
-    get_paper_risk_audit,
+    initialize_ledger,
     record_paper_risk_event,
 )
-from paper_trading.execution import get_paper_positions
+from paper_trading.execution import get_paper_positions, _execute_paper_order
 
 IST = ZoneInfo("Asia/Kolkata")
 DEFAULT_INTERVAL_SECONDS = 30
@@ -23,6 +24,7 @@ ATR_REFRESH_SECONDS = 300
 _ATR_CACHE = {}
 _ATR_CACHE_AT = None
 _ATR_CACHE_KEYS = frozenset()
+_ATR_CACHE_DB = None
 
 
 def _market_session_open(now):
@@ -37,7 +39,7 @@ def _audit(event_type, reason, db_path, details=None):
     )
 
 
-def run_monitoring_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None):
+def run_monitoring_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None, atr_builder=None):
     """Run one fail-closed monitoring cycle; injectable client/time for tests."""
     current = datetime.now(IST) if now is None else now
     if current.tzinfo is None:
@@ -60,20 +62,28 @@ def run_monitoring_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None):
 
     # ATR failures are recorded by the ATR builder. The stop service still
     # checks hard stop breaches before requiring ATR data.
-    from data.zerodha_trailing_atr import build_paper_position_atrs
+    if atr_builder is None:
+        from data.zerodha_trailing_atr import build_paper_position_atrs
+        atr_builder = build_paper_position_atrs
     from paper_trading.trailing_stop_service import update_paper_trailing_stops
 
-    global _ATR_CACHE, _ATR_CACHE_AT, _ATR_CACHE_KEYS
+    global _ATR_CACHE, _ATR_CACHE_AT, _ATR_CACHE_KEYS, _ATR_CACHE_DB
     position_keys = frozenset(
         f'{item["exchange"]}:{item["symbol"]}' for item in positions
     )
+    db_identity = str(Path(db_path).resolve())
+    if _ATR_CACHE_DB != db_identity:
+        _ATR_CACHE = {}
+        _ATR_CACHE_AT = None
+        _ATR_CACHE_KEYS = frozenset()
+        _ATR_CACHE_DB = db_identity
     refresh_atr = (
         _ATR_CACHE_AT is None
         or (current - _ATR_CACHE_AT).total_seconds() >= ATR_REFRESH_SECONDS
         or not position_keys.issubset(_ATR_CACHE_KEYS)
     )
     if refresh_atr:
-        atr_result = build_paper_position_atrs(client, positions, now=current)
+        atr_result = atr_builder(client, positions, now=current)
         _ATR_CACHE = dict(atr_result["atr_by_instrument"])
         _ATR_CACHE_AT = current
         _ATR_CACHE_KEYS = position_keys
@@ -101,6 +111,56 @@ def run_monitoring_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None):
         "paper_only": True,
         "broker_orders_placed": 0,
     }
+
+
+def run_offline_self_test():
+    """Exercise a complete stop-tightening cycle against an isolated temp ledger."""
+    class FakeQuoteClient:
+        def quote(self, instruments):
+            return {
+                instrument: {
+                    "last_price": 110.0,
+                    "timestamp": "2026-11-16 10:00:00",
+                }
+                for instrument in instruments
+            }
+
+    fixed_now = datetime(2026, 11, 16, 10, 0, 30, tzinfo=IST)
+    with TemporaryDirectory(prefix="wealthpilot-paper-monitor-") as folder:
+        db_path = Path(folder) / "self_test.db"
+        initialize_ledger(60_000, db_path)
+        _execute_paper_order(
+            "INFY", "NSE", "BUY", 10, 100,
+            fee_rate=0, stop_price=95, strategy="INTRADAY",
+            db_path=db_path,
+        )
+        outcome = run_monitoring_cycle(
+            db_path=db_path,
+            now=fixed_now,
+            client=FakeQuoteClient(),
+            atr_builder=lambda client, positions, now: {
+                "atr_by_instrument": {"NSE:INFY": 3.0},
+                "skipped": [],
+            },
+        )
+        positions = get_paper_positions(db_path)
+        if outcome["status"] != "COMPLETED" or len(positions) != 1:
+            raise RuntimeError("Offline monitor self-test did not complete safely.")
+        if positions[0]["stop_price"] != 105.0:
+            raise RuntimeError(
+                f"Expected Paper stop to tighten to 105.00, got {positions[0]['stop_price']}."
+            )
+        if outcome["broker_orders_placed"] != 0:
+            raise RuntimeError("Offline self-test unexpectedly reported broker orders.")
+        return {
+            "status": "SELF_TEST_PASSED",
+            "instrument": "NSE:INFY",
+            "initial_stop": 95.0,
+            "market_price": 110.0,
+            "new_stop": positions[0]["stop_price"],
+            "paper_only": True,
+            "broker_orders_placed": 0,
+        }
 
 
 class _ProcessLock:
@@ -172,11 +232,16 @@ def main():
                         help="Explicitly opt in to unattended Paper monitoring.")
     parser.add_argument("--once", action="store_true",
                         help="Run one monitoring cycle and exit.")
+    parser.add_argument("--self-test", action="store_true",
+                        help="Run an offline stop-monitor test in a temporary Paper ledger.")
     parser.add_argument("--interval", type=int, default=DEFAULT_INTERVAL_SECONDS,
                         help="Polling interval in seconds (10-300, default 30).")
     args = parser.parse_args()
+    if args.self_test:
+        print(run_offline_self_test())
+        return
     if not args.enable:
-        parser.error("Monitoring is OFF by default. Pass --enable to start Paper-only monitoring.")
+        parser.error("Monitoring is OFF by default. Use --self-test or pass --enable to start Paper-only monitoring.")
     run_worker(interval_seconds=args.interval, once=args.once)
 
 
