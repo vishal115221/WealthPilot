@@ -197,6 +197,32 @@ def evaluate_swing_portfolio(
                 float(benchmark_close.iloc[-1]) / float(benchmark_close.iloc[0]) - 1
             ) * 100
 
+    average_market_value = float(equity_frame["market_value"].mean()) if not equity_frame.empty else 0.0
+    average_cash = float(equity_frame["cash"].mean()) if not equity_frame.empty else float(initial_capital)
+    utilisation = (
+        equity_frame["market_value"] / equity_frame["equity"].replace(0, pd.NA) * 100.0
+    ).dropna() if not equity_frame.empty else pd.Series(dtype=float)
+    days_with_positions = int((equity_frame["open_positions"] > 0).sum()) if not equity_frame.empty else 0
+    exit_reason_counts = (
+        trade_frame["exit_reason"].fillna("UNKNOWN").value_counts().to_dict()
+        if not trade_frame.empty and "exit_reason" in trade_frame else {}
+    )
+    exit_reason_counts = {str(key): int(value) for key, value in exit_reason_counts.items()}
+    exit_reason_pnl = (
+        trade_frame.groupby("exit_reason")["net_pnl"].sum().round(2).to_dict()
+        if not trade_frame.empty and {"exit_reason", "net_pnl"}.issubset(trade_frame.columns) else {}
+    )
+    exit_reason_pnl = {str(key): float(value) for key, value in exit_reason_pnl.items()}
+
+    benchmark_cagr = None
+    if benchmark_return is not None:
+        benchmark_elapsed_days = max(1, (pd.Timestamp(all_dates[-1]) - pd.Timestamp(all_dates[0])).days)
+        benchmark_growth = 1.0 + benchmark_return / 100.0
+        benchmark_cagr = (
+            (benchmark_growth ** (365.25 / benchmark_elapsed_days) - 1.0) * 100.0
+            if benchmark_growth > 0 else -100.0
+        )
+
     summary = {
         "initial_capital": round(float(initial_capital), 2),
         "final_equity": round(final_equity, 2),
@@ -208,7 +234,16 @@ def evaluate_swing_portfolio(
         "expectancy_inr": round(sum(pnls) / len(pnls), 2) if pnls else None,
         "profit_factor": round(gross_profit / gross_loss, 3) if gross_loss else None,
         "benchmark_return_pct": round(benchmark_return, 3) if benchmark_return is not None else None,
+        "benchmark_cagr_pct": round(benchmark_cagr, 3) if benchmark_cagr is not None else None,
         "average_open_positions": round(total_exposure_days / invested_day_count, 2) if invested_day_count else 0.0,
+        "days_with_positions": days_with_positions,
+        "days_with_positions_pct": round(days_with_positions / len(equity_frame) * 100, 2) if not equity_frame.empty else 0.0,
+        "average_invested_market_value": round(average_market_value, 2),
+        "average_cash_balance": round(average_cash, 2),
+        "average_capital_utilisation_pct": round(float(utilisation.mean()), 2) if not utilisation.empty else 0.0,
+        "maximum_capital_utilisation_pct": round(float(utilisation.max()), 2) if not utilisation.empty else 0.0,
+        "exit_reason_counts": exit_reason_counts,
+        "exit_reason_net_pnl_inr": exit_reason_pnl,
         "skipped_entries": len(skipped),
     }
     return {
