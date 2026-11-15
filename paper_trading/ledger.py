@@ -193,6 +193,25 @@ def initialize_ledger(
         """)
 
         connection.execute("""
+            CREATE TABLE IF NOT EXISTS paper_risk_audit (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_type TEXT NOT NULL,
+                symbol TEXT NOT NULL,
+                exchange TEXT NOT NULL,
+                strategy TEXT NOT NULL,
+                market_price_paise INTEGER,
+                previous_stop_paise INTEGER,
+                proposed_stop_paise INTEGER,
+                executed_quantity INTEGER,
+                realized_pnl_paise INTEGER,
+                reason TEXT NOT NULL,
+                quote_timestamp TEXT,
+                details TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+        connection.execute("""
             CREATE TABLE IF NOT EXISTS paper_daily_pnl (
                 trading_day TEXT PRIMARY KEY,
                 opening_equity_paise INTEGER NOT NULL,
@@ -425,3 +444,63 @@ def adjust_paper_capital(new_capital, note=None, db_path=DEFAULT_DB_PATH):
         "adjustment": delta / 100,
         "available_cash": new_cash / 100,
     }
+
+
+def record_paper_risk_event(
+    event_type, symbol, exchange, strategy, reason, *,
+    market_price=None, previous_stop=None, proposed_stop=None,
+    executed_quantity=None, realized_pnl=None, quote_timestamp=None,
+    details=None, db_path=DEFAULT_DB_PATH,
+):
+    """Append an immutable Paper risk-management audit event."""
+    import json
+    event_type = str(event_type).strip().upper()
+    allowed = {"STOP_CALCULATED", "STOP_UNCHANGED", "STOP_MODIFIED",
+               "STOP_SKIPPED", "STOP_EXIT"}
+    if event_type not in allowed:
+        raise ValueError("Unsupported Paper risk audit event.")
+    values = {
+        "market_price_paise": _to_paise(market_price) if market_price is not None else None,
+        "previous_stop_paise": _to_paise(previous_stop) if previous_stop is not None else None,
+        "proposed_stop_paise": _to_paise(proposed_stop) if proposed_stop is not None else None,
+        "realized_pnl_paise": _to_paise(realized_pnl) if realized_pnl is not None else None,
+    }
+    if executed_quantity is not None:
+        quantity = Decimal(str(executed_quantity))
+        if not quantity.is_finite() or quantity <= 0 or quantity != quantity.to_integral_value():
+            raise ValueError("Audit quantity must be a positive whole number.")
+        executed_quantity = int(quantity)
+    with _connect(db_path) as connection:
+        connection.execute("""
+            INSERT INTO paper_risk_audit (
+                event_type, symbol, exchange, strategy, market_price_paise,
+                previous_stop_paise, proposed_stop_paise, executed_quantity,
+                realized_pnl_paise, reason, quote_timestamp, details
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            event_type, str(symbol).upper(), str(exchange).upper(),
+            str(strategy).upper(), values["market_price_paise"],
+            values["previous_stop_paise"], values["proposed_stop_paise"],
+            executed_quantity, values["realized_pnl_paise"], str(reason),
+            str(quote_timestamp) if quote_timestamp is not None else None,
+            json.dumps(details or {}, sort_keys=True, default=str),
+        ))
+    return True
+
+
+def get_paper_risk_audit(limit=500, db_path=DEFAULT_DB_PATH):
+    """Return recent Paper risk audit events, newest first."""
+    if not isinstance(limit, int) or not 1 <= limit <= 5000:
+        raise ValueError("limit must be between 1 and 5000.")
+    with _connect(db_path) as connection:
+        rows = connection.execute("""
+            SELECT * FROM paper_risk_audit ORDER BY id DESC LIMIT ?
+        """, (limit,)).fetchall()
+    result = []
+    for row in rows:
+        item = dict(row)
+        for field in ("market_price", "previous_stop", "proposed_stop", "realized_pnl"):
+            raw = item.pop(field + "_paise", None)
+            item[field] = raw / 100 if raw is not None else None
+        result.append(item)
+    return result
