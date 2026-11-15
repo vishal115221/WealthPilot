@@ -37,3 +37,16 @@ def test_worker_requires_explicit_opt_in():
 
     with pytest.raises(SystemExit):
         main()
+
+
+
+def test_offline_monitor_self_test_tightens_stop_in_isolated_ledger():
+    from paper_trading.monitor_worker import run_offline_self_test
+
+    result = run_offline_self_test()
+
+    assert result["status"] == "SELF_TEST_PASSED"
+    assert result["initial_stop"] == 95.0
+    assert result["new_stop"] == 105.0
+    assert result["paper_only"] is True
+    assert result["broker_orders_placed"] == 0
