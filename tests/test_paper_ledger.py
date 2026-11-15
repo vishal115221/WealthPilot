@@ -305,12 +305,18 @@ def test_paper_capital_reduction_cannot_withdraw_invested_funds(tmp_path):
         "INFY", "NSE", "BUY", 100, 100, fee_rate=0, db_path=db_path
     )
 
+    # Reducing by ₹10,000 is safe because ₹40,000 remains uninvested.
+    # Trying to withdraw ₹45,000 would dip into the ₹10,000 position value.
+    safe = adjust_paper_capital(40_000, db_path=db_path)
+    assert safe["changed"] is True
+    assert safe["available_cash"] == 30_000
+
     with pytest.raises(ValueError, match="open positions"):
-        adjust_paper_capital(40_000, db_path=db_path)
+        adjust_paper_capital(5_000, db_path=db_path)
 
     account = get_account(db_path)
-    assert account["initial_capital"] == 50_000
-    assert account["available_cash"] == 40_000
+    assert account["initial_capital"] == 40_000
+    assert account["available_cash"] == 30_000
     assert len(get_paper_positions(db_path)) == 1
 
 
