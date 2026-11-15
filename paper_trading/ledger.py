@@ -6,6 +6,7 @@ It does not connect to Zerodha or place broker orders.
 """
 
 import sqlite3
+from contextlib import contextmanager
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 
@@ -33,17 +34,24 @@ def _to_paise(amount):
     )
 
 
+@contextmanager
 def _connect(db_path=DEFAULT_DB_PATH):
-    """Create a SQLite connection for the paper ledger."""
+    """Yield a SQLite connection and always close it after the transaction."""
     path = Path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
 
     connection = sqlite3.connect(path, timeout=10)
     connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA busy_timeout=10000")
-    connection.execute("PRAGMA journal_mode=WAL")
-
-    return connection
+    try:
+        connection.execute("PRAGMA busy_timeout=10000")
+        connection.execute("PRAGMA journal_mode=WAL")
+        yield connection
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
 
 
 def initialize_ledger(
