@@ -54,9 +54,21 @@ def update_paper_trailing_stops(
         key = f'{position["exchange"]}:{position["symbol"]}'
         if position["stop_price"] is None:
             skipped.append({"instrument": key, "reason": "INITIAL_STOP_MISSING"})
+            if apply:
+                record_paper_risk_event(
+                    "STOP_SKIPPED", position["symbol"], position["exchange"],
+                    position.get("strategy", "UNATTRIBUTED"), "INITIAL_STOP_MISSING",
+                    db_path=db_path,
+                )
             continue
         if key not in atr_by_instrument:
             skipped.append({"instrument": key, "reason": "ATR_MISSING"})
+            if apply:
+                record_paper_risk_event(
+                    "STOP_SKIPPED", position["symbol"], position["exchange"],
+                    position.get("strategy", "UNATTRIBUTED"), "ATR_MISSING",
+                    previous_stop=position["stop_price"], db_path=db_path,
+                )
             continue
 
         strategy = position.get("strategy", "UNATTRIBUTED")
@@ -71,6 +83,17 @@ def update_paper_trailing_stops(
             **config,
         )
         proposals.append((position, key, quotes[key], result))
+        if apply:
+            record_paper_risk_event(
+                "STOP_CALCULATED", position["symbol"], position["exchange"],
+                strategy, result["reason"],
+                market_price=quotes[key]["last_price"],
+                previous_stop=position["stop_price"],
+                proposed_stop=result["stop_price"],
+                quote_timestamp=quotes[key]["quote_timestamp"],
+                details={"atr": atr_by_instrument[key], "triggered": result["triggered"]},
+                db_path=db_path,
+            )
 
     updated = []
     unchanged = []
@@ -114,6 +137,15 @@ def update_paper_trailing_stops(
             })
             continue
         if not result["changed"]:
+            if apply:
+                record_paper_risk_event(
+                    "STOP_UNCHANGED", position["symbol"], position["exchange"],
+                    position.get("strategy", "UNATTRIBUTED"), result["reason"],
+                    market_price=quote["last_price"],
+                    previous_stop=position["stop_price"],
+                    proposed_stop=result["stop_price"],
+                    quote_timestamp=quote["quote_timestamp"], db_path=db_path,
+                )
             unchanged.append({
                 "instrument": key,
                 "stop_price": result["stop_price"],
@@ -140,6 +172,14 @@ def update_paper_trailing_stops(
             result["stop_price"],
             quote["last_price"],
             db_path,
+        )
+        record_paper_risk_event(
+            "STOP_MODIFIED", position["symbol"], position["exchange"],
+            position.get("strategy", "UNATTRIBUTED"), result["reason"],
+            market_price=quote["last_price"],
+            previous_stop=position["stop_price"],
+            proposed_stop=persisted["stop_price"],
+            quote_timestamp=quote["quote_timestamp"], db_path=db_path,
         )
         record = {
             "instrument": key,
