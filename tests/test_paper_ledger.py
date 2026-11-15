@@ -261,3 +261,101 @@ def test_trailing_stop_cannot_be_at_or_above_market(tmp_path):
 
     with pytest.raises(ValueError, match="below the current market"):
         tighten_position_stop_loss("INFY", "NSE", 110, 110, db_path)
+
+
+def test_paper_capital_can_be_increased(tmp_path):
+    from paper_trading.ledger import adjust_paper_capital
+
+    db_path = tmp_path / "increase_capital.db"
+    initialize_ledger(50_000, db_path)
+    result = adjust_paper_capital(75_000, "Add paper funds", db_path)
+    account = get_account(db_path)
+
+    assert result["changed"] is True
+    assert result["adjustment"] == 25_000
+    assert account["initial_capital"] == 75_000
+    assert account["available_cash"] == 75_000
+
+
+def test_paper_capital_can_be_reduced_from_uninvested_cash(tmp_path):
+    from paper_trading.ledger import adjust_paper_capital
+    from paper_trading.execution import _execute_paper_order
+
+    db_path = tmp_path / "reduce_capital.db"
+    initialize_ledger(50_000, db_path)
+    _execute_paper_order(
+        "INFY", "NSE", "BUY", 10, 100, fee_rate=0, db_path=db_path
+    )
+
+    result = adjust_paper_capital(40_000, "Reduce allocation", db_path)
+    account = get_account(db_path)
+
+    assert result["adjustment"] == -10_000
+    assert account["initial_capital"] == 40_000
+    assert account["available_cash"] == 39_000
+
+
+def test_paper_capital_reduction_cannot_withdraw_invested_funds(tmp_path):
+    from paper_trading.ledger import adjust_paper_capital
+    from paper_trading.execution import _execute_paper_order, get_paper_positions
+
+    db_path = tmp_path / "unsafe_reduce.db"
+    initialize_ledger(50_000, db_path)
+    _execute_paper_order(
+        "INFY", "NSE", "BUY", 100, 100, fee_rate=0, db_path=db_path
+    )
+
+    with pytest.raises(ValueError, match="open positions"):
+        adjust_paper_capital(40_000, db_path=db_path)
+
+    account = get_account(db_path)
+    assert account["initial_capital"] == 50_000
+    assert account["available_cash"] == 40_000
+    assert len(get_paper_positions(db_path)) == 1
+
+
+def test_paper_capital_adjustment_does_not_change_realized_pnl(tmp_path):
+    from paper_trading.ledger import adjust_paper_capital
+    from paper_trading.execution import _execute_paper_order
+
+    db_path = tmp_path / "pnl_adjustment.db"
+    initialize_ledger(50_000, db_path)
+    _execute_paper_order(
+        "INFY", "NSE", "BUY", 10, 100, fee_rate=0, db_path=db_path
+    )
+    _execute_paper_order(
+        "INFY", "NSE", "SELL", 5, 110, fee_rate=0, db_path=db_path
+    )
+    before = get_account(db_path)["realized_pnl"]
+
+    adjust_paper_capital(60_000, db_path=db_path)
+    after = get_account(db_path)
+
+    assert after["realized_pnl"] == before == 50
+    assert after["initial_capital"] == 60_000
+
+
+def test_paper_capital_adjustment_is_recorded(tmp_path):
+    from paper_trading.ledger import adjust_paper_capital
+
+    db_path = tmp_path / "capital_history.db"
+    initialize_ledger(50_000, db_path)
+    adjust_paper_capital(55_000, "Test contribution", db_path)
+
+    with sqlite3.connect(db_path) as connection:
+        row = connection.execute("""
+            SELECT adjustment_paise, previous_capital_paise,
+                   new_capital_paise, note
+            FROM paper_capital_adjustments
+        """).fetchone()
+
+    assert row == (500000, 5000000, 5500000, "Test contribution")
+
+
+def test_paper_capital_must_remain_positive(tmp_path):
+    from paper_trading.ledger import adjust_paper_capital
+
+    db_path = tmp_path / "invalid_adjustment.db"
+    initialize_ledger(50_000, db_path)
+    with pytest.raises(ValueError, match="greater than zero"):
+        adjust_paper_capital(0, db_path)
