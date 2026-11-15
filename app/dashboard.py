@@ -28,6 +28,7 @@ from paper_trading.ledger import (
     DEFAULT_DB_PATH as PAPER_DB_PATH,
     get_paper_kill_switch,
     set_paper_kill_switch,
+    adjust_paper_capital,
 )
 from paper_trading.execution import get_aggregate_open_risk, get_paper_positions
 from paper_trading.trailing_stop_service import update_paper_trailing_stops
@@ -1960,6 +1961,48 @@ def render_portfolio():
 
         account = portfolio["account"]
         daily = portfolio["daily_pnl"]
+
+        st.subheader("Adjust paper trading capital")
+        st.caption(
+            "Change the total simulated allocation. Increasing adds paper cash; "
+            "decreasing withdraws only uninvested available cash. Open positions "
+            "and trade history are preserved."
+        )
+        with st.form("paper_capital_adjustment_form"):
+            new_paper_capital = st.number_input(
+                "New total paper capital (₹)",
+                min_value=1.0,
+                value=float(account["initial_capital"]),
+                step=1000.0,
+                key="wp_new_paper_capital",
+            )
+            adjustment_note = st.text_input(
+                "Reason (optional)",
+                max_chars=250,
+                key="wp_paper_capital_note",
+            )
+            capital_submitted = st.form_submit_button(
+                "Update paper capital",
+                type="primary",
+            )
+        if capital_submitted:
+            try:
+                adjustment = adjust_paper_capital(
+                    new_paper_capital,
+                    note=adjustment_note,
+                    db_path=PAPER_DB_PATH,
+                )
+                if adjustment["changed"]:
+                    st.success(
+                        f'Paper allocation updated to {money(adjustment["new_capital"])}. '
+                        f'Available cash is now {money(adjustment["available_cash"])}.'
+                    )
+                else:
+                    st.info("The new amount matches the current paper allocation.")
+                st.rerun()
+            except (ValueError, RuntimeError) as exc:
+                st.error(str(exc))
+
         a, b, c = st.columns(3)
         a.metric("Initial paper capital", money(account["initial_capital"]))
         b.metric("Available paper cash", money(account["available_cash"]))
