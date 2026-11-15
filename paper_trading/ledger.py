@@ -182,6 +182,17 @@ def initialize_ledger(
         """)
 
         connection.execute("""
+            CREATE TABLE IF NOT EXISTS paper_capital_adjustments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                adjustment_paise INTEGER NOT NULL,
+                previous_capital_paise INTEGER NOT NULL,
+                new_capital_paise INTEGER NOT NULL,
+                note TEXT,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+        connection.execute("""
             CREATE TABLE IF NOT EXISTS paper_daily_pnl (
                 trading_day TEXT PRIMARY KEY,
                 opening_equity_paise INTEGER NOT NULL,
@@ -350,4 +361,67 @@ def tighten_position_stop_loss(
         "updated": True,
         "reason": "TRAILING_STOP_TIGHTENED",
         "stop_price": stop_paise / 100,
+    }
+
+
+
+def adjust_paper_capital(new_capital, note=None, db_path=DEFAULT_DB_PATH):
+    """Increase/decrease paper allocation without altering trade history.
+
+    Decreases are limited to uninvested available cash. Realized P&L is kept
+    separate from capital contributions/withdrawals.
+    """
+    new_capital_paise = _to_paise(new_capital)
+    if new_capital_paise <= 0:
+        raise ValueError("Paper capital must be greater than zero.")
+    note = str(note or "").strip() or None
+    if note and len(note) > 250:
+        raise ValueError("Adjustment note must be at most 250 characters.")
+
+    with _connect(db_path) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute("""
+            SELECT initial_capital_paise, available_cash_paise
+            FROM paper_account WHERE id = 1
+        """).fetchone()
+        if row is None:
+            raise RuntimeError("Paper account is not initialized.")
+        old_capital = row["initial_capital_paise"]
+        delta = new_capital_paise - old_capital
+        if delta == 0:
+            return {
+                "changed": False,
+                "previous_capital": old_capital / 100,
+                "new_capital": old_capital / 100,
+                "adjustment": 0.0,
+                "available_cash": row["available_cash_paise"] / 100,
+            }
+        if delta < 0 and -delta > row["available_cash_paise"]:
+            raise ValueError(
+                "Cannot reduce capital below the amount tied up in open positions. "
+                f"Maximum withdrawable: ₹{row['available_cash_paise'] / 100:.2f}."
+            )
+        new_cash = row["available_cash_paise"] + delta
+        if new_cash < 0:
+            raise ValueError("Insufficient available paper cash for this reduction.")
+        connection.execute("""
+            UPDATE paper_account
+            SET initial_capital_paise = ?,
+                available_cash_paise = ?,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE id = 1
+        """, (new_capital_paise, new_cash))
+        connection.execute("""
+            INSERT INTO paper_capital_adjustments (
+                adjustment_paise, previous_capital_paise,
+                new_capital_paise, note
+            ) VALUES (?, ?, ?, ?)
+        """, (delta, old_capital, new_capital_paise, note))
+
+    return {
+        "changed": True,
+        "previous_capital": old_capital / 100,
+        "new_capital": new_capital_paise / 100,
+        "adjustment": delta / 100,
+        "available_cash": new_cash / 100,
     }
