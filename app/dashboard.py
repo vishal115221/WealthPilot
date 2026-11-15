@@ -29,6 +29,7 @@ from paper_trading.ledger import (
     get_paper_kill_switch,
     set_paper_kill_switch,
     adjust_paper_capital,
+    get_paper_risk_audit,
 )
 from paper_trading.execution import get_aggregate_open_risk, get_paper_positions
 from paper_trading.trailing_stop_service import update_paper_trailing_stops
@@ -2444,6 +2445,35 @@ def render_risk_management():
                         st.error(f"Could not apply Paper trailing stops: {exc}")
     else:
         st.info("Open a Paper position to use trailing-stop management.")
+
+    st.divider()
+    st.subheader("Paper stop-management audit log")
+    st.caption(
+        "Calculation decisions, skipped updates, stop modifications and automatic "
+        "Paper exits. This is an append-only record from the Paper ledger."
+    )
+    try:
+        audit_events = get_paper_risk_audit(limit=500, db_path=PAPER_DB_PATH)
+        if audit_events:
+            audit_rows = []
+            for event in audit_events:
+                audit_rows.append({
+                    "Time (UTC)": event["created_at"],
+                    "Event": event["event_type"],
+                    "Instrument": f'{event["exchange"]}:{event["symbol"]}',
+                    "Strategy": event["strategy"],
+                    "Market price": event["market_price"],
+                    "Previous stop": event["previous_stop"],
+                    "Proposed stop": event["proposed_stop"],
+                    "Quantity": event["executed_quantity"],
+                    "Realised P&L": event["realized_pnl"],
+                    "Reason": event["reason"],
+                })
+            display_table(audit_rows)
+        else:
+            st.info("No Paper stop-management audit events have been recorded yet.")
+    except Exception as exc:
+        st.error(f"Could not load Paper risk audit log: {exc}")
 
     st.subheader("Daily loss control")
     daily_limit = available_cash * float(settings.max_daily_loss)
