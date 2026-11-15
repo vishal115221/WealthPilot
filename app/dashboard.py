@@ -1566,8 +1566,9 @@ def render_analytics():
         "Backtesting & Analytics",
         "Test strategy rules, evaluate scanner signals and review out-of-sample validation plans.",
     )
-    strategy_tab, scanner_tab, walk_forward_tab = st.tabs([
+    strategy_tab, swing_tab, scanner_tab, walk_forward_tab = st.tabs([
         "Strategy Backtesting",
+        "Swing Strategy Backtest",
         "Scanner Performance",
         "Walk-Forward Validation",
     ])
@@ -1646,6 +1647,123 @@ def render_analytics():
             )
         else:
             st.info("Run the strategy backtest to view its equity curve and results.")
+
+    with swing_tab:
+        st.subheader("Daily swing strategy — historical validation")
+        st.caption(
+            "Replays the current daily scanner and swing eligibility rules. "
+            "Signals are evaluated at a completed daily close and entered at the "
+            "next session open. Stop-loss and Target 2 are simulated using daily OHLC. "
+            "If stop and target are both touched in one candle, stop is assumed first."
+        )
+        sc1, sc2, sc3 = st.columns([2, 1, 1])
+        swing_bt_symbol = sc1.text_input(
+            "NSE stock symbol", "RELIANCE.NS", key="wp_swing_bt_symbol"
+        )
+        swing_bt_period = sc2.selectbox(
+            "Historical period", ["2y", "3y", "5y"], index=2,
+            key="wp_swing_bt_period",
+        )
+        swing_bt_cost = sc3.number_input(
+            "Round-trip cost (bps)", min_value=0.0, max_value=500.0,
+            value=20.0, step=5.0, key="wp_swing_bt_cost",
+            help="Illustrative combined cost assumption, not an exact Zerodha fee/tax quote.",
+        )
+        swing_bt_holding = st.selectbox(
+            "Maximum holding period (sessions)", [5, 10, 15, 20, 30],
+            index=3, key="wp_swing_bt_holding",
+        )
+        if st.button(
+            "Run swing strategy backtest", type="primary",
+            key="wp_run_swing_backtest",
+        ):
+            try:
+                from scanner.swing_backtest import evaluate_swing_strategy_history
+
+                with st.spinner(
+                    "Replaying daily swing signals, entries, stops and targets..."
+                ):
+                    swing_prices = fetch_history(
+                        swing_bt_symbol.strip(),
+                        period=swing_bt_period,
+                        interval="1d",
+                    )
+                    swing_bt_result = evaluate_swing_strategy_history(
+                        swing_prices,
+                        symbol=swing_bt_symbol.strip().upper(),
+                        round_trip_cost_bps=float(swing_bt_cost),
+                        holding_sessions=int(swing_bt_holding),
+                    )
+                st.session_state["wp_swing_backtest_result"] = swing_bt_result
+            except Exception as exc:
+                st.error(f"Swing strategy backtest could not be completed: {exc}")
+
+        swing_bt_result = st.session_state.get("wp_swing_backtest_result")
+        if swing_bt_result:
+            st.caption(
+                f'{swing_bt_result["symbol"]} · {swing_bt_result["date_start"]} to '
+                f'{swing_bt_result["date_end"]} · '
+                f'{swing_bt_result["round_trip_cost_bps"]:.1f} bps round-trip cost · '
+                f'{swing_bt_result["holding_sessions"]} session maximum hold'
+            )
+            summary = swing_bt_result["summary"]
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("Completed trades", summary["trades"])
+            m2.metric(
+                "Win rate",
+                f'{summary["win_rate_pct"]:.2f}%' if summary["win_rate_pct"] is not None else "N/A",
+            )
+            m3.metric(
+                "Net expectancy / trade",
+                f'{summary["expectancy_per_trade_pct"]:.3f}%' if summary["expectancy_per_trade_pct"] is not None else "N/A",
+            )
+            m4.metric(
+                "Profit factor",
+                f'{summary["profit_factor"]:.2f}' if summary["profit_factor"] is not None else "N/A",
+            )
+            m5, m6, m7, m8 = st.columns(4)
+            m5.metric(
+                "Compounded return",
+                f'{summary["compounded_return_pct"]:.2f}%' if summary["compounded_return_pct"] is not None else "N/A",
+            )
+            m6.metric(
+                "Trade-sequence drawdown",
+                f'{summary["trade_sequence_drawdown_pct"]:.2f}%' if summary["trade_sequence_drawdown_pct"] is not None else "N/A",
+            )
+            m7.metric(
+                "Target 1 hit rate",
+                f'{summary["target_1_hit_rate_pct"]:.1f}%' if summary["target_1_hit_rate_pct"] is not None else "N/A",
+            )
+            m8.metric(
+                "Stop-loss exit rate",
+                f'{summary["stop_loss_rate_pct"]:.1f}%' if summary["stop_loss_rate_pct"] is not None else "N/A",
+            )
+            st.subheader("Exit outcomes and trade log")
+            display_table(swing_bt_result["trades"])
+            st.subheader("Why signals were rejected")
+            display_table(swing_bt_result["rejection_counts"])
+            st.caption(
+                f'Skipped overlapping eligible signals: '
+                f'{swing_bt_result["skipped_overlapping_signals"]}'
+            )
+            st.caption(swing_bt_result["methodology"])
+            if summary["trades"] < 30:
+                st.warning(
+                    "Small historical sample: fewer than 30 completed trades. "
+                    "Treat all performance metrics as preliminary."
+                )
+            st.warning(
+                "Research only. This is a single-symbol, non-overlapping trade study, "
+                "not a portfolio simulation. It does not model position sizing, "
+                "partial fills, liquidity, market impact, taxes or exact broker charges. "
+                "Daily OHLC cannot reveal intraday price order; stop-first is assumed "
+                "when stop and target are both touched."
+            )
+        else:
+            st.info(
+                "Run this evaluation on one NSE symbol first. Five years of daily "
+                "history is recommended to build a broader historical sample."
+            )
 
     with scanner_tab:
         st.subheader("Scanner signal performance")
