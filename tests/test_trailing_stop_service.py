@@ -133,3 +133,43 @@ def test_preview_rejects_invalid_apply_flag(tmp_path):
         update_paper_trailing_stops(
             client, {"NSE:INFY": 3}, db_path=db, apply="yes"
         )
+
+
+def test_triggered_stop_automatically_closes_paper_position_and_audits_exit(tmp_path):
+    from paper_trading.execution import get_paper_orders, get_paper_trades
+    from paper_trading.ledger import get_paper_risk_audit
+
+    db = make_db(tmp_path)
+    client = FakeKiteClient({"NSE:INFY": quote(94)})
+    result = update_paper_trailing_stops(
+        client, {"NSE:INFY": 3},
+        now=datetime(2026, 11, 13, 10, 0, 30, tzinfo=IST),
+        db_path=db,
+    )
+
+    assert result["updated"][0]["reason"] == "AUTOMATIC_PAPER_STOP_EXIT"
+    assert get_paper_positions(db) == []
+    orders = get_paper_orders(db)
+    assert orders[0]["side"] == "SELL"
+    assert orders[0]["status"] == "FILLED"
+    assert get_paper_trades(db)[0]["side"] == "SELL"
+    events = get_paper_risk_audit(db_path=db)
+    assert any(event["event_type"] == "STOP_CALCULATED" for event in events)
+    exit_event = next(event for event in events if event["event_type"] == "STOP_EXIT")
+    assert exit_event["executed_quantity"] == 10
+    assert exit_event["market_price"] == 94
+
+
+def test_trailing_stop_audit_records_calculation_and_tightening(tmp_path):
+    from paper_trading.ledger import get_paper_risk_audit
+
+    db = make_db(tmp_path)
+    client = FakeKiteClient({"NSE:INFY": quote(110)})
+    update_paper_trailing_stops(
+        client, {"NSE:INFY": 3},
+        now=datetime(2026, 11, 13, 10, 0, 30, tzinfo=IST),
+        db_path=db,
+    )
+    events = get_paper_risk_audit(db_path=db)
+    types = {event["event_type"] for event in events}
+    assert {"STOP_CALCULATED", "STOP_MODIFIED"}.issubset(types)
