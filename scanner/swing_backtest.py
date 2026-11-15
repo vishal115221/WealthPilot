@@ -90,7 +90,7 @@ def evaluate_swing_strategy_history(
             valid_stops.append(structure_stop)
         stop = max(valid_stops)
         structural_risk_atr = (entry - structure_stop) / atr if structure_stop is not None and structure_stop < entry else None
-        if structural_risk_atr is not None and structural_risk_atr > 3.0:
+        if stop == structure_stop and structural_risk_atr is not None and structural_risk_atr > 3.0:
             rejection_counts["NOT_ELIGIBLE_STOP_TOO_WIDE_AT_ENTRY"] = rejection_counts.get("NOT_ELIGIBLE_STOP_TOO_WIDE_AT_ENTRY", 0) + 1
             continue
 
