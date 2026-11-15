@@ -1568,9 +1568,10 @@ def render_analytics():
         "Backtesting & Analytics",
         "Test strategy rules, evaluate scanner signals and review out-of-sample validation plans.",
     )
-    strategy_tab, swing_tab, scanner_tab, walk_forward_tab = st.tabs([
+    strategy_tab, swing_tab, portfolio_tab, scanner_tab, walk_forward_tab = st.tabs([
         "Strategy Backtesting",
         "Swing Strategy Backtest",
+        "Portfolio Strategy Backtest",
         "Scanner Performance",
         "Walk-Forward Validation",
     ])
@@ -1765,6 +1766,162 @@ def render_analytics():
             st.info(
                 "Run this evaluation on one NSE symbol first. Five years of daily "
                 "history is recommended to build a broader historical sample."
+            )
+
+    with portfolio_tab:
+        st.subheader("Multi-stock swing strategy — shared portfolio simulation")
+        st.caption(
+            "Tests the existing swing rules across multiple NSE stocks using one shared "
+            "cash balance, a common risk budget and a global position limit. This is "
+            "historical research only; it does not read or modify your Paper ledger."
+        )
+        default_symbols = (
+            "RELIANCE.NS\nTCS.NS\nINFY.NS\nHDFCBANK.NS\nICICIBANK.NS\n"
+            "SBIN.NS\nLT.NS\nITC.NS\nBHARTIARTL.NS\nAXISBANK.NS"
+        )
+        portfolio_symbols_text = st.text_area(
+            "NSE universe — one Yahoo Finance symbol per line",
+            value=st.session_state.get("wp_portfolio_bt_symbols", default_symbols),
+            height=180,
+            key="wp_portfolio_bt_symbols_input",
+        )
+        st.session_state["wp_portfolio_bt_symbols"] = portfolio_symbols_text
+        portfolio_symbols = list(dict.fromkeys(
+            line.strip().upper()
+            for line in portfolio_symbols_text.splitlines()
+            if line.strip()
+        ))
+        p1, p2, p3 = st.columns(3)
+        portfolio_period = p1.selectbox(
+            "Historical period", ["2y", "3y", "5y"], index=2,
+            key="wp_portfolio_bt_period",
+        )
+        paper_state = get_paper_portfolio(PAPER_DB_PATH)
+        default_capital = (
+            float(paper_state["account"]["initial_capital"])
+            if paper_state.get("available") and paper_state.get("account")
+            else 60_000.0
+        )
+        portfolio_capital = p2.number_input(
+            "Simulation capital (₹)", min_value=1000.0,
+            max_value=100000000.0, value=default_capital, step=5000.0,
+            key="wp_portfolio_bt_capital",
+            help="Defaults to the current Paper allocation when the Paper ledger is available. The simulation remains isolated.",
+        )
+        portfolio_cost = p3.number_input(
+            "Estimated round-trip costs (bps)", min_value=0.0,
+            max_value=500.0, value=20.0, step=5.0,
+            key="wp_portfolio_bt_cost",
+        )
+        p4, p5, p6 = st.columns(3)
+        portfolio_holding = p4.selectbox(
+            "Maximum holding period (sessions)", [5, 10, 15, 20, 30],
+            index=3, key="wp_portfolio_bt_holding",
+        )
+        portfolio_risk = p5.number_input(
+            "Risk budget per trade (%)", min_value=0.1, max_value=2.0,
+            value=0.5, step=0.1, key="wp_portfolio_bt_risk",
+            help="Initial capital risk budget. This does not change the live or Paper risk settings.",
+        )
+        portfolio_max_positions = p6.number_input(
+            "Maximum concurrent positions", min_value=1, max_value=20,
+            value=3, step=1, key="wp_portfolio_bt_max_positions",
+        )
+        if st.button(
+            "Run multi-stock portfolio backtest", type="primary",
+            key="wp_run_portfolio_swing_backtest",
+        ):
+            if not portfolio_symbols:
+                st.warning("Add at least one NSE symbol.")
+            elif len(portfolio_symbols) > 30:
+                st.warning("Use no more than 30 symbols per run to keep data requests manageable.")
+            else:
+                try:
+                    from scanner.swing_portfolio_backtest import evaluate_swing_portfolio
+
+                    histories = {}
+                    failed_symbols = []
+                    with st.spinner(f"Loading daily history for {len(portfolio_symbols)} stocks..."):
+                        for stock_symbol in portfolio_symbols:
+                            try:
+                                stock_history = fetch_history(
+                                    stock_symbol, period=portfolio_period, interval="1d"
+                                )
+                                if stock_history is None or stock_history.empty:
+                                    failed_symbols.append({"symbol": stock_symbol, "reason": "No historical candles returned"})
+                                else:
+                                    histories[stock_symbol] = stock_history
+                            except Exception as data_error:
+                                failed_symbols.append({"symbol": stock_symbol, "reason": str(data_error)[:180]})
+                    benchmark_history = fetch_history(
+                        "^NSEI", period=portfolio_period, interval="1d"
+                    )
+                    if not histories:
+                        raise ValueError("No usable stock histories were downloaded.")
+                    portfolio_result = evaluate_swing_portfolio(
+                        histories,
+                        initial_capital=float(portfolio_capital),
+                        round_trip_cost_bps=float(portfolio_cost),
+                        holding_sessions=int(portfolio_holding),
+                        risk_per_trade_pct=float(portfolio_risk),
+                        max_positions=int(portfolio_max_positions),
+                        benchmark=benchmark_history,
+                    )
+                    portfolio_result["failed_symbols"] = pd.DataFrame(failed_symbols)
+                    st.session_state["wp_portfolio_swing_backtest_result"] = portfolio_result
+                except Exception as exc:
+                    st.error(f"Portfolio backtest could not be completed: {exc}")
+
+        portfolio_result = st.session_state.get("wp_portfolio_swing_backtest_result")
+        if portfolio_result:
+            summary = portfolio_result["summary"]
+            st.caption(
+                f'{len(portfolio_result["symbols"])} symbols · {portfolio_result["date_start"]} to '
+                f'{portfolio_result["date_end"]} · shared-capital simulation'
+            )
+            q1, q2, q3, q4 = st.columns(4)
+            q1.metric("Final equity", money(summary["final_equity"]))
+            q2.metric("Portfolio return", f'{summary["total_return_pct"]:.2f}%')
+            q3.metric("CAGR", f'{summary["cagr_pct"]:.2f}%')
+            q4.metric("Maximum drawdown", f'{summary["max_drawdown_pct"]:.2f}%')
+            q5, q6, q7, q8 = st.columns(4)
+            q5.metric("Completed trades", summary["trades"])
+            q6.metric(
+                "Win rate",
+                f'{summary["win_rate_pct"]:.1f}%' if summary["win_rate_pct"] is not None else "N/A",
+            )
+            q7.metric(
+                "Profit factor",
+                f'{summary["profit_factor"]:.2f}' if summary["profit_factor"] is not None else "N/A",
+            )
+            q8.metric(
+                "NIFTY 50 return",
+                f'{summary["benchmark_return_pct"]:.2f}%' if summary["benchmark_return_pct"] is not None else "N/A",
+            )
+            equity_plot = portfolio_result["equity_curve"].set_index("date")[["equity"]]
+            st.subheader("Portfolio equity curve")
+            st.line_chart(equity_plot)
+            st.subheader("Executed simulated trades")
+            display_table(portfolio_result["trades"])
+            st.subheader("Entries skipped by portfolio constraints")
+            display_table(portfolio_result["skipped_entries"])
+            st.subheader("Signal rejection diagnostics")
+            display_table(portfolio_result["rejection_counts"])
+            if not portfolio_result["failed_symbols"].empty:
+                st.subheader("Symbols with data errors")
+                display_table(portfolio_result["failed_symbols"])
+            st.caption(portfolio_result["methodology"])
+            if summary["trades"] < 30:
+                st.warning("Fewer than 30 completed portfolio trades: performance metrics are preliminary.")
+            st.warning(
+                "Research only. Historical data may contain survivorship and data-quality bias. "
+                "The simulation estimates costs and does not model market impact, liquidity, "
+                "partial fills, exact Indian taxes or intraday price ordering."
+            )
+        else:
+            st.info(
+                "Start with the default 10 liquid NSE symbols. Five years is recommended; "
+                "you can edit the universe and risk assumptions before running."
             )
 
     with scanner_tab:
