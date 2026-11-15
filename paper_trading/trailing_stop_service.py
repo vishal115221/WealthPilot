@@ -61,27 +61,40 @@ def update_paper_trailing_stops(
                     db_path=db_path,
                 )
             continue
-        if key not in atr_by_instrument:
-            skipped.append({"instrument": key, "reason": "ATR_MISSING"})
-            if apply:
-                record_paper_risk_event(
-                    "STOP_SKIPPED", position["symbol"], position["exchange"],
-                    position.get("strategy", "UNATTRIBUTED"), "ATR_MISSING",
-                    previous_stop=position["stop_price"], db_path=db_path,
-                )
-            continue
-
         strategy = position.get("strategy", "UNATTRIBUTED")
-        config = STRATEGY_TRAILING_CONFIG.get(
-            strategy, STRATEGY_TRAILING_CONFIG["UNATTRIBUTED"]
-        )
-        result = calculate_trailing_stop(
-            entry_price=position["average_price"],
-            current_price=quotes[key]["last_price"],
-            current_stop=position["stop_price"],
-            atr=atr_by_instrument[key],
-            **config,
-        )
+        market_price = quotes[key]["last_price"]
+
+        # A breached hard stop must be honoured even when ATR refresh failed.
+        # ATR is only needed to calculate a tighter trailing stop.
+        if market_price <= float(position["stop_price"]):
+            result = {
+                "triggered": True,
+                "changed": False,
+                "stop_price": float(position["stop_price"]),
+                "reason": "STOP_LOSS_TRIGGERED",
+            }
+        else:
+            if key not in atr_by_instrument:
+                skipped.append({"instrument": key, "reason": "ATR_MISSING"})
+                if apply:
+                    record_paper_risk_event(
+                        "STOP_SKIPPED", position["symbol"], position["exchange"],
+                        strategy, "ATR_MISSING",
+                        market_price=market_price,
+                        previous_stop=position["stop_price"], db_path=db_path,
+                    )
+                continue
+
+            config = STRATEGY_TRAILING_CONFIG.get(
+                strategy, STRATEGY_TRAILING_CONFIG["UNATTRIBUTED"]
+            )
+            result = calculate_trailing_stop(
+                entry_price=position["average_price"],
+                current_price=market_price,
+                current_stop=position["stop_price"],
+                atr=atr_by_instrument[key],
+                **config,
+            )
         proposals.append((position, key, quotes[key], result))
         if apply:
             record_paper_risk_event(
