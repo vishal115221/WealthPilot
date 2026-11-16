@@ -66,9 +66,20 @@ def evaluate_swing_portfolio(
         )
         for _, trade in result["trades"].iterrows():
             candidates.append(trade.to_dict())
-        if not result["rejection_counts"].empty:
-            for _, row in result["rejection_counts"].iterrows():
-                key = str(row["setup_status"])
+        rejection_frame = result.get("rejection_counts", pd.DataFrame())
+        if isinstance(rejection_frame, pd.DataFrame) and not rejection_frame.empty:
+            # Strategy evaluators may name their rejection dimension differently
+            # (e.g. setup_status for the baseline, reason for challengers).
+            # Aggregate using the first non-count column without assuming a
+            # strategy-specific schema.
+            category_columns = [column for column in rejection_frame.columns if column != "count"]
+            if not category_columns or "count" not in rejection_frame.columns:
+                raise ValueError(
+                    f"{symbol} strategy rejection_counts must contain a category column and 'count'."
+                )
+            category_column = category_columns[0]
+            for _, row in rejection_frame.iterrows():
+                key = str(row[category_column])
                 rejections[key] = rejections.get(key, 0) + int(row["count"])
 
     if not frames:
