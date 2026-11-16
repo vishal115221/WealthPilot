@@ -14,6 +14,11 @@ import pandas as pd
 from data.providers.zerodha_provider import ZerodhaMarketDataProvider
 from scanner.historical_research_data import load_historical_research_dataset
 from scanner.pullback_swing_backtest import evaluate_pullback_swing_history
+from scanner.regime_challenger_backtest import (
+    evaluate_bull_breakout_history,
+    evaluate_sideways_mean_reversion_history,
+)
+from scanner.market_regime import classify_market_regime
 from scanner.regime_strategy_analysis import analyse_strategy_performance_by_regime
 from scanner.swing_backtest import evaluate_swing_strategy_history
 from scanner.swing_portfolio_backtest import evaluate_swing_portfolio
@@ -33,7 +38,7 @@ def build_parser():
     parser.add_argument("--risk-per-trade-pct", type=float, default=0.5)
     parser.add_argument("--max-positions", type=int, default=3)
     parser.add_argument("--minimum-candles", type=int, default=252)
-    parser.add_argument("--warmup-sessions", type=int, default=60)
+    parser.add_argument("--warmup-sessions", type=int, default=120)
     return parser
 
 
@@ -98,12 +103,28 @@ def _evaluate_window(histories, benchmark, start, end, warmup_sessions, shared):
         bench_start = prior_bench[max(0, len(prior_bench) - warmup_sessions)] if len(prior_bench) else start_ts
         bench = bench.loc[bench.index >= bench_start]
 
+    # Build a point-in-time regime map: each date is classified using only
+    # benchmark candles available through that completed date.
+    regime_map = {}
+    for position, date in enumerate(bench.index):
+        history_to_date = bench.iloc[: position + 1]
+        if len(history_to_date) < 60:
+            continue
+        regime_map[pd.Timestamp(date).date().isoformat()] = classify_market_regime(
+            history_to_date, minimum_history=60
+        )["regime"]
+
     results = {}
-    for label, evaluator in (
-        ("current_baseline", evaluate_swing_strategy_history),
-        ("pullback_challenger", evaluate_pullback_swing_history),
-    ):
-        wrapped = _window_evaluator(evaluator, start_ts, end_ts)
+    evaluators = (
+        ("current_baseline", evaluate_swing_strategy_history, {}),
+        ("pullback_challenger", evaluate_pullback_swing_history, {}),
+        ("bull_breakout_challenger", evaluate_bull_breakout_history, {"market_regimes": regime_map}),
+        ("sideways_mean_reversion_challenger", evaluate_sideways_mean_reversion_history, {"market_regimes": regime_map}),
+    )
+    for label, evaluator, extra_kwargs in evaluators:
+        def configured(prices, _evaluator=evaluator, _extra=extra_kwargs, **kwargs):
+            return _evaluator(prices, **_extra, **kwargs)
+        wrapped = _window_evaluator(configured, start_ts, end_ts)
         result = evaluate_swing_portfolio(
             sliced,
             benchmark=bench,
@@ -144,8 +165,8 @@ def main(argv=None):
     symbols = [item.strip().upper() for item in args.symbols.split(",") if item.strip()]
     if not symbols:
         raise SystemExit("--symbols must contain at least one symbol.")
-    if args.warmup_sessions < 50:
-        raise SystemExit("--warmup-sessions must be at least 50 for the current indicators.")
+    if args.warmup_sessions < 120:
+        raise SystemExit("--warmup-sessions must be at least 120 to support regime volatility history.")
 
     dataset = load_historical_research_dataset(
         ZerodhaMarketDataProvider(),
@@ -187,6 +208,7 @@ def main(argv=None):
             "risk_per_trade_pct": args.risk_per_trade_pct,
             "max_positions": args.max_positions,
             "warmup_sessions": args.warmup_sessions,
+            "regime_map_method": "point-in-time benchmark classification using completed candles through each signal date",
             "execution_model": "completed_daily_close_signal_next_session_open",
             "window_method": "chronological 60_percent_train_20_percent_validation_20_percent_test",
         },
