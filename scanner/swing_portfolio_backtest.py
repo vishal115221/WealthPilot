@@ -233,7 +233,7 @@ def evaluate_swing_portfolio(
             benchmark_frame["Close"], errors="coerce"
         ).dropna()
         portfolio_start = pd.Timestamp(simulation_dates[0])
-        portfolio_end = pd.Timestamp(all_dates[-1])
+        portfolio_end = pd.Timestamp(simulation_dates[-1])
         benchmark_close = benchmark_close.loc[
             (benchmark_close.index >= portfolio_start)
             & (benchmark_close.index <= portfolio_end)
