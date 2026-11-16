@@ -61,3 +61,52 @@ def test_ollama_provider_fails_when_service_is_unavailable():
             pass
         else:
             raise AssertionError("Expected OllamaProviderError")
+
+
+def test_ollama_provider_uses_natural_conversation_prompt_and_context():
+    events = [
+        {"message": {"content": "Hey! Main badhiya hoon 😄"}, "done": False},
+        {"message": {"content": " Tum batao?"}, "done": True},
+    ]
+    with patch("ai_layer.ollama_provider.urlopen",
+               return_value=FakeStreamResponse(events)) as mocked:
+        result = OllamaProvider().generate(
+            "ANSWER_GENERAL_QUESTION",
+            {"market_context": {
+                "user_question": "hello kya haal hai",
+                "conversation_history": "Earlier chat context",
+            }},
+            600,
+        )
+
+    request = mocked.call_args.args[0]
+    body = json.loads(request.data.decode("utf-8"))
+    system_prompt = body["messages"][0]["content"].lower()
+    user_prompt = body["messages"][1]["content"].lower()
+    assert "talk naturally" in system_prompt
+    assert "greet back warmly" in system_prompt
+    assert "match the user's language" in system_prompt
+    assert "hello kya haal hai" in user_prompt
+    assert "earlier chat context" in user_prompt
+    assert body["think"] is False
+    assert "Hey! Main badhiya hoon" in result.payload["summary"]
+
+
+def test_ollama_provider_keeps_market_data_limitations_relevant_not_generic():
+    events = [
+        {"message": {"content": "I don't have a live quote for that stock."},
+         "done": True},
+    ]
+    with patch("ai_layer.ollama_provider.urlopen",
+               return_value=FakeStreamResponse(events)) as mocked:
+        OllamaProvider().generate(
+            "ANSWER_GENERAL_QUESTION",
+            {"market_context": {
+                "user_question": "How is the stock doing right now?"
+            }},
+            600,
+        )
+    body = json.loads(mocked.call_args.args[0].data.decode("utf-8"))
+    system_prompt = body["messages"][0]["content"].lower()
+    assert "do not turn it into a market disclaimer" in system_prompt
+    assert "never invent current prices" in system_prompt
