@@ -96,7 +96,7 @@ def test_shadow_paper_requires_explicit_human_decision(tmp_path):
         _report(entry["version_id"], "ELIGIBLE_FOR_PAPER_TRADING_REVIEW"),
         path,
     )
-    with pytest.raises(ValueError, match="Invalid lifecycle transition"):
+    with pytest.raises(ValueError, match="approved_by is required"):
         set_human_review_state(
             entry["version_id"], "SHADOW_PAPER", path,
             approved_by="", reason="Looks good",
