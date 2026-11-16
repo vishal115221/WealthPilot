@@ -11,6 +11,38 @@ class OllamaProviderError(RuntimeError):
     """Raised when the local Ollama service cannot complete a request."""
 
 
+def _visible_chunks(text, state, final=False):
+    """Strip Qwen reasoning blocks, including tags split across stream chunks."""
+    output = []
+    state["pending"] += text
+    while state["pending"]:
+        marker = "</think>" if state["in_think"] else "<think>"
+        index = state["pending"].find(marker)
+        if index >= 0:
+            if not state["in_think"]:
+                visible = state["pending"][:index]
+                if visible:
+                    output.append(visible)
+                state["in_think"] = True
+            state["pending"] = state["pending"][index + len(marker):]
+            if state["in_think"] and marker == "</think>":
+                state["in_think"] = False
+            continue
+        if final:
+            if not state["in_think"]:
+                output.append(state["pending"])
+            state["pending"] = ""
+            break
+        keep = len(marker) - 1
+        if len(state["pending"]) > keep:
+            safe = state["pending"][:-keep] if keep else state["pending"]
+            state["pending"] = state["pending"][-keep:] if keep else ""
+            if not state["in_think"]:
+                output.append(safe)
+        break
+    return "".join(output)
+
+
 class OllamaProvider:
     """Stream responses from a locally running Ollama model."""
 
@@ -57,6 +89,7 @@ class OllamaProvider:
             headers={"Content-Type": "application/json"}, method="POST",
         )
         chunks = []
+        filter_state = {"pending": "", "in_think": False}
         try:
             with urlopen(request, timeout=self.timeout) as response:
                 while True:
@@ -66,11 +99,16 @@ class OllamaProvider:
                     if not line.strip():
                         continue
                     event = json.loads(line.decode("utf-8"))
-                    token = (event.get("message") or {}).get("content", "")
+                    message = event.get("message") or {}
+                    # Ollama may expose reasoning separately, or Qwen may emit
+                    # <think>...</think> inline. Never forward either to the UI.
+                    token = message.get("content", "")
                     if token:
-                        chunks.append(token)
-                        if on_token is not None:
-                            on_token(token)
+                        visible = _visible_chunks(token, filter_state)
+                        if visible:
+                            chunks.append(visible)
+                            if on_token is not None:
+                                on_token(visible)
                     if event.get("done"):
                         break
         except (HTTPError, URLError, TimeoutError, OSError, ValueError) as exc:
@@ -79,6 +117,11 @@ class OllamaProvider:
                 "Ollama is running and the configured model is installed."
             ) from exc
 
+        remaining = _visible_chunks("", filter_state, final=True)
+        if remaining:
+            chunks.append(remaining)
+            if on_token is not None:
+                on_token(remaining)
         summary = "".join(chunks).strip()
         if not summary:
             raise OllamaProviderError(
