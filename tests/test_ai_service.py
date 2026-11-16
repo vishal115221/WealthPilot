@@ -146,3 +146,23 @@ def test_service_rejects_provider_cost_above_reservation_but_records_it(tmp_path
 def test_service_rejects_invalid_token_limit(tmp_path):
     with pytest.raises(ValueError, match="max_output_tokens"):
         AIResearchService(make_budget(tmp_path), max_output_tokens=0)
+
+
+
+def test_service_uses_streaming_provider_when_callback_is_supplied(tmp_path):
+    class StreamingProvider(FakeProvider):
+        def generate_stream(self, task, context, max_output_tokens, on_token):
+            self.calls.append((task, context, max_output_tokens))
+            on_token("partial ")
+            on_token("answer")
+            return self.result
+
+    budget = make_budget(tmp_path)
+    provider = StreamingProvider()
+    service = AIResearchService(budget, provider=provider, enabled=True)
+    received = []
+    result = service.analyze(
+        "EXPLAIN_SIGNAL", [signal()], 5, on_token=received.append
+    )
+    assert received == ["partial ", "answer"]
+    assert result.brief.summary.startswith("Signal is positive")
