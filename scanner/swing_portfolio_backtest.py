@@ -12,6 +12,16 @@ import pandas as pd
 from scanner.swing_backtest import evaluate_swing_strategy_history
 
 
+def _market_calendar_date(value) -> str:
+    """Return a calendar date in IST, preserving naive exchange-date labels."""
+    timestamp = pd.Timestamp(value)
+    if timestamp.tzinfo is None:
+        timestamp = timestamp.tz_localize("Asia/Kolkata")
+    else:
+        timestamp = timestamp.tz_convert("Asia/Kolkata")
+    return str(timestamp.date())
+
+
 def evaluate_swing_portfolio(
     histories: dict[str, pd.DataFrame],
     *,
@@ -248,8 +258,8 @@ def evaluate_swing_portfolio(
     }
     return {
         "symbols": sorted(frames),
-        "date_start": str(pd.Timestamp(all_dates[0]).tz_convert("Asia/Kolkata").date()),
-        "date_end": str(pd.Timestamp(all_dates[-1]).tz_convert("Asia/Kolkata").date()),
+        "date_start": _market_calendar_date(all_dates[0]),
+        "date_end": _market_calendar_date(all_dates[-1]),
         "summary": summary,
         "trades": trade_frame,
         "equity_curve": equity_frame,
