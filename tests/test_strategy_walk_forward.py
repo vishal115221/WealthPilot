@@ -76,6 +76,8 @@ def test_evaluation_window_resets_portfolio_and_excludes_boundary_trades(monkeyp
         assert window_result["eligible_trades"] == 1
         assert window_result["summary"]["trades"] == 1
         assert window_result["summary"]["initial_capital"] == 60000.0
+        assert window_result["summary"]["final_equity"] == 60300.0
+        assert window_result["summary"]["total_return_pct"] == 0.5
         assert window_result["date_start"] == str(start.date())
         assert window_result["portfolio_engine_valuation_start"] == str(start.date())
         assert window_result["portfolio_engine_valuation_end"] == str(end.date())
