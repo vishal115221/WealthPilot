@@ -17,6 +17,7 @@ def evaluate_pullback_swing_history(
     symbol: str = "SYMBOL",
     round_trip_cost_bps: float = 20.0,
     holding_sessions: int = 20,
+    entry_start=None,
 ) -> dict:
     """Backtest a trend-filtered 20-EMA pullback with 2R target and 1.5 ATR stop."""
     if not isinstance(prices, pd.DataFrame):
