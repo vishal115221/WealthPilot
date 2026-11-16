@@ -2420,7 +2420,7 @@ def render_ai_assistant():
             st.markdown(message["content"])
 
     question = st.chat_input(
-        "Ask about trading concepts, scanners, indicators or WealthPilot...",
+        "Message WealthPilot... Ask anything.",
         disabled=not enabled,
     )
     if question:
