@@ -1,7 +1,7 @@
 """Command-line entry point for a real-data swing baseline research run.
 
 Example:
-python -m scripts.run_historical_baseline --symbols RELIANCE.NS,TCS.NS,INFY.NS
+python -m scripts.run_historical_baseline --symbols RELIANCE,TCS,INFY --provider zerodha
 """
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--symbols", required=True,
-        help="Comma-separated Yahoo Finance tickers, e.g. RELIANCE.NS,TCS.NS,INFY.NS",
+        help="Comma-separated NSE trading symbols, e.g. RELIANCE,TCS,INFY.",
     )
     parser.add_argument(
         "--provider", choices=("zerodha", "yfinance"), default="zerodha",
