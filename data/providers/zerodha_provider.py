@@ -4,7 +4,7 @@ Read-only data access only: this module does not place, modify, or cancel orders
 """
 from __future__ import annotations
 
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time as datetime_time, timedelta
 import re
 import time
 from zoneinfo import ZoneInfo
@@ -43,7 +43,7 @@ def _as_ist_datetime(value: date | datetime, *, end: bool) -> datetime:
     if isinstance(value, datetime):
         parsed = value
     elif isinstance(value, date):
-        parsed = datetime.combine(value, time.max if end else time.min)
+        parsed = datetime.combine(value, datetime_time.max if end else datetime_time.min)
     else:
         raise TypeError("Historical date values must be date or datetime instances.")
     if parsed.tzinfo is None:
