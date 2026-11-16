@@ -2429,45 +2429,46 @@ def render_ai_assistant():
         with st.chat_message("user"):
             st.markdown(question)
         try:
-            budget = ProjectBudget(
-                monthly_budget_inr=settings.project_monthly_budget_inr,
-                category_budgets_inr={
-                    "AI": settings.ai_monthly_budget_inr,
-                    "MARKET_DATA": 1000,
-                    "HOSTING": 500,
-                    "MISC": 500,
-                },
-                db_path=PROJECT_BUDGET_DB_PATH,
-            )
-            service = AIResearchService(
-                budget,
-                provider=OllamaProvider(),
-                enabled=True,
-                max_output_tokens=600,
-            )
-            result = service.analyze(
-                "ANSWER_GENERAL_QUESTION",
-                [],
-                estimated_cost_inr=0,
-                market_context={
-                    "user_question": question,
-                    "conversation": history[:-1],
-                },
-            )
-            brief = result.brief
-            answer = brief.summary
-            if brief.risks:
-                answer += "\n\n**Risks / cautions**\n" + "\n".join(
-                    f"- {item}" for item in brief.risks
+            with st.spinner("Qwen3 4B is thinking...", show_time=True):
+                budget = ProjectBudget(
+                    monthly_budget_inr=settings.project_monthly_budget_inr,
+                    category_budgets_inr={
+                        "AI": settings.ai_monthly_budget_inr,
+                        "MARKET_DATA": 1000,
+                        "HOSTING": 500,
+                        "MISC": 500,
+                    },
+                    db_path=PROJECT_BUDGET_DB_PATH,
                 )
-            if brief.uncertainties:
-                answer += "\n\n**Uncertainties**\n" + "\n".join(
-                    f"- {item}" for item in brief.uncertainties
+                service = AIResearchService(
+                    budget,
+                    provider=OllamaProvider(),
+                    enabled=True,
+                    max_output_tokens=600,
                 )
-            answer += "\n\n*Research and education only — not a trade instruction.*"
-            history.append({"role": "assistant", "content": answer})
-            with st.chat_message("assistant"):
-                st.markdown(answer)
+                result = service.analyze(
+                    "ANSWER_GENERAL_QUESTION",
+                    [],
+                    estimated_cost_inr=0,
+                    market_context={
+                        "user_question": question,
+                        "conversation": history[:-1],
+                    },
+                )
+                brief = result.brief
+                answer = brief.summary
+                if brief.risks:
+                    answer += "\n\n**Risks / cautions**\n" + "\n".join(
+                        f"- {item}" for item in brief.risks
+                    )
+                if brief.uncertainties:
+                    answer += "\n\n**Uncertainties**\n" + "\n".join(
+                        f"- {item}" for item in brief.uncertainties
+                    )
+                answer += "\n\n*Research and education only — not a trade instruction.*"
+                history.append({"role": "assistant", "content": answer})
+                with st.chat_message("assistant"):
+                    st.markdown(answer)
         except Exception as exc:
             error_message = (
                 "I couldn't reach the local AI service or validate its response. "
