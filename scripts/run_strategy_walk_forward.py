@@ -14,6 +14,7 @@ import pandas as pd
 from data.providers.zerodha_provider import ZerodhaMarketDataProvider
 from scanner.historical_research_data import load_historical_research_dataset
 from scanner.pullback_swing_backtest import evaluate_pullback_swing_history
+from scanner.regime_strategy_analysis import analyse_strategy_performance_by_regime
 from scanner.swing_backtest import evaluate_swing_strategy_history
 from scanner.swing_portfolio_backtest import evaluate_swing_portfolio
 
@@ -110,9 +111,25 @@ def _evaluate_window(histories, benchmark, start, end, warmup_sessions, shared):
             evaluation_start=start_ts,
             **shared,
         )
+        portfolio_trades = result["trades"].copy()
+        if not portfolio_trades.empty:
+            # Use the realised return on allocated capital from the shared
+            # portfolio engine, not the unweighted single-symbol trade return.
+            portfolio_trades["net_return_pct"] = portfolio_trades["portfolio_return_pct"]
+        else:
+            portfolio_trades = pd.DataFrame(
+                columns=["signal_date", "net_return_pct", "exit_reason", "holding_sessions"]
+            )
+        regime_result = analyse_strategy_performance_by_regime(
+            market_history=bench,
+            strategy_trades={label: portfolio_trades},
+        )
         results[label] = {
             "summary": _json_summary(result),
             "eligible_trades": int(len(result["trades"])),
+            "regime_performance": regime_result["summary"].to_dict(orient="records"),
+            "regime_analysis_method": regime_result["classification_method"],
+            "regime_analysis_warning": regime_result["interpretation"],
             "date_start": _date_label(start_ts),
             "date_end": _date_label(end_ts),
             "portfolio_engine_valuation_start": result["date_start"],
