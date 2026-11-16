@@ -1,0 +1,158 @@
+"""Zerodha Kite Connect market-data provider.
+
+Read-only data access only: this module does not place, modify, or cancel orders.
+"""
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+from typing import Any
+
+import pandas as pd
+
+from brokers.zerodha.client import get_authenticated_client
+from data.normalizer import normalize_ohlcv
+
+
+KITE_INTERVALS = {
+    "1m": "minute",
+    "minute": "minute",
+    "3m": "3minute",
+    "3minute": "3minute",
+    "5m": "5minute",
+    "5minute": "5minute",
+    "10m": "10minute",
+    "10minute": "10minute",
+    "15m": "15minute",
+    "15minute": "15minute",
+    "30m": "30minute",
+    "30minute": "30minute",
+    "60m": "60minute",
+    "60minute": "60minute",
+    "1d": "day",
+    "day": "day",
+}
+
+
+def _exchange_symbol(symbol: str, exchange: str = "NSE") -> str:
+    value = str(symbol).strip().upper()
+    if not value:
+        raise ValueError("A trading symbol is required.")
+    if ":" in value:
+        supplied_exchange, trading_symbol = value.split(":", 1)
+        return f"{supplied_exchange}:{trading_symbol}"
+    if value.endswith(".NS"):
+        value = value[:-3]
+    return f"{exchange.upper()}:{value}"
+
+
+class ZerodhaMarketDataProvider:
+    """Read-only Kite Connect quotes, instruments and historical candles."""
+
+    name = "zerodha_kite"
+
+    def __init__(self, kite=None):
+        # Injection is supported for tests. Production uses the saved daily session.
+        self.kite = kite if kite is not None else get_authenticated_client()
+
+    def get_quote(self, symbols: list[str], *, exchange: str = "NSE") -> dict:
+        if not symbols:
+            raise ValueError("Provide at least one trading symbol.")
+        instruments = [_exchange_symbol(symbol, exchange) for symbol in symbols]
+        return self.kite.quote(instruments)
+
+    def get_ltp(self, symbols: list[str], *, exchange: str = "NSE") -> dict:
+        if not symbols:
+            raise ValueError("Provide at least one trading symbol.")
+        instruments = [_exchange_symbol(symbol, exchange) for symbol in symbols]
+        return self.kite.ltp(instruments)
+
+    def get_instruments(self, exchange: str | None = None) -> pd.DataFrame:
+        rows = self.kite.instruments(exchange) if exchange else self.kite.instruments()
+        frame = pd.DataFrame(rows)
+        if frame.empty:
+            raise ValueError("Zerodha returned an empty instrument master.")
+        return frame
+
+    def resolve_instrument_token(
+        self, symbol: str, *, exchange: str = "NSE"
+    ) -> int:
+        trading_symbol = _exchange_symbol(symbol, exchange).split(":", 1)[1]
+        instruments = self.get_instruments(exchange)
+        matches = instruments.loc[
+            instruments["tradingsymbol"].astype(str).str.upper() == trading_symbol
+        ]
+        if matches.empty:
+            raise LookupError(f"Instrument not found: {exchange.upper()}:{trading_symbol}")
+        if len(matches) > 1:
+            raise LookupError(
+                f"Multiple instruments match {exchange.upper()}:{trading_symbol}; "
+                "resolve the exact contract instead."
+            )
+        return int(matches.iloc[0]["instrument_token"])
+
+    def get_historical_candles(
+        self,
+        symbol: str,
+        *,
+        from_date: date | datetime,
+        to_date: date | datetime,
+        interval: str = "5m",
+        exchange: str = "NSE",
+        oi: bool = False,
+    ) -> pd.DataFrame:
+        """Fetch historical candles. Options OI is returned by Kite when available."""
+        if interval not in KITE_INTERVALS:
+            raise ValueError(
+                f"Unsupported Kite interval. Choose one of: {', '.join(KITE_INTERVALS)}"
+            )
+        if from_date > to_date:
+            raise ValueError("from_date must be on or before to_date.")
+        token = self.resolve_instrument_token(symbol, exchange=exchange)
+        rows = self.kite.historical_data(
+            instrument_token=token,
+            from_date=from_date,
+            to_date=to_date,
+            interval=KITE_INTERVALS[interval],
+            continuous=False,
+            oi=oi,
+        )
+        if not rows:
+            raise ValueError(f"No Zerodha historical candles returned for {symbol}.")
+        frame = pd.DataFrame(rows)
+        required = {"date", "open", "high", "low", "close", "volume"}
+        missing = required.difference(frame.columns)
+        if missing:
+            raise ValueError(f"Zerodha candles missing fields: {sorted(missing)}")
+        frame = frame.rename(
+            columns={
+                "date": "Date",
+                "open": "Open",
+                "high": "High",
+                "low": "Low",
+                "close": "Close",
+                "volume": "Volume",
+            }
+        ).set_index("Date")
+        return normalize_ohlcv(frame, symbol=symbol)
+
+    def get_recent_candles(
+        self,
+        symbol: str,
+        *,
+        lookback_days: int = 5,
+        interval: str = "5m",
+        exchange: str = "NSE",
+        oi: bool = False,
+    ) -> pd.DataFrame:
+        if isinstance(lookback_days, bool) or lookback_days < 1:
+            raise ValueError("lookback_days must be a positive integer.")
+        end = datetime.now().astimezone()
+        start = end - timedelta(days=lookback_days)
+        return self.get_historical_candles(
+            symbol,
+            from_date=start,
+            to_date=end,
+            interval=interval,
+            exchange=exchange,
+            oi=oi,
+        )
