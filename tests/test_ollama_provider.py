@@ -6,7 +6,7 @@ from ai_layer.ollama_provider import OllamaProvider, OllamaProviderError
 
 class FakeStreamResponse:
     def __init__(self, events):
-        self.lines = [json.dumps(event).encode("utf-8") + b"\\n" for event in events]
+        self.lines = [json.dumps(event).encode("utf-8") + b"\n" for event in events]
 
     def __enter__(self):
         return self
