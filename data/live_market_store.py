@@ -4,10 +4,29 @@ from __future__ import annotations
 import json
 import sqlite3
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 from pathlib import Path
 from typing import Iterable
 
 DEFAULT_DB_PATH = Path("data/wealthpilot.db")
+IST = ZoneInfo("Asia/Kolkata")
+
+
+def _to_ist(value, *, assume_timezone=timezone.utc):
+    """Return an ISO-8601 IST timestamp; retain None for missing values.
+
+    UTC storage fields are interpreted as UTC. Exchange timestamps without
+    timezone information are treated as IST because they originate at NSE.
+    """
+    if value is None:
+        return None
+    try:
+        parsed = value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
+    except (TypeError, ValueError):
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=assume_timezone)
+    return parsed.astimezone(IST).isoformat()
 
 
 def _connect(db_path=DEFAULT_DB_PATH):
@@ -158,7 +177,13 @@ def get_live_market_health(db_path=DEFAULT_DB_PATH):
         row = connection.execute(
             "SELECT * FROM live_market_stream_health WHERE id=1"
         ).fetchone()
-    return dict(row) if row else None
+    if not row:
+        return None
+    result = dict(row)
+    result["started_at_ist"] = _to_ist(result.get("started_at_utc"))
+    result["last_tick_at_ist"] = _to_ist(result.get("last_tick_at_utc"))
+    result["updated_at_ist"] = _to_ist(result.get("updated_at_utc"))
+    return result
 
 
 def get_recent_live_ticks(*, limit=20, instrument_token=None, db_path=DEFAULT_DB_PATH):
@@ -174,4 +199,11 @@ def get_recent_live_ticks(*, limit=20, instrument_token=None, db_path=DEFAULT_DB
     parameters.append(limit)
     with _connect(db_path) as connection:
         rows = connection.execute(query, parameters).fetchall()
-    return [dict(row) for row in reversed(rows)]
+    results = [dict(row) for row in reversed(rows)]
+    for result in results:
+        # Broker exchange timestamps without tzinfo represent exchange-local IST.
+        result["exchange_timestamp_ist"] = _to_ist(
+            result.get("exchange_timestamp"), assume_timezone=IST
+        )
+        result["received_at_ist"] = _to_ist(result.get("received_at_utc"))
+    return results
