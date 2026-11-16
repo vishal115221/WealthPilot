@@ -12,33 +12,54 @@ class OllamaProviderError(RuntimeError):
 
 
 def _visible_chunks(text, state, final=False):
-    """Strip Qwen reasoning blocks, including tags split across stream chunks."""
+    """Suppress Qwen reasoning, including unmatched or escaped closing tags."""
     output = []
     state["pending"] += text
     while state["pending"]:
-        marker = "</think>" if state["in_think"] else "<think>"
-        index = state["pending"].find(marker)
-        if index >= 0:
-            if not state["in_think"]:
-                visible = state["pending"][:index]
-                if visible:
-                    output.append(visible)
-                state["in_think"] = True
-            state["pending"] = state["pending"][index + len(marker):]
-            if state["in_think"] and marker == "</think>":
-                state["in_think"] = False
+        pending = state["pending"]
+        open_at = pending.find("<think>")
+        close_at = pending.find("</think>")
+        escaped_close_at = pending.find("\\</think>")
+        if close_at < 0 or (escaped_close_at >= 0 and escaped_close_at < close_at):
+            close_at = escaped_close_at
+            close_len = len("\\</think>")
+        else:
+            close_len = len("</think>")
+
+        if state["in_think"]:
+            if close_at < 0:
+                if final:
+                    state["pending"] = ""
+                else:
+                    state["pending"] = pending[-(len("</think>") - 1):]
+                break
+            state["pending"] = pending[close_at + close_len:]
+            state["in_think"] = False
             continue
+
+        if open_at >= 0 and (close_at < 0 or open_at < close_at):
+            visible = pending[:open_at]
+            if visible:
+                output.append(visible)
+            state["pending"] = pending[open_at + len("<think>"):]
+            state["in_think"] = True
+            continue
+
+        if close_at >= 0:
+            # Some Qwen/Ollama builds emit the reasoning text without the
+            # opening tag but retain the closing marker. Discard that prefix.
+            state["pending"] = pending[close_at + close_len:]
+            continue
+
         if final:
-            if not state["in_think"]:
-                output.append(state["pending"])
+            output.append(pending)
             state["pending"] = ""
             break
-        keep = len(marker) - 1
-        if len(state["pending"]) > keep:
-            safe = state["pending"][:-keep] if keep else state["pending"]
-            state["pending"] = state["pending"][-keep:] if keep else ""
-            if not state["in_think"]:
-                output.append(safe)
+
+        keep = len("<think>") - 1
+        if len(pending) > keep:
+            output.append(pending[:-keep])
+            state["pending"] = pending[-keep:]
         break
     return "".join(output)
 
@@ -100,8 +121,8 @@ class OllamaProvider:
                         continue
                     event = json.loads(line.decode("utf-8"))
                     message = event.get("message") or {}
-                    # Ollama may expose reasoning separately, or Qwen may emit
-                    # <think>...</think> inline. Never forward either to the UI.
+                    # Some Ollama versions return reasoning in a dedicated field.
+                    # Ignore it; only the filtered final content reaches the UI.
                     token = message.get("content", "")
                     if token:
                         visible = _visible_chunks(token, filter_state)
