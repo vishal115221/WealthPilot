@@ -19,6 +19,7 @@ def evaluate_swing_strategy_history(
     symbol: str = "SYMBOL",
     round_trip_cost_bps: float = 20.0,
     holding_sessions: int = 20,
+    entry_start=None,
 ) -> dict:
     """Backtest the current swing eligibility rules and ATR-based exits.
 
@@ -54,7 +55,12 @@ def evaluate_swing_strategy_history(
     skipped_overlap = 0
     next_available_index = 0
 
-    for signal_index in range(50, len(frame) - 1):
+    first_entry_index = (
+        int(frame.index.searchsorted(pd.Timestamp(entry_start), side="left"))
+        if entry_start is not None else 51
+    )
+    first_signal_index = max(50, first_entry_index - 1)
+    for signal_index in range(first_signal_index, len(frame) - 1):
         if signal_index < next_available_index:
             skipped_overlap += 1
             continue
