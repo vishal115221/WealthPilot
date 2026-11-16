@@ -45,7 +45,7 @@ def _window_evaluator(base_evaluator, start, end):
     start_ts, end_ts = pd.Timestamp(start), pd.Timestamp(end)
 
     def evaluate(prices, **kwargs):
-        result = base_evaluator(prices, **kwargs)
+        result = base_evaluator(prices, entry_start=start_ts, **kwargs)
         trades = result["trades"].copy()
         if not trades.empty:
             entry = pd.to_datetime(trades["entry_date"])
