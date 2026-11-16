@@ -27,7 +27,8 @@ def test_pullback_strategy_enters_after_completed_ema_reclaim(monkeypatch):
         result["ATR_14"] = 2.0
         result["RSI_14"] = 55.0
         result["MACD_HIST"] = 0.5
-        # Force a low-touch/reclaim on the first eligible signal candle only.
+        # Only the first eligible signal candle touches the EMA20.
+        result["Low"] = result["EMA_20"] + 0.1
         result.iloc[50, result.columns.get_loc("Low")] = result.iloc[50]["EMA_20"] - 0.1
         return result
 
