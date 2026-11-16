@@ -2429,32 +2429,35 @@ def render_ai_assistant():
         with st.chat_message("user"):
             st.markdown(question)
         try:
-            with st.spinner("Qwen3 4B is thinking...", show_time=True):
-                budget = ProjectBudget(
-                    monthly_budget_inr=settings.project_monthly_budget_inr,
-                    category_budgets_inr={
-                        "AI": settings.ai_monthly_budget_inr,
-                        "MARKET_DATA": 1000,
-                        "HOSTING": 500,
-                        "MISC": 500,
-                    },
-                    db_path=PROJECT_BUDGET_DB_PATH,
-                )
-                service = AIResearchService(
-                    budget,
-                    provider=OllamaProvider(),
-                    enabled=True,
-                    max_output_tokens=600,
-                )
-                result = service.analyze(
-                    "ANSWER_GENERAL_QUESTION",
-                    [],
-                    estimated_cost_inr=0,
-                    market_context={
-                        "user_question": question,
-                        "conversation": history[:-1],
-                    },
-                )
+            budget = ProjectBudget(
+                monthly_budget_inr=settings.project_monthly_budget_inr,
+                category_budgets_inr={
+                    "AI": settings.ai_monthly_budget_inr,
+                    "MARKET_DATA": 1000,
+                    "HOSTING": 500,
+                    "MISC": 500,
+                },
+                db_path=PROJECT_BUDGET_DB_PATH,
+            )
+            service = AIResearchService(
+                budget, provider=OllamaProvider(), enabled=True,
+                max_output_tokens=900,
+            )
+            with st.chat_message("assistant"):
+                response_area = st.empty()
+                streamed_parts = []
+
+                def show_token(token):
+                    streamed_parts.append(token)
+                    response_area.markdown("".join(streamed_parts) + " ▌")
+
+                with st.spinner("Qwen3 4B is thinking...", show_time=True):
+                    result = service.analyze(
+                        "ANSWER_GENERAL_QUESTION", [], estimated_cost_inr=0,
+                        market_context={"user_question": question},
+                        on_token=show_token,
+                    )
+
                 brief = result.brief
                 answer = brief.summary
                 if brief.risks:
@@ -2466,15 +2469,13 @@ def render_ai_assistant():
                         f"- {item}" for item in brief.uncertainties
                     )
                 answer += "\n\n*Research and education only — not a trade instruction.*"
-                history.append({"role": "assistant", "content": answer})
-                with st.chat_message("assistant"):
-                    st.markdown(answer)
+                response_area.markdown(answer)
+            history.append({"role": "assistant", "content": answer})
         except Exception as exc:
             error_message = (
-                "I couldn't reach the local AI service or validate its response. "
-                "If this dashboard is deployed in the cloud, localhost refers to "
-                "the cloud server rather than your laptop. Run WealthPilot locally "
-                "alongside Ollama, then try again. Technical detail: " + str(exc)
+                "The local assistant could not complete the response. Check that "
+                "Ollama is running and qwen3:4b is installed. Technical detail: "
+                + str(exc)
             )
             history.append({"role": "assistant", "content": error_message})
             with st.chat_message("assistant"):
