@@ -16,6 +16,8 @@ def create_market_stream(
     on_connect=None,
     on_close=None,
     on_error=None,
+    on_reconnect=None,
+    on_noreconnect=None,
     ticker_factory=None,
 ):
     """Create and configure a KiteTicker; caller controls its run lifecycle."""
@@ -40,6 +42,10 @@ def create_market_stream(
         ticker.on_close = lambda ws, code, reason: on_close(code, reason)
     if on_error is not None:
         ticker.on_error = lambda ws, code, reason: on_error(code, reason)
+    if on_reconnect is not None:
+        ticker.on_reconnect = lambda ws, attempt, delay: on_reconnect(attempt, delay)
+    if on_noreconnect is not None:
+        ticker.on_noreconnect = lambda ws: on_noreconnect()
 
     def subscribe(ws, response):
         ws.subscribe(instrument_tokens)
