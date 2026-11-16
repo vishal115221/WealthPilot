@@ -9,19 +9,27 @@ import argparse
 import json
 
 from data.providers.yfinance_provider import YFinanceProvider
+from data.providers.zerodha_provider import ZerodhaMarketDataProvider
 from scanner.historical_swing_research import run_historical_swing_baseline
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Run WealthPilot's current swing baseline on Yahoo Finance history."
+        description="Run WealthPilot's current swing baseline on historical market data."
     )
     parser.add_argument(
         "--symbols", required=True,
         help="Comma-separated Yahoo Finance tickers, e.g. RELIANCE.NS,TCS.NS,INFY.NS",
     )
-    parser.add_argument("--benchmark", default="^NSEI", help="Benchmark ticker (default: ^NSEI)")
-    parser.add_argument("--period", default="5y", help="Yahoo Finance period (default: 5y)")
+    parser.add_argument(
+        "--provider", choices=("zerodha", "yfinance"), default="zerodha",
+        help="Historical data provider (default: zerodha).",
+    )
+    parser.add_argument(
+        "--benchmark", default=None,
+        help="Benchmark symbol. Defaults to NIFTY 50 for Zerodha or ^NSEI for Yahoo.",
+    )
+    parser.add_argument("--period", default="5y", help="Historical lookback period (default: 5y)")
     parser.add_argument("--interval", default="1d", help="Candle interval (default: 1d)")
     parser.add_argument("--capital", type=float, default=60000.0)
     parser.add_argument("--cost-bps", type=float, default=20.0)
@@ -42,10 +50,12 @@ def main(argv=None) -> int:
     if not symbols:
         raise SystemExit("--symbols must contain at least one ticker.")
 
+    provider = ZerodhaMarketDataProvider() if args.provider == "zerodha" else YFinanceProvider()
+    benchmark = args.benchmark or ("NIFTY 50" if args.provider == "zerodha" else "^NSEI")
     result = run_historical_swing_baseline(
-        YFinanceProvider(),
+        provider,
         symbols,
-        benchmark_symbol=args.benchmark,
+        benchmark_symbol=benchmark,
         period=args.period,
         interval=args.interval,
         minimum_candles=args.minimum_candles,
