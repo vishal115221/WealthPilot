@@ -40,6 +40,15 @@ def _json_summary(result):
     return result["summary"]
 
 
+def _date_label(value):
+    timestamp = pd.Timestamp(value)
+    if timestamp.tzinfo is None:
+        timestamp = timestamp.tz_localize("Asia/Kolkata")
+    else:
+        timestamp = timestamp.tz_convert("Asia/Kolkata")
+    return str(timestamp.date())
+
+
 def _window_evaluator(base_evaluator, start, end):
     """Wrap an evaluator and retain only complete trades inside the window."""
     start_ts, end_ts = pd.Timestamp(start), pd.Timestamp(end)
@@ -104,8 +113,8 @@ def _evaluate_window(histories, benchmark, start, end, warmup_sessions, shared):
         results[label] = {
             "summary": _json_summary(result),
             "eligible_trades": int(len(result["trades"])),
-            "date_start": str(start_ts.date()),
-            "date_end": str(end_ts.date()),
+            "date_start": _date_label(start_ts),
+            "date_end": _date_label(end_ts),
             "portfolio_engine_valuation_start": result["date_start"],
             "portfolio_engine_valuation_end": result["date_end"],
             "note": "Prior candles are included for indicator warm-up; only in-window completed trades are counted.",
