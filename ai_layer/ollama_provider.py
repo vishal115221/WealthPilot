@@ -54,6 +54,7 @@ class OllamaProvider:
             "model": self.model,
             "messages": messages,
             "stream": False,
+            "think": False,
             "format": "json",
             "options": {"num_predict": max_output_tokens},
         }).encode("utf-8")
