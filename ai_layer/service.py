@@ -55,7 +55,7 @@ class AIResearchService:
         self.max_output_tokens = max_output_tokens
 
     def analyze(self, task: str, signals, estimated_cost_inr,
-                market_context=None) -> AIServiceResult:
+                market_context=None, on_token=None) -> AIServiceResult:
         normalized_task = validate_ai_task(task)
         if not self.enabled:
             raise AIServiceDisabledError(
@@ -69,11 +69,20 @@ class AIResearchService:
         context = build_research_context(signals, market_context)
         reservation_id = self.budget.reserve("AI", estimated_cost_inr)
         try:
-            provider_result = self.provider.generate(
-                task=normalized_task,
-                context=context,
-                max_output_tokens=self.max_output_tokens,
-            )
+            stream_method = getattr(self.provider, "generate_stream", None)
+            if on_token is not None and callable(stream_method):
+                provider_result = stream_method(
+                    task=normalized_task,
+                    context=context,
+                    max_output_tokens=self.max_output_tokens,
+                    on_token=on_token,
+                )
+            else:
+                provider_result = self.provider.generate(
+                    task=normalized_task,
+                    context=context,
+                    max_output_tokens=self.max_output_tokens,
+                )
         except Exception:
             # Adapters may raise only when they know the request was not billed.
             self.budget.release(reservation_id)
