@@ -31,8 +31,13 @@ def evaluate_swing_portfolio(
     risk_per_trade_pct: float = 0.5,
     max_positions: int = 3,
     benchmark: pd.DataFrame | None = None,
+    strategy_evaluator=None,
 ) -> dict:
-    """Simulate one shared long-only portfolio from multiple NSE histories."""
+    """Simulate one shared long-only portfolio from multiple NSE histories.
+
+    strategy_evaluator may supply a reviewed deterministic challenger using
+    the same portfolio sizing, cash, concurrency and valuation engine.
+    """
     if not isinstance(histories, dict) or not histories:
         raise ValueError("histories must contain at least one symbol and price frame.")
     if not math.isfinite(float(initial_capital)) or initial_capital <= 0:
@@ -53,7 +58,8 @@ def evaluate_swing_portfolio(
         if frame.index.has_duplicates:
             raise ValueError(f"{symbol} history contains duplicate dates.")
         frames[symbol] = frame
-        result = evaluate_swing_strategy_history(
+        evaluator = strategy_evaluator or evaluate_swing_strategy_history
+        result = evaluator(
             frame, symbol=symbol,
             round_trip_cost_bps=round_trip_cost_bps,
             holding_sessions=holding_sessions,
@@ -268,7 +274,7 @@ def evaluate_swing_portfolio(
             [{"setup_status": key, "count": value} for key, value in sorted(rejections.items())]
         ),
         "methodology": (
-            "Each symbol uses the existing completed-close swing signal and next-session-open entry. "
+            "Each symbol uses the configured deterministic strategy evaluator with completed-close signals and next-session-open entries. "
             "All symbols share one cash balance. Quantity is the lower of available-cash capacity "
             "and a 0.5% (configurable) initial-capital risk budget per trade. A global concurrent "
             "position limit is enforced. Exits follow the existing single-symbol stop/Target 2/time "
