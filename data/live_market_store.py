@@ -123,7 +123,14 @@ def _integer(value):
         return None
 
 
-def update_stream_status(status, *, error=None, db_path=DEFAULT_DB_PATH):
+def update_stream_status(
+    status, *, error=None, clear_error=False, db_path=DEFAULT_DB_PATH
+):
+    """Update stream state without erasing an earlier failure by accident.
+
+    Pass clear_error=True after a successful connection/recovery to clear the
+    previous error. A normal STOPPED/ DISCONNECTED transition preserves it.
+    """
     now = datetime.now(timezone.utc).isoformat()
     initialize_live_market_store(db_path)
     with _connect(db_path) as connection:
@@ -134,9 +141,15 @@ def update_stream_status(status, *, error=None, db_path=DEFAULT_DB_PATH):
             ) VALUES (1, ?, ?, ?, 0, ?)
             ON CONFLICT(id) DO UPDATE SET
                 status=excluded.status,
-                last_error=excluded.last_error,
+                last_error=CASE
+                    WHEN excluded.last_error IS NOT NULL THEN excluded.last_error
+                    WHEN ? THEN NULL
+                    ELSE live_market_stream_health.last_error
+                END,
                 updated_at_utc=excluded.updated_at_utc
-        """, (status, now, str(error) if error else None, now))
+        """, (
+            status, now, str(error) if error else None, now, int(clear_error)
+        ))
 
 
 def get_live_market_health(db_path=DEFAULT_DB_PATH):
