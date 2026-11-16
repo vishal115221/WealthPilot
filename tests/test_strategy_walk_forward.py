@@ -58,7 +58,7 @@ def test_evaluation_window_resets_portfolio_and_excludes_boundary_trades(monkeyp
 
     result = walk_forward._evaluate_window(
         {"AAA": history},
-        pd.DataFrame({"Close": [100.0] * 5}, index=dates),
+        history.copy(),
         start,
         end,
         2,
