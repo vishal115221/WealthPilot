@@ -112,3 +112,26 @@ def test_portfolio_backtest_includes_benchmark_return(monkeypatch):
 def test_portfolio_backtest_validates_risk_and_capital(kwargs, message):
     with pytest.raises(ValueError, match=message):
         module.evaluate_swing_portfolio({"AAA": _history()}, **kwargs)
+
+
+
+def test_portfolio_accepts_an_injected_deterministic_strategy(monkeypatch):
+    dates = _history().index
+    calls = []
+
+    def fake_candidate(prices, *, symbol, **kwargs):
+        calls.append((symbol, kwargs["round_trip_cost_bps"], kwargs["holding_sessions"]))
+        return {
+            "trades": pd.DataFrame([_trade(symbol, dates, net_return=5.0)]),
+            "rejection_counts": pd.DataFrame(),
+        }
+
+    result = module.evaluate_swing_portfolio(
+        {"AAA": _history()},
+        strategy_evaluator=fake_candidate,
+        round_trip_cost_bps=30,
+        holding_sessions=12,
+    )
+    assert calls == [("AAA", 30, 12)]
+    assert result["summary"]["trades"] == 1
+    assert result["summary"]["final_equity"] > result["summary"]["initial_capital"]
