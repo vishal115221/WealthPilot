@@ -49,3 +49,22 @@ def test_stream_health_tracks_tick_count_and_status(tmp_path):
     assert health["ticks_received"] == 1
     update_stream_status("STOPPED", db_path=db)
     assert get_live_market_health(db)["status"] == "STOPPED"
+
+
+
+def test_stream_health_preserves_error_when_stopped(tmp_path):
+    db = tmp_path / "market.db"
+    update_stream_status("ERROR", error="1006: peer dropped", db_path=db)
+    update_stream_status("STOPPED", db_path=db)
+    health = get_live_market_health(db)
+    assert health["status"] == "STOPPED"
+    assert health["last_error"] == "1006: peer dropped"
+
+
+def test_successful_reconnect_can_clear_previous_error(tmp_path):
+    db = tmp_path / "market.db"
+    update_stream_status("ERROR", error="1006: peer dropped", db_path=db)
+    update_stream_status("RUNNING", clear_error=True, db_path=db)
+    health = get_live_market_health(db)
+    assert health["status"] == "RUNNING"
+    assert health["last_error"] is None
