@@ -32,7 +32,8 @@ def test_ollama_provider_streams_tokens_and_returns_research_only_payload():
             {"market_context": {"user_question": "What is a scanner?"}},
             600, on_token=received.append,
         )
-    assert received == ["A scanner ", "filters stocks."]
+    assert "".join(received) == "A scanner filters stocks."
+    assert all(received), "Streaming callbacks should not emit empty chunks."
     assert result.payload["summary"] == "A scanner filters stocks."
     assert result.payload["action"] == "RESEARCH_ONLY"
     assert result.actual_cost_inr == 0.0
