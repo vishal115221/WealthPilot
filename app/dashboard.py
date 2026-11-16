@@ -227,6 +227,24 @@ div[data-baseweb="notification"] svg {
     color: #aab9ca !important;
 }
 
+/* Streamlit chat composer uses its own test id and is not covered by
+   the standard text-input selectors below. Keep typed text and placeholder visible. */
+[data-testid="stChatInput"] textarea,
+[data-testid="stChatInput"] textarea:focus,
+[data-testid="stChatInput"] textarea::placeholder {
+    color: #edf3fa !important;
+    -webkit-text-fill-color: #edf3fa !important;
+    caret-color: #45d6a0 !important;
+    opacity: 1 !important;
+}
+[data-testid="stChatInput"] > div,
+[data-testid="stChatInput"] div[data-baseweb="textarea"] {
+    background-color: #1b2939 !important;
+    border-color: #40546b !important;
+}
+[data-testid="stChatInput"] button {
+    color: #edf3fa !important;
+}
 /* Explicitly style the actual textarea/input element, not only its wrapper. */
 [data-testid="stTextArea"] textarea,
 div[data-baseweb="textarea"] textarea,
@@ -2451,10 +2469,15 @@ def render_ai_assistant():
             with st.chat_message("assistant"):
                 st.markdown(answer)
         except Exception as exc:
-            st.error(
-                "The local assistant could not answer. Check that Ollama is "
-                "running and qwen3:4b is installed. Details: " + str(exc)
+            error_message = (
+                "I couldn't reach the local AI service or validate its response. "
+                "If this dashboard is deployed in the cloud, localhost refers to "
+                "the cloud server rather than your laptop. Run WealthPilot locally "
+                "alongside Ollama, then try again. Technical detail: " + str(exc)
             )
+            history.append({"role": "assistant", "content": error_message})
+            with st.chat_message("assistant"):
+                st.error(error_message)
     st.caption(
         "Privacy: questions are sent only to the Ollama service on this computer. "
         "No broker orders, portfolio records or account credentials are provided."
