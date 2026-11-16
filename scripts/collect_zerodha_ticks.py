@@ -46,7 +46,7 @@ def collect_ticks(symbols, *, exchange="NSE", db_path=DEFAULT_DB_PATH):
 
     def on_connect(response):
         logging.info("Connected to Zerodha market stream: %s", response)
-        update_stream_status("RUNNING", db_path=db_path)
+        update_stream_status("RUNNING", clear_error=True, db_path=db_path)
 
     def on_close(code, reason):
         logging.warning("Market stream closed: %s %s", code, reason)
@@ -63,13 +63,28 @@ def collect_ticks(symbols, *, exchange="NSE", db_path=DEFAULT_DB_PATH):
         on_close=on_close,
         on_error=on_error,
     )
-    update_stream_status("CONNECTING", db_path=db_path)
-    logging.info("Collecting ticks for %s. Press Ctrl+C to stop.", ", ".join(sorted(requested)))
+    # KiteTicker supports automatic reconnects. Keep the stream alive across
+    # transient peer/network drops and re-subscribe through its on_connect hook.
+    ticker.auto_reconnect = True
+    ticker.reconnect_max_tries = 50
+    ticker.reconnect_max_delay = 60
+
+    update_stream_status("CONNECTING", clear_error=True, db_path=db_path)
+    logging.info(
+        "Collecting ticks for %s (automatic reconnect enabled; max 50 attempts). "
+        "Press Ctrl+C to stop.",
+        ", ".join(sorted(requested)),
+    )
     try:
         ticker.connect()
     except KeyboardInterrupt:
         logging.info("Collector stopped by user.")
+    except Exception as exc:
+        logging.exception("Collector terminated unexpectedly.")
+        update_stream_status("ERROR", error=str(exc), db_path=db_path)
+        raise
     finally:
+        # Preserve the last disconnect/error reason for post-run diagnostics.
         update_stream_status("STOPPED", db_path=db_path)
 
 
