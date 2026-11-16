@@ -98,6 +98,7 @@ def _evaluate_window(histories, benchmark, start, end, warmup_sessions, shared):
             sliced,
             benchmark=bench,
             strategy_evaluator=wrapped,
+            evaluation_start=start_ts,
             **shared,
         )
         results[label] = {
@@ -106,6 +107,7 @@ def _evaluate_window(histories, benchmark, start, end, warmup_sessions, shared):
             "date_start": str(start_ts.date()),
             "date_end": str(end_ts.date()),
             "portfolio_engine_valuation_start": result["date_start"],
+            "portfolio_engine_valuation_end": result["date_end"],
             "note": "Prior candles are included for indicator warm-up; only in-window completed trades are counted.",
         }
     return results
