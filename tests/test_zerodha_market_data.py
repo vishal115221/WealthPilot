@@ -13,8 +13,11 @@ from brokers.zerodha.market_stream import create_market_stream
 class FakeKite:
     def __init__(self):
         self.historical_args = None
+        self.historical_calls = []
+        self.instrument_calls = 0
 
     def instruments(self, exchange=None):
+        self.instrument_calls += 1
         return [{
             "instrument_token": 12345,
             "tradingsymbol": "RELIANCE",
@@ -29,6 +32,7 @@ class FakeKite:
 
     def historical_data(self, **kwargs):
         self.historical_args = kwargs
+        self.historical_calls.append(kwargs)
         return [{
             "date": datetime(2026, 11, 16, 9, 15, tzinfo=timezone.utc),
             "open": 100.0,
@@ -119,3 +123,27 @@ def test_stream_subscribes_full_mode_and_forwards_ticks():
     assert ticker.reconnect is True
     assert ticker.reconnect_max_tries == 50
     assert ticker.reconnect_max_delay == 60
+
+
+
+def test_zerodha_provider_supports_period_and_chunks_daily_history():
+    kite = FakeKite()
+    provider = ZerodhaMarketDataProvider(kite)
+    result = provider.get_historical_candles(
+        "RELIANCE",
+        period="5y",
+        interval="1d",
+    )
+    assert not result.empty
+    assert len(kite.historical_calls) == 2
+    assert all(call["interval"] == "day" for call in kite.historical_calls)
+    assert kite.historical_calls[0]["from_date"].tzinfo is not None
+    assert str(kite.historical_calls[0]["from_date"].tzinfo) == "Asia/Kolkata"
+
+
+def test_zerodha_provider_caches_instrument_master():
+    kite = FakeKite()
+    provider = ZerodhaMarketDataProvider(kite)
+    assert provider.resolve_instrument_token("RELIANCE") == 12345
+    assert provider.resolve_instrument_token("RELIANCE.NS") == 12345
+    assert kite.instrument_calls == 1
