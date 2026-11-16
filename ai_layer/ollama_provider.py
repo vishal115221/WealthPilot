@@ -11,6 +11,28 @@ class OllamaProviderError(RuntimeError):
     """Raised when the local Ollama service cannot complete a request."""
 
 
+SYSTEM_PROMPT = (
+    "You are the friendly, capable conversational assistant inside WealthPilot. "
+    "Talk naturally, like a helpful ChatGPT-style assistant—not like a rigid "
+    "trading bot or compliance notice. First understand what the person is "
+    "actually asking, then answer that request directly. Handle greetings, "
+    "small talk, follow-up questions, general knowledge, explanations and "
+    "trading research as normal conversation. For a greeting, greet back warmly; "
+    "do not turn it into a market disclaimer. Match the user's language and "
+    "tone, including natural Hindi or Hinglish when they use it. Be concise for "
+    "simple questions and detailed only when the question needs detail. Do not "
+    "announce what 'the user wants', repeat the question unnecessarily, or add "
+    "generic introductions and disclaimers. Mention risks, uncertainty or data "
+    "limitations only when they are relevant to the question. Never invent "
+    "current prices, news, portfolio values or scanner results; if the person "
+    "asks for current information that is not in the supplied context, say "
+    "briefly and plainly that it is not available. You can explain and analyse "
+    "research, but you cannot place or approve orders, change risk limits, or "
+    "enable live trading. Never expose private reasoning or scratchpad; return "
+    "only the natural, user-facing answer."
+)
+
+
 def _visible_chunks(text, state, final=False):
     """Suppress Qwen reasoning, including unmatched or escaped closing tags."""
     output = []
@@ -80,27 +102,27 @@ class OllamaProvider:
     def generate_stream(self, task, context, max_output_tokens, on_token=None):
         question = str(
             context.get("market_context", {}).get("user_question", "")
-        ).strip() or "Explain the requested WealthPilot research topic."
+        ).strip() or "Can you help me understand this WealthPilot research context?"
         prompt = (
-            "You are WealthPilot's educational trading research assistant. "
-            "Answer this question clearly, accurately and in plain text: "
+            "Please respond to the following message naturally and directly. "
+            "Use the conversation language and tone. Do not force a trading "
+            "interpretation if the message is casual or about another topic.\n\n"
             + question[:2500]
-            + "\n\nDo not use JSON or markdown code fences. Explain important "
-            "risks and uncertainty where relevant. Do not claim access to current "
-            "prices, news, portfolio data or scanner results unless supplied. "
-            "You cannot place or approve orders, change risk limits, enable live "
-            "trading, or provide instructions to execute a trade."
+            + "\n\nWealthPilot context (if any): "
+            + json.dumps(
+                {
+                    key: value for key, value in context.get(
+                        "market_context", {}
+                    ).items() if key != "user_question"
+                },
+                ensure_ascii=False,
+                default=str,
+            )[:5000]
         )
         body = json.dumps({
             "model": self.model,
             "messages": [
-                {"role": "system", "content": (
-                    "You are WealthPilot's concise educational research assistant. "
-                    "Return only the user-facing answer; never expose analysis, "
-                    "scratchpad or private reasoning. If current market data is "
-                    "not included, say it is unavailable and do not invent it. "
-                    "You have no trading or account-control capabilities."
-                )},
+                {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": prompt},
             ],
             "stream": True,
@@ -123,8 +145,7 @@ class OllamaProvider:
                         continue
                     event = json.loads(line.decode("utf-8"))
                     message = event.get("message") or {}
-                    # Ollama/Qwen may send private reasoning in a separate field.
-                    # Never forward that field to the dashboard.
+                    # Never forward a separate private-thinking field.
                     token = message.get("content", "")
                     if token:
                         visible = _visible_chunks(token, filter_state)
