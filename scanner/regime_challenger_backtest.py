@@ -31,7 +31,11 @@ def _validate(prices: pd.DataFrame, holding_sessions: int, round_trip_cost_bps: 
     frame = frame.dropna(subset=["Open", "High", "Low", "Close"])
     if (frame[["Open", "High", "Low", "Close"]] <= 0).any().any():
         raise ValueError("OHLC prices must be positive.")
-    return add_indicators(frame)
+    data = add_indicators(frame)
+    rolling_mean = data["Close"].rolling(20).mean()
+    rolling_std = data["Close"].rolling(20).std(ddof=0)
+    data["BB_LOWER"] = rolling_mean - 2.0 * rolling_std
+    return data
 
 
 def _regime_for(market_regimes, date):
