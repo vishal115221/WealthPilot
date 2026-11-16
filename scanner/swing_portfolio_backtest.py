@@ -32,6 +32,7 @@ def evaluate_swing_portfolio(
     max_positions: int = 3,
     benchmark: pd.DataFrame | None = None,
     strategy_evaluator=None,
+    evaluation_start=None,
 ) -> dict:
     """Simulate one shared long-only portfolio from multiple NSE histories.
 
@@ -86,6 +87,24 @@ def evaluate_swing_portfolio(
         raise ValueError("No usable historical price frames were supplied.")
     candidates.sort(key=lambda item: (pd.Timestamp(item["entry_date"]), item["symbol"]))
     all_dates = sorted(set().union(*(set(frame.index) for frame in frames.values())))
+    if evaluation_start is not None:
+        start_timestamp = pd.Timestamp(evaluation_start)
+        simulation_dates = [day for day in all_dates if pd.Timestamp(day) >= start_timestamp]
+        if not simulation_dates:
+            raise ValueError("evaluation_start is after the available historical data.")
+        # Do not permit a position whose entry predates the evaluation window.
+        candidates = [
+            item for item in candidates
+            if pd.Timestamp(item["entry_date"]) >= start_timestamp
+            and pd.Timestamp(item["exit_date"]) >= start_timestamp
+        ]
+        entries_by_date = {}
+        exits_by_date = {}
+        for candidate in candidates:
+            entries_by_date.setdefault(pd.Timestamp(candidate["entry_date"]), []).append(candidate)
+            exits_by_date.setdefault(pd.Timestamp(candidate["exit_date"]), []).append(candidate)
+    else:
+        simulation_dates = all_dates
     cash = float(initial_capital)
     open_positions = {}
     completed = []
@@ -101,7 +120,7 @@ def evaluate_swing_portfolio(
         entries_by_date.setdefault(pd.Timestamp(candidate["entry_date"]), []).append(candidate)
         exits_by_date.setdefault(pd.Timestamp(candidate["exit_date"]), []).append(candidate)
 
-    for day in all_dates:
+    for day in simulation_dates:
         timestamp = pd.Timestamp(day)
         # Process exits first so capital released today can fund today's entries.
         for candidate in exits_by_date.get(timestamp, []):
@@ -164,7 +183,7 @@ def evaluate_swing_portfolio(
 
     # Close any remaining positions at the final available close, applying the
     # same round-trip cost assumption rather than silently dropping exposure.
-    final_day = pd.Timestamp(all_dates[-1])
+    final_day = pd.Timestamp(simulation_dates[-1])
     for symbol, position in list(open_positions.items()):
         frame = frames[symbol]
         last_close = float(frame.loc[frame.index <= final_day, "Close"].iloc[-1])
@@ -197,7 +216,7 @@ def evaluate_swing_portfolio(
         drawdown = (equity_frame["equity"] / peaks - 1.0) * 100.0
         max_drawdown = float(drawdown.min())
         final_equity = float(equity_frame["equity"].iloc[-1])
-        elapsed_days = max(1, (pd.Timestamp(all_dates[-1]) - pd.Timestamp(all_dates[0])).days)
+        elapsed_days = max(1, (pd.Timestamp(simulation_dates[-1]) - pd.Timestamp(simulation_dates[0])).days)
         cagr = ((final_equity / initial_capital) ** (365.25 / elapsed_days) - 1) * 100 if final_equity > 0 else -100.0
     else:
         max_drawdown, final_equity, cagr = 0.0, initial_capital, 0.0
@@ -213,7 +232,7 @@ def evaluate_swing_portfolio(
         benchmark_close = pd.to_numeric(
             benchmark_frame["Close"], errors="coerce"
         ).dropna()
-        portfolio_start = pd.Timestamp(all_dates[0])
+        portfolio_start = pd.Timestamp(simulation_dates[0])
         portfolio_end = pd.Timestamp(all_dates[-1])
         benchmark_close = benchmark_close.loc[
             (benchmark_close.index >= portfolio_start)
@@ -243,7 +262,7 @@ def evaluate_swing_portfolio(
 
     benchmark_cagr = None
     if benchmark_return is not None:
-        benchmark_elapsed_days = max(1, (pd.Timestamp(all_dates[-1]) - pd.Timestamp(all_dates[0])).days)
+        benchmark_elapsed_days = max(1, (pd.Timestamp(simulation_dates[-1]) - pd.Timestamp(simulation_dates[0])).days)
         benchmark_growth = 1.0 + benchmark_return / 100.0
         benchmark_cagr = (
             (benchmark_growth ** (365.25 / benchmark_elapsed_days) - 1.0) * 100.0
@@ -275,8 +294,8 @@ def evaluate_swing_portfolio(
     }
     return {
         "symbols": sorted(frames),
-        "date_start": _market_calendar_date(all_dates[0]),
-        "date_end": _market_calendar_date(all_dates[-1]),
+        "date_start": _market_calendar_date(simulation_dates[0]),
+        "date_end": _market_calendar_date(simulation_dates[-1]),
         "summary": summary,
         "trades": trade_frame,
         "equity_curve": equity_frame,
