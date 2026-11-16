@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta
 import re
+import time
 from zoneinfo import ZoneInfo
 from typing import Any
 
@@ -71,6 +72,7 @@ class ZerodhaMarketDataProvider:
         # Injection is supported for tests. Production uses the saved daily session.
         self.kite = kite if kite is not None else get_authenticated_client()
         self._instrument_cache: dict[str | None, pd.DataFrame] = {}
+        self._last_historical_call_at = 0.0
 
     def get_quote(self, symbols: list[str], *, exchange: str = "NSE") -> dict:
         if not symbols:
@@ -168,6 +170,9 @@ class ZerodhaMarketDataProvider:
         chunk_start = from_date
         while chunk_start <= to_date:
             chunk_end = min(chunk_start + timedelta(days=max_chunk_days), to_date)
+            elapsed = time.monotonic() - self._last_historical_call_at
+            if self._last_historical_call_at and elapsed < 0.35:
+                time.sleep(0.35 - elapsed)
             rows = self.kite.historical_data(
                 instrument_token=token,
                 from_date=chunk_start,
@@ -176,9 +181,14 @@ class ZerodhaMarketDataProvider:
                 continuous=False,
                 oi=oi,
             )
+            self._last_historical_call_at = time.monotonic()
             if rows:
                 chunks.extend(rows)
-            chunk_start = chunk_end + timedelta(seconds=1)
+            if chunk_end >= to_date:
+                break
+            # Keep the boundary candle in both chunks; normalization deduplicates
+            # it safely and avoids gaps at the edge of an inclusive API range.
+            chunk_start = chunk_end
         if not chunks:
             raise ValueError(f"No Zerodha historical candles returned for {symbol}.")
         frame = pd.DataFrame(chunks)
