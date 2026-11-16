@@ -95,15 +95,17 @@ class OllamaProvider:
             "model": self.model,
             "messages": [
                 {"role": "system", "content": (
-                    "You are an educational research assistant. You have no "
-                    "trading or account-control capabilities. Never invent "
-                    "live market data or claim to have inspected unavailable data."
+                    "You are WealthPilot's concise educational research assistant. "
+                    "Return only the user-facing answer; never expose analysis, "
+                    "scratchpad or private reasoning. If current market data is "
+                    "not included, say it is unavailable and do not invent it. "
+                    "You have no trading or account-control capabilities."
                 )},
                 {"role": "user", "content": prompt},
             ],
             "stream": True,
             "think": False,
-            "options": {"num_predict": max(800, max_output_tokens)},
+            "options": {"num_predict": max(1600, max_output_tokens)},
         }).encode("utf-8")
         request = Request(
             f"{self.base_url}/api/chat", data=body,
@@ -121,8 +123,8 @@ class OllamaProvider:
                         continue
                     event = json.loads(line.decode("utf-8"))
                     message = event.get("message") or {}
-                    # Some Ollama versions return reasoning in a dedicated field.
-                    # Ignore it; only the filtered final content reaches the UI.
+                    # Ollama/Qwen may send private reasoning in a separate field.
+                    # Never forward that field to the dashboard.
                     token = message.get("content", "")
                     if token:
                         visible = _visible_chunks(token, filter_state)
