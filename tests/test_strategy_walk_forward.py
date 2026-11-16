@@ -81,3 +81,6 @@ def test_evaluation_window_resets_portfolio_and_excludes_boundary_trades(monkeyp
         assert window_result["date_start"] == str(start.date())
         assert window_result["portfolio_engine_valuation_start"] == str(start.date())
         assert window_result["portfolio_engine_valuation_end"] == str(end.date())
+        assert window_result["regime_performance"]
+        assert window_result["regime_performance"][0]["market_regime"] == "NO_TRADE"
+        assert window_result["regime_analysis_warning"]
