@@ -80,9 +80,20 @@ def test_stream_subscribes_full_mode_and_forwards_ticks():
     class FakeTicker:
         MODE_FULL = "full"
 
-        def __init__(self, api_key, access_token):
+        def __init__(
+            self,
+            api_key,
+            access_token,
+            *,
+            reconnect=True,
+            reconnect_max_tries=50,
+            reconnect_max_delay=60,
+        ):
             self.api_key = api_key
             self.access_token = access_token
+            self.reconnect = reconnect
+            self.reconnect_max_tries = reconnect_max_tries
+            self.reconnect_max_delay = reconnect_max_delay
 
         def subscribe(self, tokens):
             self.tokens = tokens
@@ -105,3 +116,6 @@ def test_stream_subscribes_full_mode_and_forwards_ticks():
     ticker.on_connect(ticker, {})
     assert ticker.tokens == [12345]
     assert ticker.mode == "full"
+    assert ticker.reconnect is True
+    assert ticker.reconnect_max_tries == 50
+    assert ticker.reconnect_max_delay == 60
