@@ -248,8 +248,8 @@ def evaluate_swing_portfolio(
     }
     return {
         "symbols": sorted(frames),
-        "date_start": str(pd.Timestamp(all_dates[0]).date()),
-        "date_end": str(pd.Timestamp(all_dates[-1]).date()),
+        "date_start": str(pd.Timestamp(all_dates[0]).tz_convert("Asia/Kolkata").date()),
+        "date_end": str(pd.Timestamp(all_dates[-1]).tz_convert("Asia/Kolkata").date()),
         "summary": summary,
         "trades": trade_frame,
         "equity_curve": equity_frame,
