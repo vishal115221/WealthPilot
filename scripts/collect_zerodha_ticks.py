@@ -56,18 +56,34 @@ def collect_ticks(symbols, *, exchange="NSE", db_path=DEFAULT_DB_PATH):
         logging.error("Market stream error: %s %s", code, reason)
         update_stream_status("ERROR", error=f"{code}: {reason}", db_path=db_path)
 
+    def on_reconnect(attempt, delay):
+        logging.warning(
+            "Zerodha reconnect attempt %s; next retry delay=%s seconds",
+            attempt,
+            delay,
+        )
+        update_stream_status(
+            "RECONNECTING",
+            error=f"Reconnect attempt {attempt}; retry delay {delay}s",
+            db_path=db_path,
+        )
+
+    def on_noreconnect():
+        message = "Zerodha automatic reconnect exhausted all retry attempts."
+        logging.error(message)
+        update_stream_status("ERROR", error=message, db_path=db_path)
+
     ticker = create_market_stream(
         tokens,
         on_ticks=on_ticks,
         on_connect=on_connect,
         on_close=on_close,
         on_error=on_error,
+        on_reconnect=on_reconnect,
+        on_noreconnect=on_noreconnect,
     )
-    # KiteTicker supports automatic reconnects. Keep the stream alive across
-    # transient peer/network drops and re-subscribe through its on_connect hook.
-    ticker.auto_reconnect = True
-    ticker.reconnect_max_tries = 50
-    ticker.reconnect_max_delay = 60
+    # Configure the KiteTicker reconnect loop using its supported method.
+    ticker.enable_reconnect(reconnect=True, interval=5, retries=50)
 
     update_stream_status("CONNECTING", clear_error=True, db_path=db_path)
     logging.info(
