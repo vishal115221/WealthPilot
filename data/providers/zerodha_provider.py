@@ -70,6 +70,7 @@ class ZerodhaMarketDataProvider:
     def __init__(self, kite=None):
         # Injection is supported for tests. Production uses the saved daily session.
         self.kite = kite if kite is not None else get_authenticated_client()
+        self._instrument_cache: dict[str | None, pd.DataFrame] = {}
 
     def get_quote(self, symbols: list[str], *, exchange: str = "NSE") -> dict:
         if not symbols:
@@ -84,11 +85,13 @@ class ZerodhaMarketDataProvider:
         return self.kite.ltp(instruments)
 
     def get_instruments(self, exchange: str | None = None) -> pd.DataFrame:
-        rows = self.kite.instruments(exchange) if exchange else self.kite.instruments()
-        frame = pd.DataFrame(rows)
-        if frame.empty:
-            raise ValueError("Zerodha returned an empty instrument master.")
-        return frame
+        if exchange not in self._instrument_cache:
+            rows = self.kite.instruments(exchange) if exchange else self.kite.instruments()
+            frame = pd.DataFrame(rows)
+            if frame.empty:
+                raise ValueError("Zerodha returned an empty instrument master.")
+            self._instrument_cache[exchange] = frame
+        return self._instrument_cache[exchange].copy()
 
     def resolve_instrument_token(
         self, symbol: str, *, exchange: str = "NSE"
@@ -150,17 +153,35 @@ class ZerodhaMarketDataProvider:
         if from_date > to_date:
             raise ValueError("from_date must be on or before to_date.")
         token = self.resolve_instrument_token(symbol, exchange=exchange)
-        rows = self.kite.historical_data(
-            instrument_token=token,
-            from_date=from_date,
-            to_date=to_date,
-            interval=KITE_INTERVALS[interval],
-            continuous=False,
-            oi=oi,
-        )
-        if not rows:
+        kite_interval = KITE_INTERVALS[interval]
+        max_chunk_days = {
+            "minute": 25,
+            "3minute": 80,
+            "5minute": 80,
+            "10minute": 80,
+            "15minute": 170,
+            "30minute": 170,
+            "60minute": 350,
+            "day": 1800,
+        }[kite_interval]
+        chunks = []
+        chunk_start = from_date
+        while chunk_start <= to_date:
+            chunk_end = min(chunk_start + timedelta(days=max_chunk_days), to_date)
+            rows = self.kite.historical_data(
+                instrument_token=token,
+                from_date=chunk_start,
+                to_date=chunk_end,
+                interval=kite_interval,
+                continuous=False,
+                oi=oi,
+            )
+            if rows:
+                chunks.extend(rows)
+            chunk_start = chunk_end + timedelta(seconds=1)
+        if not chunks:
             raise ValueError(f"No Zerodha historical candles returned for {symbol}.")
-        frame = pd.DataFrame(rows)
+        frame = pd.DataFrame(chunks)
         required = {"date", "open", "high", "low", "close", "volume"}
         missing = required.difference(frame.columns)
         if missing:
