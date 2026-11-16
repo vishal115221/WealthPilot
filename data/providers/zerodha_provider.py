@@ -4,13 +4,18 @@ Read-only data access only: this module does not place, modify, or cancel orders
 """
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
+import re
+from zoneinfo import ZoneInfo
 from typing import Any
 
 import pandas as pd
 
 from brokers.zerodha.client import get_authenticated_client
 from data.normalizer import normalize_ohlcv
+
+
+IST = ZoneInfo("Asia/Kolkata")
 
 
 KITE_INTERVALS = {
@@ -31,6 +36,18 @@ KITE_INTERVALS = {
     "1d": "day",
     "day": "day",
 }
+
+
+def _as_ist_datetime(value: date | datetime, *, end: bool) -> datetime:
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, date):
+        parsed = datetime.combine(value, time.max if end else time.min)
+    else:
+        raise TypeError("Historical date values must be date or datetime instances.")
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=IST)
+    return parsed.astimezone(IST)
 
 
 def _exchange_symbol(symbol: str, exchange: str = "NSE") -> str:
@@ -94,17 +111,42 @@ class ZerodhaMarketDataProvider:
         self,
         symbol: str,
         *,
-        from_date: date | datetime,
-        to_date: date | datetime,
+        from_date: date | datetime | None = None,
+        to_date: date | datetime | None = None,
+        period: str | None = None,
         interval: str = "5m",
         exchange: str = "NSE",
         oi: bool = False,
     ) -> pd.DataFrame:
-        """Fetch historical candles. Options OI is returned by Kite when available."""
+        """Fetch historical candles using explicit dates or a period such as 5y.
+
+        Period support makes this provider compatible with Strategy Lab's
+        provider interface. Kite timestamps are exchange-local (Asia/Kolkata).
+        """
         if interval not in KITE_INTERVALS:
             raise ValueError(
                 f"Unsupported Kite interval. Choose one of: {', '.join(KITE_INTERVALS)}"
             )
+        if (from_date is None) != (to_date is None):
+            raise ValueError("Provide both from_date and to_date, or neither.")
+        if from_date is None:
+            if not period or not isinstance(period, str):
+                raise ValueError("Provide explicit dates or a period such as '5y'.")
+            match = re.fullmatch(r"\s*(\d+)\s*(d|mo|y)\s*", period.lower())
+            if not match or int(match.group(1)) < 1:
+                raise ValueError("Unsupported period. Use a positive number followed by d, mo or y.")
+            amount, unit = int(match.group(1)), match.group(2)
+            end_dt = datetime.now(IST)
+            if unit == "d":
+                start_dt = end_dt - timedelta(days=amount)
+            elif unit == "mo":
+                start_dt = end_dt - timedelta(days=30 * amount)
+            else:
+                start_dt = end_dt - timedelta(days=365 * amount)
+            from_date, to_date = start_dt, end_dt
+        else:
+            from_date = _as_ist_datetime(from_date, end=False)
+            to_date = _as_ist_datetime(to_date, end=True)
         if from_date > to_date:
             raise ValueError("from_date must be on or before to_date.")
         token = self.resolve_instrument_token(symbol, exchange=exchange)
