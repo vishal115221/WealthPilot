@@ -1280,7 +1280,11 @@ def render_markets():
                                             "risk_override_authority": False,
                                         },
                                     )
-                                st.session_state["wp_market_wide_ai_report_text"] = report.brief.summary
+                                st.session_state["wp_market_wide_ai_report"] = {
+                                    "summary": report.brief.summary,
+                                    "risks": list(report.brief.risks),
+                                    "uncertainties": list(report.brief.uncertainties),
+                                }
                                 st.session_state["wp_market_wide_ai_report_provider"] = (
                                     "Gemini with local Ollama fallback"
                                     if vision_report_consent else "Local Ollama"
@@ -1288,10 +1292,18 @@ def render_markets():
                             except Exception as exc:
                                 st.error(f"Could not generate opportunity report: {exc}")
 
-                        saved_report = st.session_state.get("wp_market_wide_ai_report_text")
+                        saved_report = st.session_state.get("wp_market_wide_ai_report")
                         if saved_report:
                             st.markdown("#### Research interpretation")
-                            st.markdown(saved_report)
+                            st.markdown(saved_report["summary"])
+                            if saved_report["risks"]:
+                                st.markdown("**Risks / cautions**")
+                                for item in saved_report["risks"]:
+                                    st.markdown(f"- {item}")
+                            if saved_report["uncertainties"]:
+                                st.markdown("**Uncertainties / missing evidence**")
+                                for item in saved_report["uncertainties"]:
+                                    st.markdown(f"- {item}")
                             st.caption(
                                 f"Provider: {st.session_state.get('wp_market_wide_ai_report_provider', 'AI')} · "
                                 "Research only; not a trade instruction."
