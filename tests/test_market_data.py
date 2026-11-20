@@ -58,3 +58,21 @@ def test_normalizer_converts_exchange_timezone_to_utc():
     result = normalize_ohlcv(frame, symbol="TEST")
     assert str(result.index.tz) == "UTC"
     assert result.index[0] == pd.Timestamp("2023-12-31 18:30:00", tz="UTC")
+
+
+def test_fetch_history_defaults_to_zerodha_provider(monkeypatch):
+    calls = {}
+
+    class FakeZerodhaProvider:
+        def get_historical_candles(self, **kwargs):
+            calls.update(kwargs)
+            return sample_frame()
+
+    monkeypatch.setattr(
+        "data.market_data.ZerodhaMarketDataProvider",
+        FakeZerodhaProvider,
+    )
+    result = fetch_history("INFY", period="6mo", interval="1d")
+
+    assert len(result) == 3
+    assert calls == {"symbol": "INFY", "period": "6mo", "interval": "1d"}
