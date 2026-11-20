@@ -728,7 +728,7 @@ def render_markets():
     with tab_intraday:
         st.subheader("Intraday Candles")
         st.caption(
-            "Read-only NSE candle research. Zerodha is tried first, with Yahoo Finance as a fallback. "
+            "Read-only NSE candle research. Zerodha Kite only; Yahoo fallback is disabled. "
             "Neither source is presented as a continuous live trading feed."
         )
         nse_instruments = store.list_instruments(
@@ -810,7 +810,7 @@ def render_markets():
                         st.session_state.pop("wp_intraday_source", None)
                         st.error(
                             f"Zerodha candles unavailable: {zerodha_exc}. "
-                            "Yahoo Finance fallback is disabled. Check the Zerodha login "
+                            "Yahoo fallback is disabled. Check the Zerodha login "
                             "session, instrument catalogue and Kite data permissions."
                         )
 
@@ -1414,7 +1414,7 @@ def render_scanner():
         st.subheader("Automated intraday scanner")
         st.caption(
             "Scans a bounded NSE watchlist using daily, 15-minute and 5-minute "
-            "historical candles. Yahoo Finance is a third-party research source, "
+            "historical candles. Zerodha Kite historical candles are used; "
             "not a live market feed. No orders are placed."
         )
         intraday_default = (
