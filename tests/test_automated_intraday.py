@@ -131,3 +131,24 @@ def test_directional_score_penalizes_opposing_5m_signal():
     counter, _ = _directional_score("BULLISH", "BULLISH_SETUP", "BEARISH_SETUP", 1.0)
     assert aligned == 9
     assert counter == 4
+
+
+def test_default_intraday_scanner_uses_zerodha_for_daily_and_intraday(monkeypatch):
+    calls = []
+
+    class FakeZerodhaProvider:
+        def get_historical_candles(self, symbol, *, period, interval, exchange):
+            calls.append((symbol, period, interval, exchange))
+            return _daily_frame() if interval == "1d" else _intraday_frame()
+
+    monkeypatch.setattr(
+        "scanner.automated_intraday.ZerodhaMarketDataProvider",
+        FakeZerodhaProvider,
+    )
+    result = scan_intraday_symbol("RELIANCE")
+
+    assert result["data_source"] == "Zerodha Kite historical candles"
+    assert calls == [
+        ("RELIANCE.NS", "6mo", "1d", "NSE"),
+        ("RELIANCE.NS", "5d", "5m", "NSE"),
+    ]
