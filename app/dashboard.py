@@ -2462,7 +2462,7 @@ def render_ai_assistant():
                 db_path=PROJECT_BUDGET_DB_PATH,
             )
             service = AIResearchService(
-                budget, provider=(HybridProvider() if use_gemini else OllamaProvider()),
+                budget, provider=(HybridProvider(gemini=GeminiProvider(model=settings.gemini_model)) if use_gemini else OllamaProvider()),
                 enabled=True, max_output_tokens=900,
             )
             with st.chat_message("assistant"):
