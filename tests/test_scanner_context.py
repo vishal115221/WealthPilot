@@ -1,0 +1,65 @@
+import pytest
+
+from ai_layer.scanner_context import build_scanner_research_context
+
+
+def test_builds_bounded_historical_research_context():
+    context = build_scanner_research_context(
+        [
+            {
+                "symbol": "reliance.ns",
+                "date": "2026-11-19",
+                "close": 1500.25,
+                "score": 72,
+                "signal": "BULLISH_SETUP",
+                "data_source": "Yahoo Finance historical (third-party)",
+                "error": None,
+                "api_key": "must-not-leak",
+            },
+            {"symbol": "TCS.NS", "signal": "DATA_ERROR", "error": "provider failed"},
+        ],
+        scanned_at="2026-11-20T10:00:00+05:30",
+    )
+
+    assert context["context_type"] == "HISTORICAL_SCANNER_RESEARCH"
+    assert context["scanned_at"] == "2026-11-20T10:00:00+05:30"
+    assert context["candidate_count"] == 1
+    assert context["excluded_error_count"] == 1
+    assert context["candidates"][0]["symbol"] == "RELIANCE.NS"
+    assert context["candidates"][0]["score"] == 72
+    assert "api_key" not in context["candidates"][0]
+    assert context["research_only"] is True
+    assert context["execution_authority"] is False
+    assert context["risk_override_authority"] is False
+
+
+def test_rejects_invalid_input_and_candidate_limit():
+    with pytest.raises(TypeError):
+        build_scanner_research_context("not-a-list")
+    with pytest.raises(ValueError):
+        build_scanner_research_context([], max_candidates=31)
+    with pytest.raises(TypeError):
+        build_scanner_research_context([], max_candidates=True)
+
+
+def test_omits_non_finite_and_unsupported_values():
+    context = build_scanner_research_context([{
+        "symbol": "INFY",
+        "close": float("nan"),
+        "score": float("inf"),
+        "components": {"trend": {"score": 20}, "bad": object()},
+    }])
+    candidate = context["candidates"][0]
+    assert candidate["close"] is None
+    assert candidate["score"] is None
+    assert candidate["components"] == {"trend": {"score": 20}}
+
+
+def test_caps_candidates_and_does_not_treat_scanner_classification_as_trade_direction():
+    results = [
+        {"symbol": f"STOCK{i}", "signal": "BULLISH_SETUP"}
+        for i in range(25)
+    ]
+    context = build_scanner_research_context(results, max_candidates=10)
+    assert context["candidate_count"] == 10
+    assert all("direction" not in candidate for candidate in context["candidates"])
