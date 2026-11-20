@@ -1203,6 +1203,99 @@ def render_markets():
                             "volume, with Zerodha quote movement shown as additional context. "
                             "It is not a probability, guarantee or order instruction."
                         )
+
+                        st.subheader("AI Opportunity Report")
+                        st.caption(
+                            "Compare the strongest five scanner candidates. The AI explains supplied "
+                            "evidence, counter-evidence, invalidation conditions and missing data. "
+                            "It cannot approve trades or override the deterministic risk engine."
+                        )
+                        vision_report_consent = st.checkbox(
+                            "I consent to sending the top-five scanner evidence to Google Gemini. "
+                            "Otherwise use local Ollama only.",
+                            value=False,
+                            key="wp_market_wide_ai_consent",
+                        )
+                        if st.button(
+                            "Generate AI Opportunity Report — Top 5",
+                            type="primary",
+                            key="wp_market_wide_ai_report",
+                        ):
+                            try:
+                                top_five = result_frame.head(5).where(
+                                    pd.notna(result_frame.head(5)), None
+                                ).to_dict(orient="records")
+                                budget = ProjectBudget(
+                                    monthly_budget_inr=settings.project_monthly_budget_inr,
+                                    category_budgets_inr={
+                                        "AI": settings.ai_monthly_budget_inr,
+                                        "MARKET_DATA": 1000,
+                                        "HOSTING": 500,
+                                        "MISC": 500,
+                                    },
+                                    db_path=PROJECT_BUDGET_DB_PATH,
+                                )
+                                provider = (
+                                    HybridProvider(
+                                        gemini=GeminiProvider(model=settings.gemini_model)
+                                    )
+                                    if vision_report_consent else OllamaProvider()
+                                )
+                                report_service = AIResearchService(
+                                    budget, provider=provider, enabled=True,
+                                    max_output_tokens=900,
+                                )
+                                report_question = (
+                                    "Prepare an evidence-led opportunity research report for these "
+                                    "five market-wide NSE scanner candidates. For each stock, explain "
+                                    "the observed daily/15m/5m alignment, relative volume, quote move "
+                                    "and rank. Identify supporting evidence, counter-evidence, what "
+                                    "would invalidate the current setup, and what information is "
+                                    "missing. Compare the candidates and state which has the strongest "
+                                    "research evidence, without presenting it as a guaranteed winner. "
+                                    "Do not invent prices, news, candle timestamps, spread, order-book "
+                                    "depth or indicators not supplied. Do not provide an order instruction, "
+                                    "quantity, entry approval or change to risk controls. Clearly say "
+                                    "that this is research only and that a READY paper preview plus "
+                                    "explicit user approval is still required."
+                                )
+                                with st.spinner("Generating evidence-led opportunity report..."):
+                                    report = report_service.analyze(
+                                        "COMPARE_RESEARCH_CANDIDATES",
+                                        [],
+                                        estimated_cost_inr=0,
+                                        market_context={
+                                            "user_question": report_question,
+                                            "market_wide_candidates": top_five,
+                                            "quote_source": discovery.get("quote_source"),
+                                            "candle_source": "Zerodha Kite historical candles",
+                                            "scan_status": discovery.get("status"),
+                                            "coverage": {
+                                                "universe": discovery.get("universe_count"),
+                                                "valid_quotes": discovery.get("quotes_valid_count"),
+                                                "deep_analysis": discovery.get("shortlist_count"),
+                                                "quote_error_batches": len(discovery.get("quote_error_batches", [])),
+                                            },
+                                            "execution_authority": False,
+                                            "risk_override_authority": False,
+                                        },
+                                    )
+                                st.session_state["wp_market_wide_ai_report_text"] = report.brief.summary
+                                st.session_state["wp_market_wide_ai_report_provider"] = (
+                                    "Gemini with local Ollama fallback"
+                                    if vision_report_consent else "Local Ollama"
+                                )
+                            except Exception as exc:
+                                st.error(f"Could not generate opportunity report: {exc}")
+
+                        saved_report = st.session_state.get("wp_market_wide_ai_report_text")
+                        if saved_report:
+                            st.markdown("#### Research interpretation")
+                            st.markdown(saved_report)
+                            st.caption(
+                                f"Provider: {st.session_state.get('wp_market_wide_ai_report_provider', 'AI')} · "
+                                "Research only; not a trade instruction."
+                            )
                     elif discovery.get("status") == "NO_VALID_QUOTES":
                         st.warning(
                             "No valid Zerodha quote snapshots were received. No candle analysis "
