@@ -1,14 +1,13 @@
 """Automated NSE intraday research scanner using daily and intraday context.
 
-This first release scans a bounded, user-selected universe with Yahoo Finance
-historical data. It is research-only and never creates orders.
+This scanner uses Zerodha Kite historical OHLCV candles for NSE equities.
+It is research-only and never creates orders.
 """
 from __future__ import annotations
 
 import pandas as pd
 
-from data.market_data import fetch_history
-from data.yahoo_intraday import fetch_yahoo_intraday_candles
+from data.providers.zerodha_provider import ZerodhaMarketDataProvider
 from scanner.multi_timeframe import (
     build_multi_timeframe_summary,
     classify_daily_trend,
@@ -59,7 +58,7 @@ def _directional_score(
 
 
 def assess_intraday_data_age(timestamp, *, now=None) -> dict:
-    """Describe candle age in IST; historical Yahoo data is never called live."""
+    """Describe candle age in IST; historical candles are not a streaming live feed."""
     candle_time = pd.Timestamp(timestamp)
     if candle_time.tzinfo is None:
         raise ValueError("Intraday candle timestamp must be timezone-aware.")
@@ -96,9 +95,19 @@ def scan_intraday_symbol(
     intraday_fetcher=None,
 ) -> dict:
     """Scan one NSE equity; injected fetchers make the logic testable."""
-    daily_fetcher = daily_fetcher or fetch_history
-    intraday_fetcher = intraday_fetcher or fetch_yahoo_intraday_candles
     yahoo_symbol = normalize_nse_symbol(symbol)
+    provider = None
+    if daily_fetcher is None or intraday_fetcher is None:
+        provider = ZerodhaMarketDataProvider()
+
+    if daily_fetcher is None:
+        daily_fetcher = lambda _symbol, period, interval: provider.get_historical_candles(
+            _symbol, period=period, interval=interval, exchange="NSE"
+        )
+    if intraday_fetcher is None:
+        intraday_fetcher = lambda _symbol, interval, lookback_days: provider.get_historical_candles(
+            _symbol, period=f"{lookback_days}d", interval="5m", exchange="NSE"
+        )
 
     daily = daily_fetcher(yahoo_symbol, period="6mo", interval="1d")
     intraday = intraday_fetcher(
@@ -154,7 +163,7 @@ def scan_intraday_symbol(
         **data_age,
         "relative_volume": round(relative_volume, 2),
         "atr14": round(five["atr14"], 2) if five["atr14"] is not None else None,
-        "data_source": "Yahoo Finance historical (third-party)",
+        "data_source": "Zerodha Kite historical candles",
         "research_only": True,
         "score_method": "Daily alignment 2 + 15m alignment 3 + 5m alignment 3 + relative volume 0-2; max 10",
     }
