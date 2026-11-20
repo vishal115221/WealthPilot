@@ -845,7 +845,6 @@ def render_markets():
 
                     if st.session_state.get("wp_intraday_candles") is not None:
                         try:
-                            from data.market_data import fetch_history
                             with st.spinner("Loading daily historical candles for trend context..."):
                                 daily_candles = fetch_history(
                                     f"{selected_instrument.symbol}.NS",
