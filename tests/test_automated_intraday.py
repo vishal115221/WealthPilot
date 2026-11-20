@@ -55,7 +55,7 @@ def test_scan_intraday_symbol_returns_three_timeframe_context():
     assert result["15m_signal"] in {"BULLISH", "BEARISH", "NO_CLEAR"}
     assert result["5m_signal"] in {"BULLISH", "BEARISH", "NO_CLEAR"}
     assert result["research_only"] is True
-    assert "Yahoo Finance historical" in result["data_source"]
+    assert result["data_source"] == "Zerodha Kite historical candles"
 
 
 def test_universe_scan_keeps_errors_and_sorts_results():
