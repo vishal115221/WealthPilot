@@ -1590,6 +1590,8 @@ def render_scanner():
                     from paper_trading.trade_preview import build_paper_trade_preview
 
                     preview_rows = []
+                    preview_by_symbol = {}
+                    setup_by_symbol = {}
                     for candidate_symbol, candidate_setup in eligible_candidates:
                         preview = build_paper_trade_preview(
                             candidate_setup,
@@ -1600,6 +1602,8 @@ def render_scanner():
                             safety=paper_safety,
                             round_trip_cost_bps=cost_bps,
                         )
+                        preview_by_symbol[candidate_symbol] = preview
+                        setup_by_symbol[candidate_symbol] = candidate_setup
                         preview_rows.append({
                             "symbol": candidate_symbol,
                             "preview_status": preview["preview_status"],
@@ -1617,10 +1621,68 @@ def render_scanner():
                         })
                     display_table(preview_rows)
                     st.warning(
-                        "A READY preview is not an order approval. No order is placed here. "
-                        "Risk estimates assume the stop executes as planned; gaps, slippage "
-                        "and actual fees can increase losses."
+                        "A READY preview is not an order approval. Risk estimates assume the "
+                        "stop executes as planned; gaps, slippage and actual fees can increase losses."
                     )
+
+                    st.subheader("Explicit Paper order approval")
+                    st.caption(
+                        "This submits a simulated BUY to the isolated Paper ledger only. "
+                        "Before recording a fill, WealthPilot re-fetches a fresh Zerodha quote "
+                        "and rechecks price deviation, daily loss, available cash, stops and the kill switch. "
+                        "No Zerodha broker order is sent."
+                    )
+                    selected_candidate = st.selectbox(
+                        "Candidate to approve",
+                        list(preview_by_symbol),
+                        key="wp_paper_approval_symbol",
+                    )
+                    selected_preview = preview_by_symbol[selected_candidate]
+                    st.write({
+                        "Status": selected_preview["preview_status"],
+                        "Quantity": selected_preview["quantity"],
+                        "Indicative entry": selected_preview["entry_price"],
+                        "Stop-loss": selected_preview["stop_loss"],
+                        "Estimated total risk": selected_preview["estimated_total_risk"],
+                        "Estimated cash required": selected_preview["required_cash"],
+                    })
+                    approval_confirmed = st.checkbox(
+                        "I approve this simulated NSE BUY in Paper mode only.",
+                        key="wp_paper_order_approval_confirmed",
+                    )
+                    if st.button(
+                        "Approve and execute Paper BUY",
+                        type="primary",
+                        key="wp_execute_approved_paper_buy",
+                        disabled=(
+                            selected_preview["preview_status"] != "READY_FOR_EXPLICIT_PAPER_APPROVAL"
+                            or not approval_confirmed
+                        ),
+                    ):
+                        try:
+                            from brokers.zerodha.client import get_authenticated_client
+                            from paper_trading.safe_execution import execute_approved_paper_order
+
+                            with st.spinner("Revalidating fresh Zerodha quote and Paper risk controls..."):
+                                execution = execute_approved_paper_order(
+                                    symbol=selected_candidate,
+                                    exchange="NSE",
+                                    quantity=selected_preview["quantity"],
+                                    entry_price=selected_preview["entry_price"],
+                                    stop_price=selected_preview["stop_loss"],
+                                    quote_client=get_authenticated_client(),
+                                    fee_rate=0.001,
+                                    db_path=PAPER_DB_PATH,
+                                    strategy="INTRADAY",
+                                )
+                            st.success(
+                                f"Paper BUY filled: {execution['quantity']} {selected_candidate} "
+                                f"at ₹{execution['price']:.2f}. Paper order #{execution['order_id']}."
+                            )
+                            st.session_state["wp_paper_order_approval_confirmed"] = False
+                            st.rerun()
+                        except Exception as exc:
+                            st.error(f"Paper BUY was not executed: {exc}")
 
             successful = sum(
                 1 for item in automated_results if item.get("overall") != "DATA_ERROR"
