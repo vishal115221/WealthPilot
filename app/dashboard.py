@@ -759,7 +759,7 @@ def render_markets():
                     "NSE instrument", instrument_labels,
                     index=instrument_labels.index(default_label),
                     key="wp_intraday_instrument",
-                    help="Type a symbol such as RELIANCE to search. Some NSE-listed instruments may not have a Yahoo Finance ticker.",
+                    help="Type a symbol such as RELIANCE to search. Select a contract from the Zerodha instrument master.",
                 )
                 selected_interval = middle.selectbox(
                     "Candle interval", ["1 minute", "5 minutes", "15 minutes"],
@@ -777,12 +777,6 @@ def render_markets():
                         f"Maximum lookback for {selected_interval} in this view is "
                         f"{interval_limits[selected_interval]} days."
                     )
-                yahoo_symbol_input = st.text_input(
-                    "NSE symbol (fallback)",
-                    value=f"{instrument_by_label[selected_label].symbol}.NS",
-                    help="Used only if Zerodha candle access fails. Correct this ticker if Yahoo uses a different symbol.",
-                    key="wp_intraday_yahoo_symbol",
-                )
                 if st.button(
                     "Load intraday candles", type="primary",
                     key="wp_load_zerodha_intraday",
@@ -1195,7 +1189,7 @@ def render_markets():
 
     with tab_history:
         st.subheader("Historical Market Research")
-        st.caption("Historical candles via Yahoo Finance — not a Zerodha live market feed.")
+        st.caption("Historical candles via Zerodha Kite. These are broker-sourced historical candles, not streaming live quotes.")
         c1, c2, c3 = st.columns([2, 1, 1])
         symbol = c1.text_input("NSE symbol", "RELIANCE.NS", key="wp_market_symbol_input")
         period = c2.selectbox("History", ["1mo", "3mo", "6mo", "1y", "2y", "5y"], index=2, key="wp_market_period")
@@ -3076,7 +3070,7 @@ def render_settings():
     st.caption("Live trading is disabled in the current application configuration.")
 
     st.subheader("Data providers")
-    st.write("Historical research: Yahoo Finance via yfinance")
+    st.write("Market data: Zerodha Kite Connect (historical candles + quote snapshots); no Yahoo fallback")
     st.write("Broker account data: Zerodha Kite Connect snapshots")
     st.write(f"SQLite database: {DEFAULT_DB_PATH}")
     snapshots, health, error = read_local_account_state()
