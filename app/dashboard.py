@@ -812,36 +812,13 @@ def render_markets():
                         st.session_state["wp_intraday_loaded_at"] = pd.Timestamp.now(tz="Asia/Kolkata")
                         st.session_state["wp_intraday_source"] = "Zerodha historical candles"
                     except Exception as zerodha_exc:
-                        try:
-                            from data.yahoo_intraday import fetch_yahoo_intraday_candles
-                            yahoo_symbol = yahoo_symbol_input.strip()
-                            if not yahoo_symbol:
-                                raise ValueError("Enter a Yahoo Finance symbol for fallback data.")
-                            if not yahoo_symbol.upper().endswith(".NS"):
-                                yahoo_symbol = f"{yahoo_symbol}.NS"
-                            with st.spinner(
-                                f"Zerodha candles unavailable. Trying Yahoo Finance for {yahoo_symbol}..."
-                            ):
-                                candles = fetch_yahoo_intraday_candles(
-                                    yahoo_symbol,
-                                    interval=selected_interval,
-                                    lookback_days=lookback,
-                                )
-                            st.session_state["wp_intraday_candles"] = candles
-                            st.session_state["wp_intraday_symbol"] = selected_instrument.symbol
-                            st.session_state["wp_intraday_loaded_interval"] = selected_interval
-                            st.session_state["wp_intraday_loaded_at"] = pd.Timestamp.now(tz="Asia/Kolkata")
-                            st.session_state["wp_intraday_source"] = "Yahoo Finance (third-party)"
-                            st.warning(
-                                f"Zerodha candle access was unavailable ({zerodha_exc}). "
-                                "Showing Yahoo Finance data instead. This is not a live Zerodha feed; "
-                                "availability, delay and completeness may vary."
-                            )
-                        except Exception as yahoo_exc:
-                            st.error(
-                                f"Zerodha candles unavailable: {zerodha_exc}. "
-                                f"Yahoo Finance fallback also failed: {yahoo_exc}"
-                            )
+                        st.session_state.pop("wp_intraday_candles", None)
+                        st.session_state.pop("wp_intraday_source", None)
+                        st.error(
+                            f"Zerodha candles unavailable: {zerodha_exc}. "
+                            "Yahoo Finance fallback is disabled. Check the Zerodha login "
+                            "session, instrument catalogue and Kite data permissions."
+                        )
 
                     if st.session_state.get("wp_intraday_candles") is not None:
                         try:
@@ -1143,7 +1120,7 @@ def render_markets():
 
     with tab_market_analyst:
         st.subheader("AI Market Analyst")
-        st.caption("Research-only candle analysis and locally generated charts. Historical Yahoo Finance data is not a live market feed.")
+        st.caption("Research-only candle analysis and locally generated charts. Zerodha Kite historical candles are used; historical candles are not a streaming live feed.")
         c1, c2, c3 = st.columns([2, 1, 1])
         symbol = c1.text_input("Yahoo Finance symbol", "RELIANCE.NS", key="wp_analyst_symbol")
         period = c2.selectbox("History", ["1mo", "3mo", "6mo", "1y"], index=2, key="wp_analyst_period")
@@ -1167,7 +1144,7 @@ def render_markets():
         if frame is not None and not frame.empty:
             loaded_symbol = st.session_state.get("wp_analyst_loaded_symbol", symbol)
             loaded_interval = st.session_state.get("wp_analyst_loaded_interval", interval)
-            st.caption(f"{loaded_symbol} · {loaded_interval} · {len(frame):,} candles · latest {frame.index[-1]} · Yahoo Finance historical")
+            st.caption(f"{loaded_symbol} · {loaded_interval} · {len(frame):,} candles · latest {frame.index[-1]} · Zerodha Kite historical candles")
             st.warning("Historical research only. This is not a live market feed and does not create orders or change risk controls.")
             consent = st.checkbox(
                 "I consent to sending this chart and structured candle research data to Google Gemini for visual analysis.",
