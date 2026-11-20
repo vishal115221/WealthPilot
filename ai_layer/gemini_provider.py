@@ -17,7 +17,7 @@ class GeminiProvider:
 
     def __init__(self, api_key=None, model=None, timeout=30):
         self.api_key = api_key or os.getenv("GEMINI_API_KEY", "").strip()
-        self.model = model or os.getenv("GEMINI_MODEL", "gemini-2.5-flash-lite")
+        self.model = model or os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
         self.timeout = timeout
 
     def generate(self, task, context, max_output_tokens):
