@@ -21,7 +21,9 @@ from ai_layer.budget import (
     ProjectBudgetExceededError,
 )
 from ai_layer.service import AIResearchService
-from ai_layer.ollama_provider import OllamaProvider, OllamaProviderError
+from ai_layer.ollama_provider import OllamaProvider
+from ai_layer.gemini_provider import GeminiProvider
+from ai_layer.hybrid_provider import HybridProvider
 from data.market_data import fetch_history
 from scanner.scanner import scan_watchlist
 from scanner.evaluation import evaluate_scanner_history
@@ -2400,19 +2402,40 @@ def render_orders():
 def render_ai_assistant():
     page_header(
         "AI Assistant",
-        "Your conversational AI assistant, powered locally by Qwen3 4B.",
+        "Gemini Flash-Lite primary with local Qwen3 fallback.",
     )
     st.caption(
         "Chat naturally about everyday questions, Python, trading concepts and "
-        "WealthPilot. Market and account data are used only when available and relevant."
+        "WealthPilot. The assistant is research-only and cannot place or approve orders."
     )
     enabled = st.checkbox(
-        "Enable local AI for this session",
+        "Enable AI for this session",
         value=False,
         key="wp_local_ai_enabled",
         help="No request is sent until you enable this checkbox and submit a question.",
     )
-    st.caption("Provider: Ollama · Model: qwen3:4b · API usage charge: ₹0")
+    import os
+    gemini_key_available = bool(os.getenv("GEMINI_API_KEY", "").strip())
+    use_gemini = False
+    if gemini_key_available:
+        use_gemini = st.checkbox(
+            "I understand that questions sent to Google's free Gemini tier may be used by Google to improve its products. Do not send credentials or sensitive account data.",
+            value=False,
+            key="wp_gemini_data_consent",
+        )
+        st.caption(
+            "With consent: Gemini Flash-Lite is tried first, then Qwen3:4B is used "
+            "if Gemini is unavailable. Without consent: questions stay on this computer."
+        )
+    else:
+        st.warning(
+            "GEMINI_API_KEY is not configured. The assistant will use local Ollama only."
+        )
+    st.caption(
+        "Provider: " + ("Gemini Flash-Lite → Ollama fallback" if use_gemini
+                        else "Local Ollama only")
+        + " · Trading execution: disabled"
+    )
 
     history = st.session_state.setdefault("wp_ai_chat_history", [])
     for message in history:
@@ -2439,8 +2462,8 @@ def render_ai_assistant():
                 db_path=PROJECT_BUDGET_DB_PATH,
             )
             service = AIResearchService(
-                budget, provider=OllamaProvider(), enabled=True,
-                max_output_tokens=900,
+                budget, provider=(HybridProvider() if use_gemini else OllamaProvider()),
+                enabled=True, max_output_tokens=900,
             )
             with st.chat_message("assistant"):
                 response_area = st.empty()
@@ -2450,7 +2473,7 @@ def render_ai_assistant():
                     streamed_parts.append(token)
                     response_area.markdown("".join(streamed_parts) + " ▌")
 
-                with st.spinner("Qwen3 4B is thinking...", show_time=True):
+                with st.spinner("AI assistant is thinking...", show_time=True):
                     recent_history = history[-9:]
                     conversation_context = "\n".join(
                         f'{item["role"].upper()}: {item["content"]}'
@@ -2479,7 +2502,7 @@ def render_ai_assistant():
             history.append({"role": "assistant", "content": answer})
         except Exception as exc:
             error_message = (
-                "The local assistant could not complete the response. Check that "
+                "The AI assistant could not complete the response. Check the Gemini key, internet connection, or local Ollama service. "
                 "Ollama is running and qwen3:4b is installed. Technical detail: "
                 + str(exc)
             )
@@ -2487,7 +2510,7 @@ def render_ai_assistant():
             with st.chat_message("assistant"):
                 st.error(error_message)
     st.caption(
-        "Privacy: questions are sent only to the Ollama service on this computer. "
+        "Privacy: with Gemini consent, questions and recent chat context are sent to Google; otherwise they are sent only to local Ollama. "
         "No broker orders, portfolio records or account credentials are provided."
     )
 
