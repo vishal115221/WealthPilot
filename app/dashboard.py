@@ -2545,7 +2545,8 @@ def render_ai_assistant():
                 st.error(error_message)
     st.caption(
         "Privacy: with Gemini consent, questions and recent chat context are sent to Google; otherwise they are sent only to local Ollama. "
-        "No broker orders, portfolio records or account credentials are provided."
+        "Scanner research is included only when you enable the checkbox above. "
+        "Broker orders, portfolio records and account credentials are never included."
     )
 
 
