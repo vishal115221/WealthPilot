@@ -726,390 +726,492 @@ def render_markets():
         )
 
     with tab_intraday:
-        st.subheader("Intraday Candles")
-        st.caption(
-            "Read-only NSE candle research. Zerodha Kite only; Yahoo fallback is disabled. "
-            "Neither source is presented as a continuous live trading feed."
-        )
-        nse_instruments = store.list_instruments(
-            market="INDIA", exchange="NSE", segment="CASH", active_only=True,
-        )
-        if not nse_instruments:
-            st.info("Refresh the NSE cash catalogue first to load tradable symbols and instrument tokens.")
-        else:
-            instrument_by_label = {
-                f"{item.symbol} · token {item.provider_token}": item
-                for item in nse_instruments if item.provider_token
-            }
-            if not instrument_by_label:
-                st.warning("The stored NSE catalogue has no instrument tokens. Refresh it before requesting candles.")
+        selected_universe_tab, market_wide_tab = st.tabs([
+            "Selected watchlist", "Market-wide NSE discovery"
+        ])
+
+        with selected_universe_tab:
+            st.subheader("Intraday Candles")
+            st.caption(
+                "Read-only NSE candle research. Zerodha Kite only; Yahoo fallback is disabled. "
+                "Neither source is presented as a continuous live trading feed."
+            )
+            nse_instruments = store.list_instruments(
+                market="INDIA", exchange="NSE", segment="CASH", active_only=True,
+            )
+            if not nse_instruments:
+                st.info("Refresh the NSE cash catalogue first to load tradable symbols and instrument tokens.")
             else:
-                left, middle, right = st.columns([2, 1, 1])
-                instrument_labels = list(instrument_by_label)
-                preferred_symbols = ["RELIANCE", "HDFCBANK", "ICICIBANK", "INFY", "TCS"]
-                default_label = next(
-                    (
-                        label for symbol in preferred_symbols
-                        for label, item in instrument_by_label.items()
-                        if item.symbol.upper() == symbol
-                    ),
-                    instrument_labels[0],
-                )
-                selected_label = left.selectbox(
-                    "NSE instrument", instrument_labels,
-                    index=instrument_labels.index(default_label),
-                    key="wp_intraday_instrument",
-                    help="Type a symbol such as RELIANCE to search. Select a contract from the Zerodha instrument master.",
-                )
-                selected_interval = middle.selectbox(
-                    "Candle interval", ["1 minute", "5 minutes", "15 minutes"],
-                    index=1, key="wp_intraday_interval",
-                )
-                lookback = right.selectbox(
-                    "Lookback (days)", [1, 2, 5, 10, 20, 30],
-                    index=2, key="wp_intraday_lookback",
-                )
-                interval_limits = {
-                    "1 minute": 30, "5 minutes": 90, "15 minutes": 180,
+                instrument_by_label = {
+                    f"{item.symbol} · token {item.provider_token}": item
+                    for item in nse_instruments if item.provider_token
                 }
-                if lookback > interval_limits[selected_interval]:
-                    st.info(
-                        f"Maximum lookback for {selected_interval} in this view is "
-                        f"{interval_limits[selected_interval]} days."
+                if not instrument_by_label:
+                    st.warning("The stored NSE catalogue has no instrument tokens. Refresh it before requesting candles.")
+                else:
+                    left, middle, right = st.columns([2, 1, 1])
+                    instrument_labels = list(instrument_by_label)
+                    preferred_symbols = ["RELIANCE", "HDFCBANK", "ICICIBANK", "INFY", "TCS"]
+                    default_label = next(
+                        (
+                            label for symbol in preferred_symbols
+                            for label, item in instrument_by_label.items()
+                            if item.symbol.upper() == symbol
+                        ),
+                        instrument_labels[0],
                     )
-                if st.button(
-                    "Load intraday candles", type="primary",
-                    key="wp_load_zerodha_intraday",
-                    disabled=lookback > interval_limits[selected_interval],
-                ):
-                    selected_instrument = instrument_by_label[selected_label]
-                    # Never leave an older symbol's candles visible after a failed refresh.
-                    st.session_state.pop("wp_intraday_candles", None)
-                    st.session_state.pop("wp_intraday_source", None)
-                    st.session_state.pop("wp_daily_candles", None)
-                    st.session_state.pop("wp_daily_symbol", None)
-                    st.session_state.pop("wp_daily_error", None)
-                    try:
-                        from brokers.zerodha.client import get_authenticated_client
-                        with st.spinner(
-                            f"Loading {selected_interval} candles for {selected_instrument.symbol}..."
-                        ):
-                            candles = fetch_intraday_candles(
-                                get_authenticated_client(),
-                                selected_instrument.provider_token,
-                                interval=selected_interval,
-                                lookback_days=lookback,
-                            )
-                        st.session_state["wp_intraday_candles"] = candles
-                        st.session_state["wp_intraday_symbol"] = selected_instrument.symbol
-                        st.session_state["wp_intraday_loaded_interval"] = selected_interval
-                        st.session_state["wp_intraday_loaded_at"] = pd.Timestamp.now(tz="Asia/Kolkata")
-                        st.session_state["wp_intraday_source"] = "Zerodha historical candles"
-                    except Exception as zerodha_exc:
+                    selected_label = left.selectbox(
+                        "NSE instrument", instrument_labels,
+                        index=instrument_labels.index(default_label),
+                        key="wp_intraday_instrument",
+                        help="Type a symbol such as RELIANCE to search. Select a contract from the Zerodha instrument master.",
+                    )
+                    selected_interval = middle.selectbox(
+                        "Candle interval", ["1 minute", "5 minutes", "15 minutes"],
+                        index=1, key="wp_intraday_interval",
+                    )
+                    lookback = right.selectbox(
+                        "Lookback (days)", [1, 2, 5, 10, 20, 30],
+                        index=2, key="wp_intraday_lookback",
+                    )
+                    interval_limits = {
+                        "1 minute": 30, "5 minutes": 90, "15 minutes": 180,
+                    }
+                    if lookback > interval_limits[selected_interval]:
+                        st.info(
+                            f"Maximum lookback for {selected_interval} in this view is "
+                            f"{interval_limits[selected_interval]} days."
+                        )
+                    if st.button(
+                        "Load intraday candles", type="primary",
+                        key="wp_load_zerodha_intraday",
+                        disabled=lookback > interval_limits[selected_interval],
+                    ):
+                        selected_instrument = instrument_by_label[selected_label]
+                        # Never leave an older symbol's candles visible after a failed refresh.
                         st.session_state.pop("wp_intraday_candles", None)
                         st.session_state.pop("wp_intraday_source", None)
-                        st.error(
-                            f"Zerodha candles unavailable: {zerodha_exc}. "
-                            "Yahoo fallback is disabled. Check the Zerodha login "
-                            "session, instrument catalogue and Kite data permissions."
-                        )
-
-                    if st.session_state.get("wp_intraday_candles") is not None:
+                        st.session_state.pop("wp_daily_candles", None)
+                        st.session_state.pop("wp_daily_symbol", None)
+                        st.session_state.pop("wp_daily_error", None)
                         try:
-                            with st.spinner("Loading daily historical candles for trend context..."):
-                                daily_candles = fetch_history(
-                                    f"{selected_instrument.symbol}.NS",
-                                    period="6mo",
-                                    interval="1d",
+                            from brokers.zerodha.client import get_authenticated_client
+                            with st.spinner(
+                                f"Loading {selected_interval} candles for {selected_instrument.symbol}..."
+                            ):
+                                candles = fetch_intraday_candles(
+                                    get_authenticated_client(),
+                                    selected_instrument.provider_token,
+                                    interval=selected_interval,
+                                    lookback_days=lookback,
                                 )
-                            st.session_state["wp_daily_candles"] = daily_candles
-                            st.session_state["wp_daily_symbol"] = selected_instrument.symbol
-                        except Exception as daily_exc:
-                            st.session_state["wp_daily_error"] = str(daily_exc)
+                            st.session_state["wp_intraday_candles"] = candles
+                            st.session_state["wp_intraday_symbol"] = selected_instrument.symbol
+                            st.session_state["wp_intraday_loaded_interval"] = selected_interval
+                            st.session_state["wp_intraday_loaded_at"] = pd.Timestamp.now(tz="Asia/Kolkata")
+                            st.session_state["wp_intraday_source"] = "Zerodha historical candles"
+                        except Exception as zerodha_exc:
+                            st.session_state.pop("wp_intraday_candles", None)
+                            st.session_state.pop("wp_intraday_source", None)
+                            st.error(
+                                f"Zerodha candles unavailable: {zerodha_exc}. "
+                                "Yahoo fallback is disabled. Check the Zerodha login "
+                                "session, instrument catalogue and Kite data permissions."
+                            )
 
-                candles = st.session_state.get("wp_intraday_candles")
-                if candles is not None and not candles.empty:
-                    st.caption(
-                        f'{st.session_state.get("wp_intraday_symbol")} · '
-                        f'{st.session_state.get("wp_intraday_loaded_interval", "—")} · '
-                        f'{len(candles):,} candles · latest '
-                        f'{candles.index[-1].tz_convert("Asia/Kolkata").strftime("%d %b %Y %H:%M IST") if candles.index.tz is not None else candles.index[-1]} · '
-                        f'Source: {st.session_state.get("wp_intraday_source", "Zerodha historical candles")}'
-                    )
-                    enriched = add_intraday_indicators(candles)
-                    from data.quality import assess_candle_quality
-                    source_label = st.session_state.get(
-                        "wp_intraday_source", "Unknown source"
-                    )
-                    quality = assess_candle_quality(
-                        candles,
-                        interval={
-                            "1 minute": "1m",
-                            "5 minutes": "5m",
-                            "15 minutes": "15m",
-                        }.get(
-                            st.session_state.get("wp_intraday_loaded_interval"),
-                            "unknown",
-                        ),
-                        source=source_label,
-                        exchange_timezone="UTC",
-                    )
-                    latest_utc = pd.Timestamp(candles.index[-1])
-                    # Older cached/session-state frames may still have naive
-                    # timestamps; the shared normalizer defines these as UTC.
-                    if latest_utc.tzinfo is None:
-                        latest_utc = latest_utc.tz_localize("UTC")
-                    else:
-                        latest_utc = latest_utc.tz_convert("UTC")
-                    age_minutes = max(
-                        (
-                            pd.Timestamp.now(tz="UTC") - latest_utc
-                        ).total_seconds() / 60,
-                        0.0,
-                    )
-                    quality_cols = st.columns(3)
-                    quality_cols[0].metric("Candles loaded", f'{quality.candle_count:,}')
-                    quality_cols[1].metric("Data age", f'{age_minutes:.0f} min')
-                    quality_cols[2].metric("Duplicate timestamps", quality.duplicate_count)
-                    if not quality.valid:
-                        st.warning(
-                            "Candle quality checks found issues: "
-                            + " ".join(quality.issues)
+                        if st.session_state.get("wp_intraday_candles") is not None:
+                            try:
+                                with st.spinner("Loading daily historical candles for trend context..."):
+                                    daily_candles = fetch_history(
+                                        f"{selected_instrument.symbol}.NS",
+                                        period="6mo",
+                                        interval="1d",
+                                    )
+                                st.session_state["wp_daily_candles"] = daily_candles
+                                st.session_state["wp_daily_symbol"] = selected_instrument.symbol
+                            except Exception as daily_exc:
+                                st.session_state["wp_daily_error"] = str(daily_exc)
+
+                    candles = st.session_state.get("wp_intraday_candles")
+                    if candles is not None and not candles.empty:
+                        st.caption(
+                            f'{st.session_state.get("wp_intraday_symbol")} · '
+                            f'{st.session_state.get("wp_intraday_loaded_interval", "—")} · '
+                            f'{len(candles):,} candles · latest '
+                            f'{candles.index[-1].tz_convert("Asia/Kolkata").strftime("%d %b %Y %H:%M IST") if candles.index.tz is not None else candles.index[-1]} · '
+                            f'Source: {st.session_state.get("wp_intraday_source", "Zerodha historical candles")}'
                         )
-                    st.caption(
-                        "Basic historical-data checks only. This does not certify a live feed "
-                        "or guarantee that every expected exchange candle is present."
-                    )
-                    display_enriched = enriched.copy()
-                    if display_enriched.index.tz is not None:
-                        display_enriched.index = display_enriched.index.tz_convert("Asia/Kolkata")
-                    try:
-                        from scanner.multi_timeframe import (
-                            build_multi_timeframe_summary,
-                            classify_daily_trend,
-                            combine_three_timeframes,
+                        enriched = add_intraday_indicators(candles)
+                        from data.quality import assess_candle_quality
+                        source_label = st.session_state.get(
+                            "wp_intraday_source", "Unknown source"
                         )
-                        multi_timeframe = build_multi_timeframe_summary(candles)
-                        daily_candles = st.session_state.get("wp_daily_candles")
-                        daily_symbol = st.session_state.get("wp_daily_symbol")
-                        daily_error = st.session_state.get("wp_daily_error")
-                        if daily_candles is not None and daily_symbol == st.session_state.get("wp_intraday_symbol"):
-                            daily_trend = classify_daily_trend(daily_candles)
-                            multi_timeframe = combine_three_timeframes(
-                                daily_trend,
-                                multi_timeframe["timeframes"]["15-minute"],
-                                multi_timeframe["timeframes"]["5-minute"],
-                            )
-                            st.subheader("Three-timeframe research alignment")
-                            st.caption(
-                                f'Daily trend source: Zerodha Kite historical candles daily candles · '
-                                f'Last daily candle: {pd.Timestamp(daily_trend["as_of"]).strftime("%Y-%m-%d")}'
-                            )
-                            daily_cols = st.columns(3)
-                            daily_cols[0].metric("Daily trend", daily_trend["direction"])
-                            daily_cols[1].metric("Close vs SMA 20", f'{daily_trend["close"]:.2f} / {daily_trend["sma20"]:.2f}')
-                            daily_cols[2].metric("SMA 50", f'{daily_trend["sma50"]:.2f}')
+                        quality = assess_candle_quality(
+                            candles,
+                            interval={
+                                "1 minute": "1m",
+                                "5 minutes": "5m",
+                                "15 minutes": "15m",
+                            }.get(
+                                st.session_state.get("wp_intraday_loaded_interval"),
+                                "unknown",
+                            ),
+                            source=source_label,
+                            exchange_timezone="UTC",
+                        )
+                        latest_utc = pd.Timestamp(candles.index[-1])
+                        # Older cached/session-state frames may still have naive
+                        # timestamps; the shared normalizer defines these as UTC.
+                        if latest_utc.tzinfo is None:
+                            latest_utc = latest_utc.tz_localize("UTC")
                         else:
-                            st.subheader("Multi-timeframe research alignment")
-                            if daily_error:
-                                st.warning(f"Daily trend unavailable: {daily_error}")
-                            else:
-                                st.info("Daily trend data is not available for this symbol yet.")
-                        alignment_label = multi_timeframe["overall"].replace("_", " ")
-                        st.metric("Combined context", alignment_label)
-                        alignment_cols = st.columns(2)
-                        for column, (timeframe, timeframe_setup) in zip(
-                            alignment_cols, multi_timeframe["timeframes"].items()
-                        ):
-                            column.metric(
-                                f'{timeframe} signal',
-                                timeframe_setup["signal"].replace("_SETUP", "").replace("_", " "),
+                            latest_utc = latest_utc.tz_convert("UTC")
+                        age_minutes = max(
+                            (
+                                pd.Timestamp.now(tz="UTC") - latest_utc
+                            ).total_seconds() / 60,
+                            0.0,
+                        )
+                        quality_cols = st.columns(3)
+                        quality_cols[0].metric("Candles loaded", f'{quality.candle_count:,}')
+                        quality_cols[1].metric("Data age", f'{age_minutes:.0f} min')
+                        quality_cols[2].metric("Duplicate timestamps", quality.duplicate_count)
+                        if not quality.valid:
+                            st.warning(
+                                "Candle quality checks found issues: "
+                                + " ".join(quality.issues)
                             )
-                            column.caption(
-                                f'Bullish {timeframe_setup["bullish_points"]}/5 · '
-                                f'Bearish {timeframe_setup["bearish_points"]}/5'
+                        st.caption(
+                            "Basic historical-data checks only. This does not certify a live feed "
+                            "or guarantee that every expected exchange candle is present."
+                        )
+                        display_enriched = enriched.copy()
+                        if display_enriched.index.tz is not None:
+                            display_enriched.index = display_enriched.index.tz_convert("Asia/Kolkata")
+                        try:
+                            from scanner.multi_timeframe import (
+                                build_multi_timeframe_summary,
+                                classify_daily_trend,
+                                combine_three_timeframes,
                             )
-                        st.info(multi_timeframe["explanation"])
-                        st.caption(multi_timeframe["warning"])
-
-                        st.subheader("Indicator snapshots by timeframe")
-                        snapshot_cols = st.columns(2)
-                        for snapshot_col, timeframe in zip(
-                            snapshot_cols, ("5-minute", "15-minute")
-                        ):
-                            timeframe_setup = multi_timeframe["timeframes"][timeframe]
-                            signal_label = timeframe_setup["signal"].replace(
-                                "_SETUP", ""
-                            ).replace("_", " ")
-                            with snapshot_col:
-                                st.markdown(f"**{timeframe} indicators**")
-                                metrics_row = st.columns(2)
-                                metrics_row[0].metric("Research signal", signal_label)
-                                metrics_row[1].metric("VWAP", f'{timeframe_setup["vwap"]:.2f}')
-                                metrics_row = st.columns(2)
-                                metrics_row[0].metric("RSI (14)", f'{timeframe_setup["rsi14"]:.1f}')
-                                metrics_row[1].metric(
-                                    "MACD histogram",
-                                    f'{timeframe_setup["macd_hist"]:.4f}',
+                            multi_timeframe = build_multi_timeframe_summary(candles)
+                            daily_candles = st.session_state.get("wp_daily_candles")
+                            daily_symbol = st.session_state.get("wp_daily_symbol")
+                            daily_error = st.session_state.get("wp_daily_error")
+                            if daily_candles is not None and daily_symbol == st.session_state.get("wp_intraday_symbol"):
+                                daily_trend = classify_daily_trend(daily_candles)
+                                multi_timeframe = combine_three_timeframes(
+                                    daily_trend,
+                                    multi_timeframe["timeframes"]["15-minute"],
+                                    multi_timeframe["timeframes"]["5-minute"],
                                 )
-                                metrics_row = st.columns(2)
-                                metrics_row[0].metric(
-                                    "Relative volume",
-                                    f'{timeframe_setup["relative_volume"]:.2f}x',
-                                )
-                                metrics_row[1].metric(
-                                    "ATR (14)",
-                                    (
-                                        f'{timeframe_setup["atr14"]:.2f}'
-                                        if timeframe_setup["atr14"] is not None
-                                        else "Warming up"
-                                    ),
-                                )
+                                st.subheader("Three-timeframe research alignment")
                                 st.caption(
-                                    f'Bullish checks: {timeframe_setup["bullish_points"]}/5 · '
-                                    f'Bearish checks: {timeframe_setup["bearish_points"]}/5'
+                                    f'Daily trend source: Zerodha Kite historical candles daily candles · '
+                                    f'Last daily candle: {pd.Timestamp(daily_trend["as_of"]).strftime("%Y-%m-%d")}'
                                 )
-                        st.info(
-                            "Both snapshots use the same indicator definitions. "
-                            "The 15-minute snapshot is calculated from completed 15-minute candles only."
-                        )
-                        st.caption(multi_timeframe["warning"])
-                    except ValueError as exc:
-                        st.info(f"Indicator warm-up: {exc}")
+                                daily_cols = st.columns(3)
+                                daily_cols[0].metric("Daily trend", daily_trend["direction"])
+                                daily_cols[1].metric("Close vs SMA 20", f'{daily_trend["close"]:.2f} / {daily_trend["sma20"]:.2f}')
+                                daily_cols[2].metric("SMA 50", f'{daily_trend["sma50"]:.2f}')
+                            else:
+                                st.subheader("Multi-timeframe research alignment")
+                                if daily_error:
+                                    st.warning(f"Daily trend unavailable: {daily_error}")
+                                else:
+                                    st.info("Daily trend data is not available for this symbol yet.")
+                            alignment_label = multi_timeframe["overall"].replace("_", " ")
+                            st.metric("Combined context", alignment_label)
+                            alignment_cols = st.columns(2)
+                            for column, (timeframe, timeframe_setup) in zip(
+                                alignment_cols, multi_timeframe["timeframes"].items()
+                            ):
+                                column.metric(
+                                    f'{timeframe} signal',
+                                    timeframe_setup["signal"].replace("_SETUP", "").replace("_", " "),
+                                )
+                                column.caption(
+                                    f'Bullish {timeframe_setup["bullish_points"]}/5 · '
+                                    f'Bearish {timeframe_setup["bearish_points"]}/5'
+                                )
+                            st.info(multi_timeframe["explanation"])
+                            st.caption(multi_timeframe["warning"])
 
-                    # Use a sequential trading-bar axis instead of Plotly date
-                    # rangebreaks. This removes overnight/weekend gaps reliably,
-                    # while retaining each candle's real IST timestamp in hover.
-                    bar_positions = list(range(len(display_enriched)))
-                    session_dates = pd.Index(display_enriched.index.date)
-                    custom_times = [
-                        timestamp.strftime("%d %b %Y %H:%M IST")
-                        for timestamp in display_enriched.index
-                    ]
-                    session_tickvals = []
-                    session_ticktext = []
-                    session_start = 0
-                    for position in range(1, len(session_dates) + 1):
-                        if (
-                            position == len(session_dates)
-                            or session_dates[position] != session_dates[session_start]
-                        ):
-                            session_tickvals.append((session_start + position - 1) / 2)
-                            session_ticktext.append(
-                                display_enriched.index[session_start].strftime("%d %b")
+                            st.subheader("Indicator snapshots by timeframe")
+                            snapshot_cols = st.columns(2)
+                            for snapshot_col, timeframe in zip(
+                                snapshot_cols, ("5-minute", "15-minute")
+                            ):
+                                timeframe_setup = multi_timeframe["timeframes"][timeframe]
+                                signal_label = timeframe_setup["signal"].replace(
+                                    "_SETUP", ""
+                                ).replace("_", " ")
+                                with snapshot_col:
+                                    st.markdown(f"**{timeframe} indicators**")
+                                    metrics_row = st.columns(2)
+                                    metrics_row[0].metric("Research signal", signal_label)
+                                    metrics_row[1].metric("VWAP", f'{timeframe_setup["vwap"]:.2f}')
+                                    metrics_row = st.columns(2)
+                                    metrics_row[0].metric("RSI (14)", f'{timeframe_setup["rsi14"]:.1f}')
+                                    metrics_row[1].metric(
+                                        "MACD histogram",
+                                        f'{timeframe_setup["macd_hist"]:.4f}',
+                                    )
+                                    metrics_row = st.columns(2)
+                                    metrics_row[0].metric(
+                                        "Relative volume",
+                                        f'{timeframe_setup["relative_volume"]:.2f}x',
+                                    )
+                                    metrics_row[1].metric(
+                                        "ATR (14)",
+                                        (
+                                            f'{timeframe_setup["atr14"]:.2f}'
+                                            if timeframe_setup["atr14"] is not None
+                                            else "Warming up"
+                                        ),
+                                    )
+                                    st.caption(
+                                        f'Bullish checks: {timeframe_setup["bullish_points"]}/5 · '
+                                        f'Bearish checks: {timeframe_setup["bearish_points"]}/5'
+                                    )
+                            st.info(
+                                "Both snapshots use the same indicator definitions. "
+                                "The 15-minute snapshot is calculated from completed 15-minute candles only."
                             )
-                            session_start = position
+                            st.caption(multi_timeframe["warning"])
+                        except ValueError as exc:
+                            st.info(f"Indicator warm-up: {exc}")
 
-                    # Insert explicit gaps between VWAP sessions, but retain
-                    # the first VWAP value of each session.
-                    vwap_x = []
-                    vwap_y = []
-                    previous_session = None
-                    for position, (timestamp, value) in enumerate(
-                        zip(display_enriched.index, display_enriched["VWAP"])
-                    ):
-                        current_session = timestamp.date()
-                        if previous_session is not None and current_session != previous_session:
-                            vwap_x.append(None)
-                            vwap_y.append(None)
-                        vwap_x.append(position)
-                        vwap_y.append(value)
-                        previous_session = current_session
+                        # Use a sequential trading-bar axis instead of Plotly date
+                        # rangebreaks. This removes overnight/weekend gaps reliably,
+                        # while retaining each candle's real IST timestamp in hover.
+                        bar_positions = list(range(len(display_enriched)))
+                        session_dates = pd.Index(display_enriched.index.date)
+                        custom_times = [
+                            timestamp.strftime("%d %b %Y %H:%M IST")
+                            for timestamp in display_enriched.index
+                        ]
+                        session_tickvals = []
+                        session_ticktext = []
+                        session_start = 0
+                        for position in range(1, len(session_dates) + 1):
+                            if (
+                                position == len(session_dates)
+                                or session_dates[position] != session_dates[session_start]
+                            ):
+                                session_tickvals.append((session_start + position - 1) / 2)
+                                session_ticktext.append(
+                                    display_enriched.index[session_start].strftime("%d %b")
+                                )
+                                session_start = position
 
-                    price_fig = go.Figure()
-                    price_fig.add_trace(go.Candlestick(
-                        x=bar_positions,
-                        open=display_enriched["Open"],
-                        high=display_enriched["High"],
-                        low=display_enriched["Low"],
-                        close=display_enriched["Close"],
-                        name="Price",
-                        customdata=custom_times,
-                        increasing_line_color="#20b99a",
-                        decreasing_line_color="#ff5b61",
-                        hovertemplate=(
-                            "%{customdata}<br>Open: %{open:.2f}"
-                            "<br>High: %{high:.2f}<br>Low: %{low:.2f}"
-                            "<br>Close: %{close:.2f}<extra></extra>"
-                        ),
-                    ))
-                    price_fig.add_trace(go.Scatter(
-                        x=vwap_x, y=vwap_y,
-                        name="Session VWAP", mode="lines",
-                        line={"color": "#72c7ff", "width": 2},
-                        connectgaps=False,
-                        hovertemplate="Session VWAP: %{y:.2f}<extra></extra>",
-                    ))
-                    price_fig = plot_style(price_fig, 620)
-                    price_fig.update_layout(
-                        title="Price and session VWAP · IST · each trading bar equally spaced",
-                        hovermode="x unified",
-                        xaxis={
-                            "title": "Trading session (IST)",
-                            "tickmode": "array",
-                            "tickvals": session_tickvals,
-                            "ticktext": session_ticktext,
-                            "gridcolor": "#304155",
-                            "zerolinecolor": "#304155",
-                            "tickfont": {"color": "#dce6f2"},
-                            "showticklabels": True,
-                        },
-                        margin={"l": 12, "r": 12, "t": 55, "b": 45},
-                    )
-                    st.plotly_chart(
-                        price_fig, use_container_width=True,
-                        key="wp_intraday_price_chart",
-                    )
+                        # Insert explicit gaps between VWAP sessions, but retain
+                        # the first VWAP value of each session.
+                        vwap_x = []
+                        vwap_y = []
+                        previous_session = None
+                        for position, (timestamp, value) in enumerate(
+                            zip(display_enriched.index, display_enriched["VWAP"])
+                        ):
+                            current_session = timestamp.date()
+                            if previous_session is not None and current_session != previous_session:
+                                vwap_x.append(None)
+                                vwap_y.append(None)
+                            vwap_x.append(position)
+                            vwap_y.append(value)
+                            previous_session = current_session
 
-                    volume_fig = go.Figure([go.Bar(
-                        x=bar_positions,
-                        y=display_enriched["Volume"],
-                        name="Volume",
-                        customdata=custom_times,
-                        marker_color="#2685d8",
-                        hovertemplate="%{customdata}<br>Volume: %{y:,.0f}<extra></extra>",
-                    )])
-                    volume_fig = plot_style(volume_fig, 260)
-                    volume_fig.update_layout(
-                        title="Traded volume · aligned with price candles",
-                        hovermode="x unified",
-                        xaxis={
-                            "title": "Trading session (IST)",
-                            "tickmode": "array",
-                            "tickvals": session_tickvals,
-                            "ticktext": session_ticktext,
-                            "gridcolor": "#304155",
-                            "zerolinecolor": "#304155",
-                            "tickfont": {"color": "#dce6f2"},
-                            "showticklabels": True,
-                        },
-                        margin={"l": 12, "r": 12, "t": 45, "b": 45},
-                    )
-                    st.plotly_chart(
-                        volume_fig, use_container_width=True,
-                        key="wp_intraday_volume_chart",
-                    )
-                    candle_table = display_enriched.tail(20).reset_index()
-                    if "Date" in candle_table.columns:
-                        candle_table = candle_table.rename(
-                            columns={"Date": "Time (IST)"}
+                        price_fig = go.Figure()
+                        price_fig.add_trace(go.Candlestick(
+                            x=bar_positions,
+                            open=display_enriched["Open"],
+                            high=display_enriched["High"],
+                            low=display_enriched["Low"],
+                            close=display_enriched["Close"],
+                            name="Price",
+                            customdata=custom_times,
+                            increasing_line_color="#20b99a",
+                            decreasing_line_color="#ff5b61",
+                            hovertemplate=(
+                                "%{customdata}<br>Open: %{open:.2f}"
+                                "<br>High: %{high:.2f}<br>Low: %{low:.2f}"
+                                "<br>Close: %{close:.2f}<extra></extra>"
+                            ),
+                        ))
+                        price_fig.add_trace(go.Scatter(
+                            x=vwap_x, y=vwap_y,
+                            name="Session VWAP", mode="lines",
+                            line={"color": "#72c7ff", "width": 2},
+                            connectgaps=False,
+                            hovertemplate="Session VWAP: %{y:.2f}<extra></extra>",
+                        ))
+                        price_fig = plot_style(price_fig, 620)
+                        price_fig.update_layout(
+                            title="Price and session VWAP · IST · each trading bar equally spaced",
+                            hovermode="x unified",
+                            xaxis={
+                                "title": "Trading session (IST)",
+                                "tickmode": "array",
+                                "tickvals": session_tickvals,
+                                "ticktext": session_ticktext,
+                                "gridcolor": "#304155",
+                                "zerolinecolor": "#304155",
+                                "tickfont": {"color": "#dce6f2"},
+                                "showticklabels": True,
+                            },
+                            margin={"l": 12, "r": 12, "t": 55, "b": 45},
                         )
-                        candle_table["Time (IST)"] = pd.to_datetime(
-                            candle_table["Time (IST)"]
-                        ).dt.strftime("%Y-%m-%d %H:%M")
-                    if "ABOVE_VWAP" in candle_table.columns:
-                        candle_table["ABOVE_VWAP"] = candle_table[
-                            "ABOVE_VWAP"
-                        ].map({True: "YES", False: "NO"})
-                    display_table(candle_table)
+                        st.plotly_chart(
+                            price_fig, use_container_width=True,
+                            key="wp_intraday_price_chart",
+                        )
+
+                        volume_fig = go.Figure([go.Bar(
+                            x=bar_positions,
+                            y=display_enriched["Volume"],
+                            name="Volume",
+                            customdata=custom_times,
+                            marker_color="#2685d8",
+                            hovertemplate="%{customdata}<br>Volume: %{y:,.0f}<extra></extra>",
+                        )])
+                        volume_fig = plot_style(volume_fig, 260)
+                        volume_fig.update_layout(
+                            title="Traded volume · aligned with price candles",
+                            hovermode="x unified",
+                            xaxis={
+                                "title": "Trading session (IST)",
+                                "tickmode": "array",
+                                "tickvals": session_tickvals,
+                                "ticktext": session_ticktext,
+                                "gridcolor": "#304155",
+                                "zerolinecolor": "#304155",
+                                "tickfont": {"color": "#dce6f2"},
+                                "showticklabels": True,
+                            },
+                            margin={"l": 12, "r": 12, "t": 45, "b": 45},
+                        )
+                        st.plotly_chart(
+                            volume_fig, use_container_width=True,
+                            key="wp_intraday_volume_chart",
+                        )
+                        candle_table = display_enriched.tail(20).reset_index()
+                        if "Date" in candle_table.columns:
+                            candle_table = candle_table.rename(
+                                columns={"Date": "Time (IST)"}
+                            )
+                            candle_table["Time (IST)"] = pd.to_datetime(
+                                candle_table["Time (IST)"]
+                            ).dt.strftime("%Y-%m-%d %H:%M")
+                        if "ABOVE_VWAP" in candle_table.columns:
+                            candle_table["ABOVE_VWAP"] = candle_table[
+                                "ABOVE_VWAP"
+                            ].map({True: "YES", False: "NO"})
+                        display_table(candle_table)
+                        st.caption(
+                            "Table timestamps are Indian Standard Time (IST). "
+                            "ABOVE_VWAP shows YES when Close is above session VWAP, otherwise NO."
+                        )
+                    else:
+                        st.info(
+                            "Choose an NSE instrument, interval and lookback, then load candles. "
+                            "Zerodha historical data is subject to your Kite Connect plan and API limits."
+                        )
+
+
+        with market_wide_tab:
+            st.subheader("Market-wide NSE cash-equity discovery")
+            st.caption(
+                "Scans the active NSE cash-equity universe from your Zerodha instrument master. "
+                "Batched Zerodha quote snapshots screen the universe; only the strongest "
+                "25 candidates receive deeper daily/15m/5m candle analysis. Research only."
+            )
+            market_store = InstrumentStore()
+            active_nse_equities = market_store.list_instruments(
+                market="INDIA", exchange="NSE", segment="CASH",
+                instrument_type="SPOT", asset_class="EQUITY", active_only=True,
+            )
+            catalogue_count = len(active_nse_equities)
+            st.metric("Active NSE cash equities in catalogue", f"{catalogue_count:,}")
+            if not active_nse_equities:
+                st.warning(
+                    "No NSE cash-equity universe is stored. Open Instrument Explorer and "
+                    "select Refresh NSE cash catalogue before running market-wide discovery."
+                )
+            else:
+                st.info(
+                    "This is a separate scanner from your manually selected watchlist. "
+                    "It does not change your existing scanner settings or place orders."
+                )
+                max_deep = st.slider(
+                    "Number of candidates for deeper candle analysis",
+                    min_value=5, max_value=25, value=20, step=5,
+                    key="wp_market_wide_deep_limit",
+                )
+                if st.button(
+                    "Discover best NSE opportunities",
+                    type="primary",
+                    key="wp_run_market_wide_scan",
+                ):
+                    try:
+                        from scanner.market_wide import run_market_wide_intraday_scan
+                        with st.spinner(
+                            f"Screening {catalogue_count:,} NSE cash equities with batched "
+                            "Zerodha quotes, then analysing the strongest candidates..."
+                        ):
+                            discovery = run_market_wide_intraday_scan(
+                                active_nse_equities, max_candidates=max_deep
+                            )
+                        st.session_state["wp_market_wide_discovery"] = discovery
+                        st.session_state["wp_market_wide_scanned_at"] = pd.Timestamp.now(
+                            tz="Asia/Kolkata"
+                        ).isoformat()
+                    except Exception as exc:
+                        st.error(f"Market-wide Zerodha scan failed: {exc}")
+
+                discovery = st.session_state.get("wp_market_wide_discovery")
+                if discovery:
+                    metrics = st.columns(4)
+                    metrics[0].metric("Universe", f"{discovery.get('universe_count', 0):,}")
+                    metrics[1].metric("Valid quote snapshots", f"{discovery.get('quotes_valid_count', 0):,}")
+                    metrics[2].metric("Deep-analysis shortlist", f"{discovery.get('shortlist_count', 0):,}")
+                    results = discovery.get("analysis_results", [])
+                    metrics[3].metric("Candle analyses", f"{len([r for r in results if r.get('overall') != 'DATA_ERROR']):,}")
+
+                    if discovery.get("quote_error_batches"):
+                        st.warning(
+                            f"{len(discovery['quote_error_batches'])} quote batch(es) failed. "
+                            "Coverage is incomplete; inspect errors before relying on the ranking."
+                        )
+                        display_table(pd.DataFrame(discovery["quote_error_batches"]))
+
+                    if results:
+                        result_frame = pd.DataFrame(results)
+                        display_columns = [
+                            "symbol", "rank_score", "score_direction", "overall",
+                            "daily_trend", "15m_signal", "5m_signal",
+                            "relative_volume", "quote_change_pct", "quote_last_price",
+                            "intraday_age_minutes", "data_status", "intraday_as_of_ist",
+                            "error",
+                        ]
+                        result_frame = result_frame[
+                            [column for column in display_columns if column in result_frame.columns]
+                        ]
+                        st.subheader("Best opportunities — ranked research shortlist")
+                        display_table(result_frame)
+                        st.caption(
+                            "Ranking is based on deterministic timeframe alignment and relative "
+                            "volume, with Zerodha quote movement shown as additional context. "
+                            "It is not a probability, guarantee or order instruction."
+                        )
+                    elif discovery.get("status") == "NO_VALID_QUOTES":
+                        st.warning(
+                            "No valid Zerodha quote snapshots were received. No candle analysis "
+                            "was attempted; check login/session, catalogue and API response."
+                        )
                     st.caption(
-                        "Table timestamps are Indian Standard Time (IST). "
-                        "ABOVE_VWAP shows YES when Close is above session VWAP, otherwise NO."
-                    )
-                else:
-                    st.info(
-                        "Choose an NSE instrument, interval and lookback, then load candles. "
-                        "Zerodha historical data is subject to your Kite Connect plan and API limits."
+                        f"Quote source: {discovery.get('quote_source', 'Zerodha Kite')} · "
+                        f"Deep candle source: Zerodha Kite historical candles · "
+                        f"Research only: {discovery.get('research_only', True)}"
                     )
 
     with tab_market_analyst:
