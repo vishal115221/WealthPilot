@@ -24,6 +24,7 @@ from ai_layer.service import AIResearchService
 from ai_layer.ollama_provider import OllamaProvider
 from ai_layer.gemini_provider import GeminiProvider
 from ai_layer.hybrid_provider import HybridProvider
+from ai_layer.scanner_context import build_scanner_research_context
 from data.market_data import fetch_history
 from scanner.scanner import scan_watchlist
 from scanner.evaluation import evaluate_scanner_history
@@ -1204,6 +1205,7 @@ def render_scanner():
             else:
                 with st.spinner(f"Scanning {len(symbols)} symbols..."):
                     st.session_state["wp_scanner_results"] = scan_watchlist(symbols)
+                    st.session_state["wp_scanner_scanned_at"] = pd.Timestamp.now(tz="Asia/Kolkata").isoformat()
 
         results = st.session_state.get("wp_scanner_results")
         if results:
@@ -2437,6 +2439,23 @@ def render_ai_assistant():
         + " · Trading execution: disabled"
     )
 
+    scanner_results = st.session_state.get("wp_scanner_results") or []
+    include_scanner_context = False
+    if scanner_results:
+        include_scanner_context = st.checkbox(
+            "Include latest Stock Scanner results in AI context",
+            value=False,
+            key="wp_ai_include_scanner_context",
+            help="Sends a bounded summary of the latest daily historical scanner output to the selected AI provider.",
+        )
+        st.caption(
+            f"{len(scanner_results)} stored scanner rows available. "
+            "Only successful rows and selected technical fields are shared; "
+            "failed rows and unrelated account data are excluded."
+        )
+    else:
+        st.caption("Run Stock Scanner first if you want the AI Assistant to analyze scanner results.")
+
     history = st.session_state.setdefault("wp_ai_chat_history", [])
     for message in history:
         with st.chat_message(message["role"]):
@@ -2486,12 +2505,21 @@ def render_ai_assistant():
                         f'{item["role"].upper()}: {item["content"]}'
                         for item in recent_history
                     )
+                    market_context = {
+                        "user_question": question,
+                        "conversation_history": conversation_context,
+                    }
+                    if include_scanner_context:
+                        market_context["scanner_research"] = (
+                            build_scanner_research_context(
+                                scanner_results,
+                                scanned_at=st.session_state.get("wp_scanner_scanned_at"),
+                                max_candidates=20,
+                            )
+                        )
                     result = service.analyze(
                         "ANSWER_GENERAL_QUESTION", [], estimated_cost_inr=0,
-                        market_context={
-                            "user_question": question,
-                            "conversation_history": conversation_context,
-                        },
+                        market_context=market_context,
                         on_token=show_token,
                     )
 
