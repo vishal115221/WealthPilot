@@ -1,10 +1,12 @@
-﻿
-"""Backward-compatible facade for WealthPilot market data."""
+"""Backward-compatible facade for WealthPilot market data.
 
+Indian-market default is Zerodha Kite. Yahoo Finance is never selected
+implicitly; callers must explicitly inject a third-party provider.
+"""
 import pandas as pd
 
 from data.providers.base import MarketDataProvider
-from data.providers.yfinance_provider import YFinanceProvider
+from data.providers.zerodha_provider import ZerodhaMarketDataProvider
 
 
 def fetch_history(
@@ -14,17 +16,15 @@ def fetch_history(
     *,
     provider=None,
 ) -> pd.DataFrame:
-    """
-    Fetch historical candles.
+    """Fetch candles from Zerodha by default.
 
-    Supports both:
-    - Canonical providers implementing get_historical_candles()
-    - Legacy providers implementing fetch_history()
+    This returns Zerodha historical OHLCV candles, not a streaming live feed.
+    Fresh quote snapshots for paper execution use the separate quote service.
     """
     if not symbol or not symbol.strip():
         raise ValueError("A market symbol is required.")
 
-    selected_provider = provider if provider is not None else YFinanceProvider()
+    selected_provider = provider if provider is not None else ZerodhaMarketDataProvider()
     clean_symbol = symbol.strip()
 
     if hasattr(selected_provider, "get_historical_candles"):
@@ -35,13 +35,8 @@ def fetch_history(
         )
 
     if hasattr(selected_provider, "fetch_history"):
-        return selected_provider.fetch_history(
-            clean_symbol,
-            period,
-            interval,
-        )
+        return selected_provider.fetch_history(clean_symbol, period, interval)
 
     raise TypeError(
-        "Provider must implement get_historical_candles() "
-        "or fetch_history()."
+        "Provider must implement get_historical_candles() or fetch_history()."
     )
