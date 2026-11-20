@@ -198,7 +198,7 @@ def scan_intraday_universe(
                 "overall": "DATA_ERROR",
                 "rank_score": -1,
                 "error": str(exc),
-                "data_source": "Yahoo Finance historical (third-party)",
+                "data_source": "Zerodha Kite historical candles",
                 "research_only": True,
             })
 
