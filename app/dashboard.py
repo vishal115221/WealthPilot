@@ -24,7 +24,10 @@ from ai_layer.service import AIResearchService
 from ai_layer.ollama_provider import OllamaProvider
 from ai_layer.gemini_provider import GeminiProvider
 from ai_layer.hybrid_provider import HybridProvider
-from ai_layer.scanner_context import build_scanner_research_context
+from ai_layer.scanner_context import (
+    build_scanner_research_context,
+    build_intraday_research_context,
+)
 from data.market_data import fetch_history
 from scanner.scanner import scan_watchlist
 from scanner.evaluation import evaluate_scanner_history
@@ -1399,6 +1402,7 @@ def render_scanner():
                         st.session_state["wp_automated_intraday_results"] = (
                             scan_intraday_universe(intraday_symbols)
                         )
+                        st.session_state["wp_automated_intraday_scanned_at"] = pd.Timestamp.now(tz="Asia/Kolkata").isoformat()
                 except Exception as exc:
                     st.error(f"Automated intraday scan failed: {exc}")
 
@@ -2456,6 +2460,20 @@ def render_ai_assistant():
     else:
         st.caption("Run Stock Scanner first if you want the AI Assistant to analyze scanner results.")
 
+    intraday_results = st.session_state.get("wp_automated_intraday_results") or []
+    include_intraday_context = False
+    if intraday_results:
+        include_intraday_context = st.checkbox(
+            "Include latest automated intraday scan in AI context",
+            value=False,
+            key="wp_ai_include_intraday_context",
+            help="Shares a bounded summary of the existing 5m/15m/daily historical scanner output.",
+        )
+        st.caption(
+            f"{len(intraday_results)} stored intraday scan rows available. "
+            "Stale data and timeframe conflicts remain explicitly visible."
+        )
+
     history = st.session_state.setdefault("wp_ai_chat_history", [])
     for message in history:
         with st.chat_message(message["role"]):
@@ -2514,6 +2532,14 @@ def render_ai_assistant():
                             build_scanner_research_context(
                                 scanner_results,
                                 scanned_at=st.session_state.get("wp_scanner_scanned_at"),
+                                max_candidates=20,
+                            )
+                        )
+                    if include_intraday_context:
+                        market_context["intraday_scanner_research"] = (
+                            build_intraday_research_context(
+                                intraday_results,
+                                scanned_at=st.session_state.get("wp_automated_intraday_scanned_at"),
                                 max_candidates=20,
                             )
                         )
