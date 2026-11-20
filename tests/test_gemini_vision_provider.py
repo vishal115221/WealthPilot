@@ -78,7 +78,7 @@ def test_sends_chart_as_inline_image_and_returns_research_only_result():
     image_part = next(part for part in parts if "inline_data" in part)
     assert image_part["inline_data"]["mime_type"] == "image/png"
     assert base64.b64decode(image_part["inline_data"]["data"]) == b"chart-png"
-    assert "x-goog-api-key" in captured["headers"]
+    assert any(key.lower() == "x-goog-api-key" for key in captured["headers"])
     assert result.payload["action"] == "RESEARCH_ONLY"
     assert result.payload["summary"].startswith("The chart")
     assert result.actual_cost_inr == 0.0
