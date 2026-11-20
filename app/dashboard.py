@@ -2462,8 +2462,15 @@ def render_ai_assistant():
                 db_path=PROJECT_BUDGET_DB_PATH,
             )
             service = AIResearchService(
-                budget, provider=(HybridProvider(gemini=GeminiProvider(model=settings.gemini_model)) if use_gemini else OllamaProvider()),
-                enabled=True, max_output_tokens=900,
+                budget,
+                provider=(
+                    HybridProvider(
+                        gemini=GeminiProvider(model=settings.gemini_model)
+                    )
+                    if use_gemini else OllamaProvider()
+                ),
+                enabled=True,
+                max_output_tokens=900,
             )
             with st.chat_message("assistant"):
                 response_area = st.empty()
@@ -2502,8 +2509,7 @@ def render_ai_assistant():
             history.append({"role": "assistant", "content": answer})
         except Exception as exc:
             error_message = (
-                "The AI assistant could not complete the response. Check the Gemini key, internet connection, or local Ollama service. "
-                "Ollama is running and qwen3:4b is installed. Technical detail: "
+                "The AI assistant could not complete the response. Check the Gemini key, internet connection, or local Ollama service. Technical detail: "
                 + str(exc)
             )
             history.append({"role": "assistant", "content": error_message})
