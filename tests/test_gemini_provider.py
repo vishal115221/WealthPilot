@@ -27,7 +27,7 @@ def test_gemini_provider_posts_to_flash_lite_and_returns_research_only():
             300,
         )
     request = mocked.call_args.args[0]
-    assert request.full_url.endswith("/gemini-2.5-flash-lite:generateContent")
+    assert request.full_url.endswith("/gemini-3.5-flash-lite:generateContent")
     assert request.get_header("X-goog-api-key") == "test-secret"
     body = json.loads(request.data.decode("utf-8"))
     assert "Explain a moving average." in body["contents"][0]["parts"][0]["text"]
