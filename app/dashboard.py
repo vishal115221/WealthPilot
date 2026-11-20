@@ -46,6 +46,8 @@ from instruments.store import InstrumentStore
 from instruments.importers.zerodha import ZerodhaInstrumentImporter
 from data.zerodha_intraday import fetch_intraday_candles
 from scanner.intraday import add_intraday_indicators, classify_intraday_setup
+from ai_layer.market_analyst.service import MarketAnalyst
+from ai_layer.gemini_vision_provider import GeminiVisionProvider
 
 try:
     from brokers.zerodha.snapshot_store import (
@@ -578,8 +580,8 @@ def render_markets():
         "Markets & Opportunities",
         "Explore supported instruments, then apply a trading style. Catalogue data is separate from live prices.",
     )
-    tab_catalogue, tab_intraday, tab_history = st.tabs([
-        "Instrument Explorer", "Intraday Research", "Historical Chart"
+    tab_catalogue, tab_intraday, tab_market_analyst, tab_history = st.tabs([
+        "Instrument Explorer", "Intraday Research", "AI Market Analyst", "Historical Chart"
     ])
 
     with tab_catalogue:
@@ -1139,6 +1141,81 @@ def render_markets():
                         "Choose an NSE instrument, interval and lookback, then load candles. "
                         "Zerodha historical data is subject to your Kite Connect plan and API limits."
                     )
+
+    with tab_market_analyst:
+        st.subheader("AI Market Analyst")
+        st.caption("Research-only candle analysis and locally generated charts. Historical Yahoo Finance data is not a live market feed.")
+        c1, c2, c3 = st.columns([2, 1, 1])
+        symbol = c1.text_input("Yahoo Finance symbol", "RELIANCE.NS", key="wp_analyst_symbol")
+        period = c2.selectbox("History", ["1mo", "3mo", "6mo", "1y"], index=2, key="wp_analyst_period")
+        interval = c3.selectbox("Candle interval", ["1d", "1wk"], key="wp_analyst_interval")
+        if st.button("Load candles for AI analysis", type="primary", key="wp_analyst_load"):
+            try:
+                with st.spinner("Loading historical candles..."):
+                    frame = fetch_history(symbol.strip(), period=period, interval=interval)
+                if frame is None or frame.empty:
+                    st.session_state.pop("wp_analyst_frame", None)
+                    st.warning("No candles returned.")
+                else:
+                    st.session_state["wp_analyst_frame"] = frame
+                    st.session_state["wp_analyst_loaded_symbol"] = symbol.strip()
+                    st.session_state["wp_analyst_loaded_interval"] = interval
+            except Exception as exc:
+                st.session_state.pop("wp_analyst_frame", None)
+                st.error(f"Could not load candles: {exc}")
+
+        frame = st.session_state.get("wp_analyst_frame")
+        if frame is not None and not frame.empty:
+            loaded_symbol = st.session_state.get("wp_analyst_loaded_symbol", symbol)
+            loaded_interval = st.session_state.get("wp_analyst_loaded_interval", interval)
+            st.caption(f"{loaded_symbol} · {loaded_interval} · {len(frame):,} candles · latest {frame.index[-1]} · Yahoo Finance historical")
+            st.warning("Historical research only. This is not a live market feed and does not create orders or change risk controls.")
+            consent = st.checkbox(
+                "I consent to sending this chart and structured candle research data to Google Gemini for visual analysis.",
+                value=False, key="wp_analyst_vision_consent",
+                help="When unchecked, analysis and chart generation remain local. Data is sent only after you enable this option and run analysis.",
+            )
+            question = st.text_area(
+                "Analysis question",
+                "Analyze candlestick structure, trend, volume and risks. Compare bullish, bearish and neutral scenarios. Separate facts from hypotheses.",
+                key="wp_analyst_question", height=100,
+            )
+            if st.button("Analyze candles and generate chart", type="primary", key="wp_run_analyst"):
+                provider = GeminiVisionProvider() if consent else None
+                result = MarketAnalyst(vision_provider=provider).analyze(
+                    frame, symbol=loaded_symbol, timeframe=loaded_interval,
+                    use_vision=consent, question=question,
+                )
+                st.session_state["wp_analyst_result"] = result
+                st.session_state["wp_analyst_result_symbol"] = loaded_symbol
+
+            result = st.session_state.get("wp_analyst_result")
+            if result is not None and st.session_state.get("wp_analyst_result_symbol") == loaded_symbol:
+                st.subheader("Generated candlestick chart")
+                st.image(result.chart_png, caption=f"{loaded_symbol} · {loaded_interval} · research chart", use_container_width=True)
+                analysis = result.analysis
+                st.subheader("Deterministic candle analysis")
+                cols = st.columns(4)
+                cols[0].metric("Latest close", f"{analysis['latest_candle']['close']:,.2f}")
+                cols[1].metric("Candle direction", analysis["latest_candle"]["direction"])
+                cols[2].metric("Market structure", analysis["market_structure"]["classification"])
+                atr = analysis["volatility"]["atr14_simple_average_true_range"]
+                cols[3].metric("ATR(14)", f"{atr:.2f}" if atr is not None else "Unavailable")
+                st.write("Candle patterns:", ", ".join(analysis["latest_candle"]["patterns"]) or "None detected")
+                st.write("Trend context:", analysis["trend_context"])
+                st.write("Market structure:", analysis["market_structure"])
+                st.write("Volume context:", analysis["volume_context"])
+                st.caption("Pattern labels describe candle geometry; they are not standalone predictions.")
+                st.subheader("Visual AI interpretation")
+                if result.visual_status == "COMPLETED":
+                    st.write(result.visual_analysis)
+                elif result.visual_status == "NOT_REQUESTED":
+                    st.info("Visual AI was not requested. Local candle analysis is complete.")
+                else:
+                    st.warning(f"Visual AI status: {result.visual_status}. Configure GEMINI_API_KEY and a verified GEMINI_VISION_MODEL to enable it. Local analysis remains available.")
+                st.download_button("Download research chart (PNG)", data=result.chart_png, file_name=f"{loaded_symbol.replace('.', '_')}_{loaded_interval}_research.png", mime="image/png", key="wp_analyst_download")
+        else:
+            st.info("Load historical candles above to start AI Market Analyst research.")
 
     with tab_history:
         st.subheader("Historical Market Research")
