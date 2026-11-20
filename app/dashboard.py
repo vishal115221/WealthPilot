@@ -778,7 +778,7 @@ def render_markets():
                         f"{interval_limits[selected_interval]} days."
                     )
                 yahoo_symbol_input = st.text_input(
-                    "Yahoo Finance symbol (fallback)",
+                    "NSE symbol (fallback)",
                     value=f"{instrument_by_label[selected_label].symbol}.NS",
                     help="Used only if Zerodha candle access fails. Correct this ticker if Yahoo uses a different symbol.",
                     key="wp_intraday_yahoo_symbol",
@@ -908,7 +908,7 @@ def render_markets():
                             )
                             st.subheader("Three-timeframe research alignment")
                             st.caption(
-                                f'Daily trend source: Yahoo Finance historical daily candles · '
+                                f'Daily trend source: Zerodha Kite historical candles daily candles · '
                                 f'Last daily candle: {pd.Timestamp(daily_trend["as_of"]).strftime("%Y-%m-%d")}'
                             )
                             daily_cols = st.columns(3)
@@ -1122,7 +1122,7 @@ def render_markets():
         st.subheader("AI Market Analyst")
         st.caption("Research-only candle analysis and locally generated charts. Zerodha Kite historical candles are used; historical candles are not a streaming live feed.")
         c1, c2, c3 = st.columns([2, 1, 1])
-        symbol = c1.text_input("Yahoo Finance symbol", "RELIANCE.NS", key="wp_analyst_symbol")
+        symbol = c1.text_input("NSE symbol", "RELIANCE.NS", key="wp_analyst_symbol")
         period = c2.selectbox("History", ["1mo", "3mo", "6mo", "1y"], index=2, key="wp_analyst_period")
         interval = c3.selectbox("Candle interval", ["1d", "1wk"], key="wp_analyst_interval")
         if st.button("Load candles for AI analysis", type="primary", key="wp_analyst_load"):
@@ -1197,7 +1197,7 @@ def render_markets():
         st.subheader("Historical Market Research")
         st.caption("Historical candles via Yahoo Finance — not a Zerodha live market feed.")
         c1, c2, c3 = st.columns([2, 1, 1])
-        symbol = c1.text_input("Yahoo Finance symbol", "RELIANCE.NS", key="wp_market_symbol_input")
+        symbol = c1.text_input("NSE symbol", "RELIANCE.NS", key="wp_market_symbol_input")
         period = c2.selectbox("History", ["1mo", "3mo", "6mo", "1y", "2y", "5y"], index=2, key="wp_market_period")
         interval = c3.selectbox("Candle interval", ["1d", "1wk", "1mo"], key="wp_market_interval")
         if st.button("Load historical chart", type="primary", key="wp_load_market_history"):
@@ -1292,7 +1292,7 @@ def render_scanner():
             st.caption(
                 "Daily long-only research candidates for a 1–4 week holding horizon. "
                 "Uses the daily scanner's latest available OHLCV candle and third-party "
-                "Yahoo Finance historical data. Levels are indicative; no orders or "
+                "Zerodha Kite historical candles data. Levels are indicative; no orders or "
                 "position sizes are created here."
             )
             swing_cost_bps = st.number_input(
@@ -1634,10 +1634,10 @@ def render_scanner():
             st.caption(
                 f"{successful}/{len(automated_results)} symbols scanned successfully. "
                 "Ranking uses daily/15m/5m alignment and relative volume; it is not a probability "
-                "or recommendation. Data status and candle age are shown; Yahoo data is never live."
+                "or recommendation. Data status and candle age are shown; Zerodha historical candles are not streaming live quotes."
             )
             st.warning(
-                "Research-only scanner. ATR levels are indicative calculations, not "
+                "Zerodha-data research scanner. ATR levels are indicative calculations, not "
                 "approved orders or guaranteed fills. Any Paper preview is read-only "
                 "and requires a separate explicit approval workflow before execution."
             )
@@ -1861,7 +1861,7 @@ def render_analytics():
             "SBIN.NS\nLT.NS\nITC.NS\nBHARTIARTL.NS\nAXISBANK.NS"
         )
         portfolio_symbols_text = st.text_area(
-            "NSE universe — one Yahoo Finance symbol per line",
+            "NSE universe — one NSE symbol per line",
             value=st.session_state.get("wp_portfolio_bt_symbols", default_symbols),
             height=180,
             key="wp_portfolio_bt_symbols_input",
