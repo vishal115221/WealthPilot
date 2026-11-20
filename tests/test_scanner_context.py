@@ -63,3 +63,43 @@ def test_caps_candidates_and_does_not_treat_scanner_classification_as_trade_dire
     context = build_scanner_research_context(results, max_candidates=10)
     assert context["candidate_count"] == 10
     assert all("direction" not in candidate for candidate in context["candidates"])
+
+
+
+def test_intraday_context_marks_data_non_live_and_filters_errors():
+    from ai_layer.scanner_context import build_intraday_research_context
+
+    context = build_intraday_research_context([
+        {
+            "symbol": "RELIANCE.NS",
+            "overall": "BULLISH",
+            "rank_score": 8,
+            "daily_trend": "BULLISH",
+            "15m_signal": "BULLISH",
+            "5m_signal": "BEARISH",
+            "intraday_age_minutes": 45,
+            "data_status": "STALE_DURING_MARKET_HOURS",
+            "data_is_live": True,
+            "data_source": "untrusted source text",
+            "api_key": "must-not-leak",
+        },
+        {"symbol": "TCS.NS", "overall": "DATA_ERROR", "error": "failed"},
+    ], scanned_at="2026-11-20T12:00:00+05:30")
+
+    assert context["candidate_count"] == 1
+    assert context["excluded_error_count"] == 1
+    candidate = context["candidates"][0]
+    assert candidate["data_is_live"] is False
+    assert candidate["intraday_age_minutes"] == 45
+    assert candidate["data_status"] == "STALE_DURING_MARKET_HOURS"
+    assert "api_key" not in candidate
+    assert context["research_only"] is True
+
+
+def test_intraday_context_validates_input():
+    from ai_layer.scanner_context import build_intraday_research_context
+
+    with pytest.raises(TypeError):
+        build_intraday_research_context({})
+    with pytest.raises(ValueError):
+        build_intraday_research_context([], max_candidates=0)
