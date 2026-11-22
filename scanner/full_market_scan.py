@@ -86,9 +86,10 @@ def run_full_nse_horizon_scan(
     if not symbols:
         raise ValueError("No active NSE cash equities found. Refresh the Zerodha NSE catalogue.")
 
-    provider = None
-    if candle_fetcher is None or (selected_horizon == "SWING" and benchmark_frame is None):
-        provider = ZerodhaMarketDataProvider()
+    # An injected candle_fetcher is a complete data-source override (used by
+    # tests and offline runs). Only construct the authenticated Zerodha provider
+    # when the scanner itself owns data retrieval.
+    provider = ZerodhaMarketDataProvider() if candle_fetcher is None else None
 
     if candle_fetcher is None:
         candle_fetcher = lambda symbol, period, interval: provider.get_historical_candles(
