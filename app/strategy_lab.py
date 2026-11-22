@@ -60,6 +60,73 @@ def render_strategy_lab() -> None:
                     st.error(str(exc))
                     st.rerun()
 
+    st.divider()
+    st.subheader("Run a strategy scan")
+    st.caption("Scans up to 25 NSE symbols using Zerodha historical candles. AI comparison is optional and remains advisory.")
+    scan_symbols_text = st.text_input(
+        "NSE symbols (comma-separated, up to 25)",
+        value="RELIANCE, TCS, INFY",
+        key="wp_strategy_scan_symbols",
+    )
+    scan_horizon = st.selectbox(
+        "Scan horizon", ["SWING", "INTRADAY"], key="wp_strategy_scan_horizon"
+    )
+    if st.button("Run enabled strategies", type="primary", key="wp_run_strategy_scan"):
+        symbols = [item.strip().upper() for item in scan_symbols_text.split(",") if item.strip()]
+        try:
+            from scanner.opportunity_pipeline import scan_zerodha_strategy_universe
+            from config.settings import settings
+            ai_service = None
+            if settings.ai_enabled:
+                from ai_layer.factory import build_ai_research_service
+                ai_service = build_ai_research_service()
+            result = scan_zerodha_strategy_universe(
+                symbols,
+                horizon=scan_horizon,
+                ai_service=ai_service,
+                estimated_ai_cost_inr=0.0,
+            )
+            st.session_state["wp_last_strategy_scan"] = result
+        except Exception as exc:
+            st.error(f"Strategy scan failed: {exc}")
+
+    last_scan = st.session_state.get("wp_last_strategy_scan")
+    if last_scan:
+        st.write(
+            f"**{last_scan.get('horizon')} scan:** "
+            f"{last_scan.get('candidate_count', 0)} long candidates from "
+            f"{last_scan.get('symbols_fetched', last_scan.get('symbols_received', 0))} fetched symbols"
+        )
+        if last_scan.get("candidates"):
+            st.dataframe(pd.DataFrame([{
+                "Symbol": item["signal"].symbol,
+                "Strategy": item["strategy_id"],
+                "Score": item["signal"].score,
+                "Entry reference": item["signal"].entry_price,
+                "Stop reference": item["signal"].stop_loss,
+                "Target reference": item["signal"].target_1,
+                "As of": item["signal"].as_of,
+                "Risk sizing": item["risk_sizing_status"],
+            } for item in last_scan["candidates"]]), use_container_width=True, hide_index=True)
+        else:
+            st.info("No enabled strategy produced a qualifying long candidate.")
+        if last_scan.get("ai_analysis_performed"):
+            st.markdown("**AI comparison**")
+            st.write(last_scan.get("ai_summary", ""))
+            if last_scan.get("ai_risks"):
+                st.warning("AI-noted risks: " + "; ".join(last_scan["ai_risks"]))
+            if last_scan.get("ai_uncertainties"):
+                st.caption("Uncertainties: " + "; ".join(last_scan["ai_uncertainties"]))
+        else:
+            st.caption("AI comparison was not run. Set AI_ENABLED=true in .env and configure Gemini or local Ollama to enable it.")
+        if last_scan.get("errors"):
+            with st.expander(f"Data/strategy issues ({len(last_scan['errors'])})"):
+                st.json(last_scan["errors"])
+        st.warning(
+            "These are research candidates only. Position sizing and central risk review "
+            "have not run, so no proposal has been sent to the approval inbox and no order was placed."
+        )
+
     records = load_registry(REGISTRY_PATH)
     st.subheader("Research proposal catalogue")
     registered_versions = {item["version_id"] for item in records}
