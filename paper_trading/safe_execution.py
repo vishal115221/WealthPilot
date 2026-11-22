@@ -17,6 +17,7 @@ from paper_trading.execution import (
 from paper_trading.daily_pnl_tracker import update_daily_pnl
 from data.zerodha_quote_service import fetch_paper_position_quotes
 from risk_manager.engine import evaluate_paper_trade
+from config.capabilities import require_capability, require_capabilities
 
 
 def execute_approved_paper_order(
@@ -31,6 +32,7 @@ def execute_approved_paper_order(
     now=None,
     max_entry_deviation_fraction=0.01,
     strategy="UNATTRIBUTED",
+    capability_db_path=None,
 ):
     """Validate and execute a paper BUY using tracker-derived daily P&L.
 
@@ -39,6 +41,9 @@ def execute_approved_paper_order(
 
     Supports NSE cash-equity paper orders only.
     """
+
+    capability_kwargs = {} if capability_db_path is None else {"db_path": capability_db_path}
+    require_capability("trading.paper", **capability_kwargs)
 
     if quote_client is None:
         raise ValueError("A Zerodha quote client is required.")
@@ -52,6 +57,12 @@ def execute_approved_paper_order(
     strategy = str(strategy).strip().upper()
     if strategy not in {"INTRADAY", "SWING", "UNATTRIBUTED"}:
         raise ValueError("Strategy must be INTRADAY, SWING or UNATTRIBUTED.")
+
+    require_capability("segment.nse_cash", **capability_kwargs)
+    if strategy == "INTRADAY":
+        require_capability("strategy.intraday", **capability_kwargs)
+    elif strategy == "SWING":
+        require_capability("strategy.swing", **capability_kwargs)
 
     if exchange != "NSE":
         raise ValueError(
