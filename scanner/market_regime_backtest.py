@@ -3,6 +3,7 @@
 This evaluates what the market did AFTER each regime observation. It does not
 simulate a trading strategy, assume fills, or represent investable returns.
 """
+from config.capabilities import require_capability
 from __future__ import annotations
 
 import math
@@ -22,6 +23,7 @@ def evaluate_market_regime_history(
 
     At timestamp t, the classifier sees only candles through t. Forward
     returns begin at t's close and end h sessions later. Rows without a full
+    require_capability("research.backtesting")
     forward horizon are excluded from outcome summaries.
     """
     if not isinstance(forward_horizons, tuple) or not forward_horizons:
