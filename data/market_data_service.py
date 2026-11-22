@@ -6,12 +6,13 @@ from data.providers.zerodha_provider import ZerodhaMarketDataProvider
 
 
 def get_historical_candles(
-    provider: MarketDataProvider | None = None,
-    symbol: str = "",
+    symbol: str,
     period: str = "6mo",
     interval: str = "1d",
+    *,
+    provider: MarketDataProvider | None = None,
 ) -> pd.DataFrame:
-    """Fetch and validate candles; injected providers are intended for tests.
+    """Fetch and validate candles; provider injection supports isolated tests.
 
     Production calls default to Zerodha Kite. No third-party fallback is used.
     """
