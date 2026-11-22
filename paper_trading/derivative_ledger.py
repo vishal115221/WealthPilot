@@ -174,3 +174,74 @@ def get_derivative_positions(db_path=DEFAULT_DB_PATH):
             SELECT * FROM paper_derivative_positions ORDER BY contract_key
         """).fetchall()
     return [dict(row) for row in rows]
+
+
+def ensure_derivative_safety_schema(db_path=DEFAULT_DB_PATH):
+    with _connect(db_path) as connection:
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS paper_derivative_safety_controls (
+                id INTEGER PRIMARY KEY CHECK (id=1),
+                entries_halted INTEGER NOT NULL DEFAULT 0 CHECK (entries_halted IN (0,1)),
+                reason TEXT,
+                max_risk_fraction REAL NOT NULL DEFAULT 0.01,
+                max_open_positions INTEGER NOT NULL DEFAULT 5,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        connection.execute("""
+            INSERT OR IGNORE INTO paper_derivative_safety_controls (id)
+            VALUES (1)
+        """)
+
+
+def get_derivative_kill_switch(db_path=DEFAULT_DB_PATH):
+    ensure_derivative_safety_schema(db_path)
+    with _connect(db_path) as connection:
+        row = connection.execute(
+            "SELECT * FROM paper_derivative_safety_controls WHERE id=1"
+        ).fetchone()
+    return {
+        "entries_halted": bool(row["entries_halted"]),
+        "reason": row["reason"],
+        "max_risk_fraction": float(row["max_risk_fraction"]),
+        "max_open_positions": int(row["max_open_positions"]),
+        "updated_at": row["updated_at"],
+    }
+
+
+def set_derivative_kill_switch(enabled, reason=None, db_path=DEFAULT_DB_PATH):
+    if not isinstance(enabled, bool):
+        raise ValueError("enabled must be a boolean.")
+    reason = str(reason).strip() if reason is not None else None
+    if enabled and not reason:
+        reason = "Manually halted"
+    if len(reason or "") > 250:
+        raise ValueError("Kill-switch reason must be at most 250 characters.")
+    ensure_derivative_safety_schema(db_path)
+    with _connect(db_path) as connection:
+        connection.execute("""
+            UPDATE paper_derivative_safety_controls
+            SET entries_halted=?, reason=?, updated_at=CURRENT_TIMESTAMP
+            WHERE id=1
+        """, (int(enabled), reason if enabled else None))
+    return get_derivative_kill_switch(db_path)
+
+
+def configure_derivative_risk_limits(
+    *, max_risk_fraction=0.01, max_open_positions=5,
+    db_path=DEFAULT_DB_PATH,
+):
+    fraction = Decimal(str(max_risk_fraction))
+    if not fraction.is_finite() or not Decimal("0") < fraction <= Decimal("0.02"):
+        raise ValueError("max_risk_fraction must be greater than 0 and at most 2%.")
+    if isinstance(max_open_positions, bool) or not isinstance(max_open_positions, int) or not 1 <= max_open_positions <= 20:
+        raise ValueError("max_open_positions must be an integer from 1 to 20.")
+    ensure_derivative_safety_schema(db_path)
+    with _connect(db_path) as connection:
+        connection.execute("""
+            UPDATE paper_derivative_safety_controls
+            SET max_risk_fraction=?, max_open_positions=?,
+                updated_at=CURRENT_TIMESTAMP
+            WHERE id=1
+        """, (float(fraction), max_open_positions))
+    return get_derivative_kill_switch(db_path)
