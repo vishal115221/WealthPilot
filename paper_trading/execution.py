@@ -157,6 +157,14 @@ def _execute_paper_order(
             )
 
         if idempotency_key is not None:
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS paper_proposal_executions (
+                    proposal_id TEXT PRIMARY KEY,
+                    order_id INTEGER UNIQUE,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (order_id) REFERENCES paper_orders(id)
+                )
+            """)
             if (
                 not isinstance(idempotency_key, str)
                 or len(idempotency_key) != 64
@@ -539,3 +547,46 @@ def get_aggregate_open_risk(db_path=DEFAULT_DB_PATH):
             "Planned stop risk is an estimate, not a guaranteed maximum loss."
         ),
     }
+
+def get_paper_proposal_execution(proposal_id, db_path=DEFAULT_DB_PATH):
+    """Return the already-committed paper order for a proposal, if any."""
+    if (
+        not isinstance(proposal_id, str)
+        or len(proposal_id) != 64
+        or any(ch not in "0123456789abcdef" for ch in proposal_id)
+    ):
+        raise ValueError("proposal_id must be a lowercase SHA-256 ID.")
+    with _connect(db_path) as connection:
+        table = connection.execute("""
+            SELECT 1 FROM sqlite_master
+            WHERE type='table' AND name='paper_proposal_executions'
+        """).fetchone()
+        if table is None:
+            return None
+        row = connection.execute("""
+            SELECT o.*, t.fees_paise, t.realized_pnl_paise,
+                   a.available_cash_paise
+            FROM paper_proposal_executions p
+            JOIN paper_orders o ON o.id=p.order_id
+            JOIN paper_trades t ON t.order_id=o.id
+            JOIN paper_account a ON a.id=1
+            WHERE p.proposal_id=?
+        """, (proposal_id,)).fetchone()
+    if row is None:
+        return None
+    return {
+        "order_id": row["id"],
+        "symbol": row["symbol"],
+        "exchange": row["exchange"],
+        "side": row["side"],
+        "quantity": row["quantity"],
+        "execution_price": row["price_paise"] / 100,
+        "gross_value": (row["price_paise"] * row["quantity"]) / 100,
+        "fees": row["fees_paise"] / 100,
+        "realized_pnl": row["realized_pnl_paise"] / 100,
+        "available_cash": row["available_cash_paise"] / 100,
+        "strategy": row["strategy"],
+        "status": row["status"],
+        "duplicate": True,
+    }
+
