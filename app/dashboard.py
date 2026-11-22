@@ -1906,7 +1906,14 @@ def render_scanner():
                         "stop executes as planned; gaps, slippage and actual fees can increase losses."
                     )
 
-                    st.subheader("Explicit Paper order approval")
+                    st.subheader("Manual Paper order confirmation")
+                    st.caption(f"Active operating mode: {settings.operating_mode}")
+                    if settings.operating_mode != "MANUAL":
+                        st.warning(
+                            "Manual Paper entries are disabled because the active operating "
+                            f"mode is {settings.operating_mode}. Use its dedicated workflow only "
+                            "after that workflow has been implemented and validated."
+                        )
                     st.caption(
                         "This submits a simulated BUY to the isolated Paper ledger only. "
                         "Before recording a fill, WealthPilot re-fetches a fresh Zerodha quote "
@@ -1936,7 +1943,8 @@ def render_scanner():
                         type="primary",
                         key="wp_execute_approved_paper_buy",
                         disabled=(
-                            selected_preview["preview_status"] != "READY_FOR_EXPLICIT_PAPER_APPROVAL"
+                            settings.operating_mode != "MANUAL"
+                            or selected_preview["preview_status"] != "READY_FOR_EXPLICIT_PAPER_APPROVAL"
                             or not approval_confirmed
                         ),
                     ):
@@ -1955,6 +1963,7 @@ def render_scanner():
                                     fee_rate=0.001,
                                     db_path=PAPER_DB_PATH,
                                     strategy="INTRADAY",
+                                    explicit_user_action=True,
                                 )
                             st.success(
                                 f"Paper BUY filled: {execution['quantity']} {selected_candidate} "
@@ -3654,13 +3663,14 @@ def render_settings():
     )
 
     st.subheader("Trading safety")
-    a, b, c = st.columns(3)
-    a.metric("Trading mode", settings.trading_mode)
-    b.metric(
+    a, b, c, d = st.columns(4)
+    a.metric("Portfolio mode", settings.trading_mode)
+    b.metric("Operating mode", settings.operating_mode)
+    c.metric(
         "Live trading",
         "Enabled" if settings.live_trading_enabled else "Disabled",
     )
-    c.metric(
+    d.metric(
         "Order approval",
         "Required" if settings.require_order_approval else "Not required",
     )
