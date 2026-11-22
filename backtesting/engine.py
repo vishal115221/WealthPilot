@@ -11,6 +11,7 @@ liquidity constraints, partial fills, or broker-specific charges.
 import pandas as pd
 
 from strategies.moving_average_rsi import generate_signals
+from config.capabilities import require_capability
 
 
 def run_backtest(
@@ -18,7 +19,8 @@ def run_backtest(
     initial_capital: float = 50_000,
     fee_rate: float = 0.001,
 ) -> dict:
-    """Run a long-only, all-in/all-out backtest."""
+    """Run a long-only, all-in/all-out swing research backtest."""
+    require_capability("strategy.swing")
 
     if initial_capital <= 0:
         raise ValueError("initial_capital must be positive.")
