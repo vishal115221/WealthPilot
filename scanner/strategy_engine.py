@@ -204,9 +204,11 @@ def evaluate_enabled_strategies(frame: pd.DataFrame, *, symbol: str, data_source
     selected_horizon = horizon.strip().upper() if isinstance(horizon, str) else ""
     if selected_horizon not in {"SWING", "INTRADAY"}:
         raise ValueError("horizon must be SWING or INTRADAY.")
-    selected = enabled_strategy_ids or [
-        item.strategy_id for item in _DEFINITIONS if item.horizon == selected_horizon
-    ]
+    if enabled_strategy_ids is None:
+        from scanner.strategy_preferences import enabled_strategy_ids as load_enabled_strategy_ids
+        selected = load_enabled_strategy_ids(selected_horizon)
+    else:
+        selected = tuple(enabled_strategy_ids)
     results = []
     for strategy_id in selected:
         definition = STRATEGY_LIBRARY.get(strategy_id)
