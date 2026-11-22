@@ -134,11 +134,8 @@ def classify_market_regime(frame: pd.DataFrame) -> dict:
         regime = "HIGH_VOLATILITY"
         reason = "Recent 20-session realized volatility is at least 1.5x its 50-session baseline."
         confidence = min(1.0, recent_vol / (baseline_vol * 2.0))
-    elif baseline_vol > 0 and recent_vol <= baseline_vol * 0.65:
-        regime = "LOW_VOLATILITY"
-        reason = "Recent 20-session realized volatility is at most 0.65x its 50-session baseline."
-        confidence = min(1.0, baseline_vol / max(recent_vol, 1e-12) / 2.0)
     elif last > ma20 > ma50 and slope20 > 0.002:
+        # Directional structure takes precedence over a quiet but persistent trend.
         regime = "TRENDING_BULLISH"
         reason = "Close is above rising SMA20 and SMA50."
         confidence = min(1.0, 0.5 + abs(slope20) * 20)
@@ -146,6 +143,10 @@ def classify_market_regime(frame: pd.DataFrame) -> dict:
         regime = "TRENDING_BEARISH"
         reason = "Close is below falling SMA20 and SMA50."
         confidence = min(1.0, 0.5 + abs(slope20) * 20)
+    elif baseline_vol > 0 and recent_vol <= baseline_vol * 0.65:
+        regime = "LOW_VOLATILITY"
+        reason = "Recent 20-session realized volatility is at most 0.65x its 50-session baseline."
+        confidence = min(1.0, baseline_vol / max(recent_vol, 1e-12) / 2.0)
     else:
         regime = "SIDEWAYS"
         reason = "Trend alignment is mixed and volatility is not at an extreme."
