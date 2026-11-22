@@ -91,14 +91,11 @@ def _quote_check(quote, *, market_open):
     bid = _positive_number(buys[0].get("price")) if buys and isinstance(buys[0], dict) else None
     ask = _positive_number(sells[0].get("price")) if sells and isinstance(sells[0], dict) else None
     if bid is None or ask is None or ask < bid:
-        return "FAIL", "Usable best bid/ask depth is unavailable or crossed.", {
-            "last_price": last, "volume": volume, "open_interest": oi,
-        }
+        return "FAIL", "Usable best bid/ask depth is unavailable or crossed.", metrics
     spread_pct = ((ask - bid) / last) * 100
-    metrics = {
-        "last_price": last, "volume": volume, "open_interest": oi,
+    metrics.update({
         "bid": bid, "ask": ask, "spread_pct": round(spread_pct, 4),
-    }
+    })
     if spread_pct > 3:
         return "FAIL", f"Bid/ask spread {spread_pct:.2f}% exceeds the 3% diagnostic threshold.", metrics
     if volume == 0:
@@ -121,6 +118,48 @@ def _sample_sort_key(item):
     )
 
 
+def _select_option_samples(items, today, limit):
+    """Choose a small strike-diverse sample from the nearest index option chain."""
+    eligible = [
+        item for item in items
+        if item.expiry is not None and item.expiry >= today
+        and item.provider_symbol and item.provider_token
+        and str(item.provider_token).isdigit() and item.strike is not None
+    ]
+    if not eligible:
+        return []
+    eligible.sort(key=_sample_sort_key)
+    index_items = [item for item in eligible if (item.underlying_symbol or "").upper() in INDEX_UNDERLYINGS]
+    pool = index_items or eligible
+    nearest_expiry = min(item.expiry for item in pool)
+    pool = [item for item in pool if item.expiry == nearest_expiry]
+    underlying = sorted({(item.underlying_symbol or "").upper() for item in pool})[0]
+    pool = [item for item in pool if (item.underlying_symbol or "").upper() == underlying]
+    strikes = sorted({float(item.strike) for item in pool})
+    center = strikes[len(strikes) // 2]
+    pool.sort(key=lambda item: (
+        abs(float(item.strike) - center),
+        0 if getattr(item.option_type, "value", item.option_type) == "CALL" else 1,
+        float(item.strike),
+        item.symbol,
+    ))
+    selected = []
+    seen_types = set()
+    for item in pool:
+        option_type = getattr(item.option_type, "value", item.option_type)
+        if option_type not in seen_types:
+            selected.append(item)
+            seen_types.add(option_type)
+            if len(selected) >= limit:
+                return selected
+    for item in pool:
+        if item not in selected:
+            selected.append(item)
+        if len(selected) >= limit:
+            break
+    return selected
+
+
 def validate_zerodha_fno_data(
     kite_client,
     store: InstrumentStore | None = None,
@@ -128,6 +167,7 @@ def validate_zerodha_fno_data(
     now: datetime | None = None,
     history_lookback_days: int = 10,
     max_samples_per_type: int = 1,
+    max_option_samples: int = 3,
 ):
     """Run bounded, read-only NFO diagnostics against stored contracts and Kite."""
     if not hasattr(kite_client, "quote") or not hasattr(kite_client, "historical_data"):
@@ -136,6 +176,8 @@ def validate_zerodha_fno_data(
         raise ValueError("history_lookback_days must be a positive integer.")
     if isinstance(max_samples_per_type, bool) or not isinstance(max_samples_per_type, int) or max_samples_per_type < 1:
         raise ValueError("max_samples_per_type must be a positive integer.")
+    if isinstance(max_option_samples, bool) or not isinstance(max_option_samples, int) or max_option_samples < 1:
+        raise ValueError("max_option_samples must be a positive integer.")
 
     store = store or InstrumentStore()
     now = now or datetime.now(IST)
@@ -182,15 +224,16 @@ def validate_zerodha_fno_data(
     ))
 
     samples = []
-    for kind, items in (("FUTURE", futures), ("OPTION", options)):
-        eligible = [
-            item for item in items
-            if item.expiry is not None and item.expiry >= today
-            and item.provider_symbol and item.provider_token
-            and str(item.provider_token).isdigit()
-        ]
-        eligible.sort(key=_sample_sort_key)
-        samples.extend((kind, item) for item in eligible[:max_samples_per_type])
+    eligible_futures = [
+        item for item in futures
+        if item.expiry is not None and item.expiry >= today
+        and item.provider_symbol and item.provider_token
+        and str(item.provider_token).isdigit()
+    ]
+    eligible_futures.sort(key=_sample_sort_key)
+    samples.extend(("FUTURE", item) for item in eligible_futures[:max_samples_per_type])
+    option_samples = _select_option_samples(options, today, max_option_samples)
+    samples.extend(("OPTION", item) for item in option_samples)
 
     quote_results = {}
     if samples:
@@ -243,6 +286,10 @@ def validate_zerodha_fno_data(
             checks.append(_check(
                 f"{kind.lower()}_historical:{item.symbol}", "FAIL",
                 f"Kite historical-data request failed: {exc}",
+                instrument_token=item.provider_token,
+                requested_from=from_date.isoformat(),
+                requested_to=local_now.isoformat(),
+                interval=DERIVATIVE_INTERVAL,
             ))
 
     failures = sum(check["status"] == "FAIL" for check in checks)
