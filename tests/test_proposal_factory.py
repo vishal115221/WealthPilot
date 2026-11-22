@@ -1,6 +1,14 @@
 import pytest
 
+from config.capabilities import initialize_registry
 from trading_modes.proposal_factory import build_trade_proposal_from_preview
+
+
+@pytest.fixture
+def capability_db(tmp_path):
+    path = tmp_path / "capabilities.db"
+    initialize_registry(path)
+    return path
 
 
 def intraday_scan(**overrides):
@@ -51,12 +59,13 @@ def preview(**overrides):
     return values
 
 
-def test_builds_immutable_intraday_proposal_from_ready_preview():
+def test_builds_immutable_intraday_proposal_from_ready_preview(capability_db):
     result = build_trade_proposal_from_preview(
         intraday_scan(),
         intraday_setup(),
         preview(),
         strategy="INTRADAY",
+        capability_db_path=capability_db,
     ).to_record()
 
     assert result["symbol"] == "INFY"
@@ -70,7 +79,7 @@ def test_builds_immutable_intraday_proposal_from_ready_preview():
     assert result["research_only"] is True
 
 
-def test_builds_swing_proposal_from_eligible_daily_signal():
+def test_builds_swing_proposal_from_eligible_daily_signal(capability_db):
     scan = {
         "symbol": "TCS",
         "date": "2026-11-13",
@@ -95,7 +104,8 @@ def test_builds_swing_proposal_from_eligible_daily_signal():
     )
 
     result = build_trade_proposal_from_preview(
-        scan, setup, swing_preview, strategy="SWING"
+        scan, setup, swing_preview, strategy="SWING",
+        capability_db_path=capability_db,
     ).to_record()
 
     assert result["symbol"] == "TCS"
@@ -103,41 +113,45 @@ def test_builds_swing_proposal_from_eligible_daily_signal():
     assert result["score"] == 88
 
 
-def test_ineligible_preview_cannot_become_proposal():
+def test_ineligible_preview_cannot_become_proposal(capability_db):
     with pytest.raises(ValueError, match="READY"):
         build_trade_proposal_from_preview(
             intraday_scan(),
             intraday_setup(),
             preview(preview_status="BLOCKED"),
             strategy="INTRADAY",
+            capability_db_path=capability_db,
         )
 
 
-def test_bearish_or_conflicted_signal_cannot_become_long_proposal():
+def test_bearish_or_conflicted_signal_cannot_become_long_proposal(capability_db):
     with pytest.raises(ValueError, match="LONG"):
         build_trade_proposal_from_preview(
             intraday_scan(timeframe_conflict=True),
             intraday_setup(),
             preview(),
             strategy="INTRADAY",
+            capability_db_path=capability_db,
         )
 
 
-def test_preview_symbol_must_match_scanner_symbol():
+def test_preview_symbol_must_match_scanner_symbol(capability_db):
     with pytest.raises(ValueError, match="symbol"):
         build_trade_proposal_from_preview(
             intraday_scan(),
             intraday_setup(),
             preview(symbol="TCS"),
             strategy="INTRADAY",
+            capability_db_path=capability_db,
         )
 
 
-def test_preview_strategy_must_match_requested_strategy():
+def test_preview_strategy_must_match_requested_strategy(capability_db):
     with pytest.raises(ValueError, match="strategy"):
         build_trade_proposal_from_preview(
             intraday_scan(),
             intraday_setup(),
             preview(strategy="SWING"),
             strategy="INTRADAY",
+            capability_db_path=capability_db,
         )
