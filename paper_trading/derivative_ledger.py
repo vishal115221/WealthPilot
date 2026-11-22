@@ -53,12 +53,19 @@ def initialize_derivative_ledger(allocation, db_path=DEFAULT_DB_PATH):
                 quantity INTEGER NOT NULL CHECK (quantity > 0),
                 average_price_paise INTEGER NOT NULL CHECK (average_price_paise > 0),
                 mark_price_paise INTEGER,
+                mark_updated_at TEXT,
                 stop_price_paise INTEGER,
                 margin_reserved_paise INTEGER NOT NULL DEFAULT 0 CHECK (margin_reserved_paise >= 0),
                 strategy_version TEXT,
+                execution_managed INTEGER NOT NULL DEFAULT 0 CHECK (execution_managed IN (0, 1)),
                 updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )
         """)
+        position_columns = {row["name"] for row in connection.execute("PRAGMA table_info(paper_derivative_positions)").fetchall()}
+        if "mark_updated_at" not in position_columns:
+            connection.execute("ALTER TABLE paper_derivative_positions ADD COLUMN mark_updated_at TEXT")
+        if "execution_managed" not in position_columns:
+            connection.execute("ALTER TABLE paper_derivative_positions ADD COLUMN execution_managed INTEGER NOT NULL DEFAULT 0")
         connection.execute("""
             CREATE TABLE IF NOT EXISTS paper_derivative_orders (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
