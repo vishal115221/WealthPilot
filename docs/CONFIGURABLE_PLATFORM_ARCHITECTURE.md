@@ -160,3 +160,8 @@ The AI service checks the AI Assistant capability before provider calls and budg
 ### Capability registry schema safety
 
 The persistent capability registry now records an explicit schema version. Existing databases are initialized without overwriting user preferences. A database marked with a newer schema is rejected rather than silently interpreted by an older application build; schema changes that require structural migration must be introduced as explicit migrations.
+
+
+### Paper preview enforcement
+
+The Swing scanner's Paper risk preview requires Paper trading, NSE cash, and Swing capabilities. A disabled capability returns a blocked preview with the reason rather than showing a misleading approval-ready state. This is separate from position monitoring and risk-reducing exits, which must remain available for existing positions.
