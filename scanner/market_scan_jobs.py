@@ -49,12 +49,6 @@ def initialize_jobs(db_path=DB_PATH):
                 updated_at TEXT NOT NULL
             )
         """)
-        conn.execute("""
-            UPDATE market_scan_jobs
-            SET status='FAILED', error='Worker process restarted before completion.',
-                updated_at=?
-            WHERE status IN ('QUEUED','RUNNING')
-        """, (_now(),))
 
 
 def _serialize(value):
