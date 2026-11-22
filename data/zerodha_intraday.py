@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 
 from data.providers.base import validate_candles
+from config.capabilities import require_capabilities
 
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -23,12 +24,15 @@ def fetch_intraday_candles(
     interval="5 minutes",
     lookback_days=5,
     now=None,
+    capability_db_path=None,
 ):
     """Fetch validated intraday candles for one instrument using Kite Connect.
 
     Lookback limits are deliberately conservative. This function is read-only
     and does not create or modify broker orders.
     """
+    capability_kwargs = {} if capability_db_path is None else {"db_path": capability_db_path}
+    require_capabilities(("market.india", "exchange.nse"), **capability_kwargs)
     if interval not in SUPPORTED_INTERVALS:
         raise ValueError(
             f"Unsupported interval. Choose one of: {', '.join(SUPPORTED_INTERVALS)}."
