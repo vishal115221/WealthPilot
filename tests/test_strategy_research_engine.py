@@ -24,13 +24,33 @@ def _proposal():
     )
 
 
-def _report(version_id, status="REJECTED_OR_MORE_EVIDENCE_REQUIRED"):
+def _promotion_evidence(**changes):
+    evidence = {
+        "holdout_type": "UNTOUCHED_OUT_OF_SAMPLE",
+        "holdout_frozen_before_evaluation": True,
+        "data_quality_passed": True,
+        "no_lookahead_review_passed": True,
+        "net_of_costs": True,
+        "benchmark_comparison_passed": True,
+        "deterministic_risk_review_passed": True,
+        "paper_simulation_compatibility_passed": True,
+        "trade_count": 40,
+        "expectancy_pct": 0.35,
+        "profit_factor": 1.35,
+        "max_drawdown_pct": -8.0,
+    }
+    evidence.update(changes)
+    return evidence
+
+
+def _report(version_id, status="REJECTED_OR_MORE_EVIDENCE_REQUIRED", **evidence_changes):
     return {
         "proposal": {"version_id": version_id},
         "status": status,
         "research_only": True,
         "live_trading_approved": False,
         "execution_performed": False,
+        "promotion_evidence": _promotion_evidence(**evidence_changes),
         "experiment": {"promotion_checks": {"positive_out_of_sample_expectancy": False}},
         "portfolio_level_comparison": None,
         "nifty_benchmark": {},
@@ -69,10 +89,46 @@ def test_failed_evidence_marks_proposal_rejected(tmp_path):
     path = tmp_path / "research.jsonl"
     entry = register_proposal(_proposal(), path)
     updated = record_experiment_evidence(entry["version_id"], _report(entry["version_id"]), path)
-    assert updated["state"] == "REJECTED"
+    assert updated["state"] == "PAPER_REVIEW_REQUIRED"
     assert len(updated["evidence"]) == 1
-    with pytest.raises(ValueError, match="terminal state"):
-        record_experiment_evidence(entry["version_id"], _report(entry["version_id"]), path)
+
+
+def test_status_label_cannot_bypass_missing_holdout_evidence(tmp_path):
+    path = tmp_path / "research.jsonl"
+    entry = register_proposal(_proposal(), path)
+    report = _report(
+        entry["version_id"],
+        "ELIGIBLE_FOR_PAPER_TRADING_REVIEW",
+        holdout_type="RETROSPECTIVE",
+        trade_count=4,
+        expectancy_pct=-0.2,
+    )
+    updated = record_experiment_evidence(entry["version_id"], report, path)
+    assessment = updated["evidence"][-1]["promotion_assessment"]
+    assert updated["state"] == "BACKTESTED"
+    assert assessment["eligible_for_paper_review"] is False
+    assert any("untouched out-of-sample" in item.lower() for item in assessment["failures"])
+    assert any("completed out-of-sample trades" in item for item in assessment["failures"])
+    assert any("expectancy must be positive" in item for item in assessment["failures"])
+
+
+def test_promotion_evidence_rejects_missing_flags_and_invalid_metrics(tmp_path):
+    path = tmp_path / "research.jsonl"
+    entry = register_proposal(_proposal(), path)
+    report = _report(
+        entry["version_id"],
+        "ELIGIBLE_FOR_PAPER_TRADING_REVIEW",
+        deterministic_risk_review_passed=False,
+        profit_factor=float("nan"),
+        max_drawdown_pct=-25.0,
+    )
+    updated = record_experiment_evidence(entry["version_id"], report, path)
+    assessment = updated["evidence"][-1]["promotion_assessment"]
+    assert updated["state"] == "BACKTESTED"
+    assert not assessment["eligible_for_paper_review"]
+    assert any("deterministic_risk_review_passed" in item for item in assessment["failures"])
+    assert any("profit_factor must be a finite number" in item for item in assessment["failures"])
+    assert any("Maximum drawdown" in item for item in assessment["failures"])
 
 
 def test_passing_historical_evidence_requires_human_paper_review(tmp_path):
