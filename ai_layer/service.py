@@ -72,6 +72,8 @@ class AIResearchService:
                 getattr(signal, "strategy", None)
                 for signal in signals
             }
+            if not signal_horizons and isinstance(market_context, dict) and "market_wide_candidates" in market_context:
+                signal_horizons.add("INTRADAY")
             for horizon in sorted(signal_horizons):
                 capability_id = {
                     "SWING": "strategy.swing",
