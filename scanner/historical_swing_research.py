@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from scanner.historical_research_data import load_historical_research_dataset
 from scanner.swing_portfolio_backtest import evaluate_swing_portfolio
+from config.capabilities import require_capability
 
 
 def run_historical_swing_baseline(
@@ -25,6 +26,7 @@ def run_historical_swing_baseline(
     This is an actual deterministic strategy evaluation, not an AI-created
     challenger. It does not send orders or approve strategies for deployment.
     """
+    require_capability("strategy.swing")
     dataset = load_historical_research_dataset(
         provider,
         symbols,
