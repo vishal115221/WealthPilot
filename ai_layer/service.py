@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from ai_layer.budget import ProjectBudget
+from config.capabilities import require_capability
 from ai_layer.policy import (
     AIResearchBrief,
     build_research_context,
@@ -46,13 +47,15 @@ class AIResearchService:
     """Budget-gated, allowlisted, research-only provider orchestration."""
 
     def __init__(self, budget: ProjectBudget, provider: AIProvider | None = None,
-                 enabled: bool = False, max_output_tokens: int = 600):
+                 enabled: bool = False, max_output_tokens: int = 600,
+                 capability_db_path=None):
         if not isinstance(max_output_tokens, int) or isinstance(max_output_tokens, bool) or not 1 <= max_output_tokens <= 2000:
             raise ValueError("max_output_tokens must be an integer from 1 to 2000.")
         self.budget = budget
         self.provider = provider
         self.enabled = enabled
         self.max_output_tokens = max_output_tokens
+        self.capability_db_path = capability_db_path
 
     def analyze(self, task: str, signals, estimated_cost_inr,
                 market_context=None, on_token=None) -> AIServiceResult:
@@ -61,6 +64,8 @@ class AIResearchService:
             raise AIServiceDisabledError(
                 "AI is disabled. Enable it explicitly after configuring a provider."
             )
+        capability_kwargs = {} if self.capability_db_path is None else {"db_path": self.capability_db_path}
+        require_capability("ai.assistant", **capability_kwargs)
         if self.provider is None:
             raise AIProviderNotConfiguredError(
                 "No AI provider adapter is configured; no request was sent."
