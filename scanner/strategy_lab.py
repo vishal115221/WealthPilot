@@ -4,8 +4,8 @@ AI-generated hypotheses must be converted to reviewed, deterministic strategy
 implementations before backtesting. This module evaluates their completed
 trade ledgers; it never executes generated code or places orders.
 """
-from config.capabilities import require_capability
 from __future__ import annotations
+from config.capabilities import require_capability
 
 import math
 import pandas as pd
