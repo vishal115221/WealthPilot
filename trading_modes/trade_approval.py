@@ -169,9 +169,9 @@ def create_trade_proposal(proposal: TradeProposal, db_path=DEFAULT_DB_PATH) -> d
     with sqlite3.connect(db_path, timeout=10) as conn:
         conn.execute("PRAGMA busy_timeout=10000")
         cursor = conn.execute(
-            "INSERT OR IGNORE INTO trade_proposals
-                (proposal_id, payload_json, state, created_at, updated_at)
-                VALUES (?, ?, 'PENDING', ?, ?)",
+            "INSERT OR IGNORE INTO trade_proposals "
+            "(proposal_id, payload_json, state, created_at, updated_at) "
+            "VALUES (?, ?, 'PENDING', ?, ?)",
             (proposal_id, canonical, now, now),
         )
         row = conn.execute("SELECT state, created_at FROM trade_proposals WHERE proposal_id=?", (proposal_id,)).fetchone()
