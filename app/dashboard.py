@@ -1815,6 +1815,7 @@ def render_scanner():
                             daily_pnl=paper_portfolio.get("daily_pnl"),
                             safety=paper_safety,
                             round_trip_cost_bps=cost_bps,
+                            strategy="INTRADAY",
                         )
                         preview_by_symbol[candidate_symbol] = preview
                         setup_by_symbol[candidate_symbol] = candidate_setup
