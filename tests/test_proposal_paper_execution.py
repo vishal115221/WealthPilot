@@ -8,6 +8,7 @@ import paper_trading.safe_execution as safe_execution
 from paper_trading.ledger import initialize_ledger, get_account
 from paper_trading.execution import get_paper_positions, get_paper_orders
 from paper_trading.daily_pnl_tracker import capture_opening_baseline
+from config.capabilities import initialize_registry
 from trading_modes.trade_approval import (
     TradeProposal,
     create_trade_proposal,
@@ -42,6 +43,8 @@ class CountingQuoteClient:
 def execution_stores(tmp_path, monkeypatch):
     paper_db = tmp_path / "paper.db"
     approval_db = tmp_path / "approval.db"
+    capability_db = tmp_path / "capabilities.db"
+    initialize_registry(capability_db)
     initialize_ledger(50_000, db_path=paper_db)
     quotes = CountingQuoteClient()
     capture_opening_baseline(
@@ -54,7 +57,7 @@ def execution_stores(tmp_path, monkeypatch):
         "settings",
         SimpleNamespace(operating_mode="SEMI_AUTOMATED"),
     )
-    return paper_db, approval_db
+    return paper_db, approval_db, capability_db
 
 
 def make_proposal(**overrides):
@@ -93,7 +96,7 @@ def approved_proposal(db_path, **overrides):
 
 
 def test_approved_proposal_executes_once_and_records_order(execution_stores):
-    paper_db, approval_db = execution_stores
+    paper_db, approval_db, capability_db = execution_stores
     proposal_id = approved_proposal(approval_db)
     quotes = CountingQuoteClient()
 
@@ -103,6 +106,7 @@ def test_approved_proposal_executes_once_and_records_order(execution_stores):
         fee_rate=0,
         db_path=paper_db,
         approval_db_path=approval_db,
+            capability_db_path=capability_db,
         now=TEST_NOW,
     )
 
@@ -121,19 +125,19 @@ def test_approved_proposal_executes_once_and_records_order(execution_stores):
 
 
 def test_retry_after_execution_does_not_create_duplicate_fill(execution_stores):
-    paper_db, approval_db = execution_stores
+    paper_db, approval_db, capability_db = execution_stores
     proposal_id = approved_proposal(approval_db)
     quotes = CountingQuoteClient()
 
     first = safe_execution.execute_approved_proposal_paper_order(
         proposal_id, quotes, fee_rate=0, db_path=paper_db,
-        approval_db_path=approval_db, now=TEST_NOW,
+        approval_db_path=approval_db, capability_db_path=capability_db, now=TEST_NOW,
     )
     calls_after_first = quotes.calls
 
     second = safe_execution.execute_approved_proposal_paper_order(
         proposal_id, quotes, fee_rate=0, db_path=paper_db,
-        approval_db_path=approval_db, now=TEST_NOW,
+        approval_db_path=approval_db, capability_db_path=capability_db, now=TEST_NOW,
     )
 
     assert second["order_id"] == first["order_id"]
@@ -145,14 +149,14 @@ def test_retry_after_execution_does_not_create_duplicate_fill(execution_stores):
 
 
 def test_unapproved_proposal_cannot_execute(execution_stores):
-    paper_db, approval_db = execution_stores
+    paper_db, approval_db, capability_db = execution_stores
     created = create_trade_proposal(make_proposal(), approval_db)
     quotes = CountingQuoteClient()
 
     with pytest.raises(RuntimeError, match="must be APPROVED"):
         safe_execution.execute_approved_proposal_paper_order(
             created["proposal_id"], quotes, db_path=paper_db,
-            approval_db_path=approval_db, now=TEST_NOW,
+            approval_db_path=approval_db, capability_db_path=capability_db, now=TEST_NOW,
         )
 
     assert quotes.calls == 0
@@ -164,7 +168,7 @@ def test_unapproved_proposal_cannot_execute(execution_stores):
 def test_approved_proposal_blocked_outside_semi_automated_mode(
     execution_stores, monkeypatch, mode
 ):
-    paper_db, approval_db = execution_stores
+    paper_db, approval_db, capability_db = execution_stores
     proposal_id = approved_proposal(approval_db)
     quotes = CountingQuoteClient()
     monkeypatch.setattr(
@@ -175,7 +179,7 @@ def test_approved_proposal_blocked_outside_semi_automated_mode(
     with pytest.raises(RuntimeError, match=mode):
         safe_execution.execute_approved_proposal_paper_order(
             proposal_id, quotes, db_path=paper_db,
-            approval_db_path=approval_db, now=TEST_NOW,
+            approval_db_path=approval_db, capability_db_path=capability_db, now=TEST_NOW,
         )
 
     assert quotes.calls == 0
@@ -193,14 +197,14 @@ def test_approved_proposal_blocked_outside_semi_automated_mode(
 def test_unsupported_proposal_shapes_are_blocked(
     execution_stores, overrides, message
 ):
-    paper_db, approval_db = execution_stores
+    paper_db, approval_db, capability_db = execution_stores
     proposal_id = approved_proposal(approval_db, **overrides)
     quotes = CountingQuoteClient()
 
     with pytest.raises(ValueError, match=message):
         safe_execution.execute_approved_proposal_paper_order(
             proposal_id, quotes, db_path=paper_db,
-            approval_db_path=approval_db, now=TEST_NOW,
+            approval_db_path=approval_db, capability_db_path=capability_db, now=TEST_NOW,
         )
 
     assert quotes.calls == 0
@@ -208,14 +212,14 @@ def test_unsupported_proposal_shapes_are_blocked(
 
 
 def test_stale_quote_failure_does_not_consume_approval_or_create_order(execution_stores):
-    paper_db, approval_db = execution_stores
+    paper_db, approval_db, capability_db = execution_stores
     proposal_id = approved_proposal(approval_db)
     quotes = CountingQuoteClient(timestamp="2026-11-13 09:00:00")
 
     with pytest.raises(RuntimeError, match="Stale quote"):
         safe_execution.execute_approved_proposal_paper_order(
             proposal_id, quotes, db_path=paper_db,
-            approval_db_path=approval_db, now=TEST_NOW,
+            approval_db_path=approval_db, capability_db_path=capability_db, now=TEST_NOW,
         )
 
     stored = list_trade_proposals(state="APPROVED", db_path=approval_db)[0]
@@ -227,7 +231,7 @@ def test_stale_quote_failure_does_not_consume_approval_or_create_order(execution
 def test_retry_recovers_if_approval_status_update_was_interrupted(
     execution_stores, monkeypatch
 ):
-    paper_db, approval_db = execution_stores
+    paper_db, approval_db, capability_db = execution_stores
     proposal_id = approved_proposal(approval_db)
     quotes = CountingQuoteClient()
     original_mark = safe_execution.mark_trade_proposal_executed
@@ -241,7 +245,7 @@ def test_retry_recovers_if_approval_status_update_was_interrupted(
     with pytest.raises(OSError, match="simulated interruption"):
         safe_execution.execute_approved_proposal_paper_order(
             proposal_id, quotes, fee_rate=0, db_path=paper_db,
-            approval_db_path=approval_db, now=TEST_NOW,
+            approval_db_path=approval_db, capability_db_path=capability_db, now=TEST_NOW,
         )
 
     assert len(get_paper_orders(paper_db)) == 1
@@ -254,7 +258,7 @@ def test_retry_recovers_if_approval_status_update_was_interrupted(
     )
     recovered = safe_execution.execute_approved_proposal_paper_order(
         proposal_id, quotes, fee_rate=0, db_path=paper_db,
-        approval_db_path=approval_db, now=TEST_NOW,
+        approval_db_path=approval_db, capability_db_path=capability_db, now=TEST_NOW,
     )
 
     assert recovered["duplicate"] is True
