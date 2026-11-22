@@ -18,6 +18,7 @@ def test_registry_seeds_safe_defaults(tmp_path):
     assert by_id["market.india"]["enabled"] is True
     assert by_id["segment.nse_cash"]["enabled"] is True
     assert by_id["trading.paper"]["enabled"] is True
+    assert by_id["research.backtesting"]["enabled"] is True
     assert by_id["trading.live"]["enabled"] is False
     assert by_id["segment.nfo_options"]["enabled"] is False
     assert by_id["market.us"]["enabled"] is False
