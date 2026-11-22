@@ -51,7 +51,7 @@ def setup_db(tmp_path, capital=500000):
 def test_long_option_buy_debits_premium_and_sell_realizes_net_pnl(tmp_path):
     db = setup_db(tmp_path)
     buy = execute_derivative_paper_order(
-        option(), side="BUY", lots=1, quote=quote(), now=NOW,
+        option(), side="BUY", lots=1, quote=quote(), now=NOW, stop_price=90,
         fee_rate=0.001, db_path=db, strategy_version="opt-v1",
     )
     after_buy = get_derivative_account(db)
@@ -103,7 +103,7 @@ def test_insufficient_funds_roll_back_without_order(tmp_path):
     db = setup_db(tmp_path, capital=1000)
     with pytest.raises(ValueError, match="Insufficient derivative paper cash"):
         execute_derivative_paper_order(
-            option(), side="BUY", lots=1, quote=quote(), now=NOW,
+            option(), side="BUY", lots=1, quote=quote(), now=NOW, stop_price=90,
             fee_rate=0, db_path=db,
         )
     assert get_derivative_account(db)["available_cash"] == 1000
@@ -169,7 +169,7 @@ def test_fractional_lots_and_expired_contract_rejected(tmp_path):
 def test_orders_and_trades_are_audited(tmp_path):
     db = setup_db(tmp_path)
     execute_derivative_paper_order(
-        option(), side="BUY", lots=1, quote=quote(), now=NOW,
+        option(), side="BUY", lots=1, quote=quote(), now=NOW, stop_price=90,
         fee_rate=0, db_path=db,
     )
     import sqlite3
@@ -188,7 +188,7 @@ def test_real_fno_capability_gate_blocks_execution_before_any_fill(tmp_path, mon
     )
     with pytest.raises(CapabilityNotReadyError, match="PAPER_READY"):
         execute_derivative_paper_order(
-            option(), side="BUY", lots=1, quote=quote(), now=NOW,
+            option(), side="BUY", lots=1, quote=quote(), now=NOW, stop_price=90,
             db_path=db, capability_db_path=tmp_path / "capabilities.db",
         )
     assert get_derivative_account(db)["available_cash"] == 500000
@@ -220,5 +220,5 @@ def test_snapshot_only_position_cannot_be_closed_or_merged(tmp_path):
         )
     with pytest.raises(ValueError, match="Snapshot-only"):
         execute_derivative_paper_order(
-            option(), side="BUY", lots=1, quote=quote(), now=NOW, db_path=db,
+            option(), side="BUY", lots=1, quote=quote(), now=NOW, stop_price=90, db_path=db,
         )
