@@ -68,6 +68,7 @@ class AIResearchService:
         require_capability("ai.assistant", **capability_kwargs)
         if normalized_task == "COMPARE_RESEARCH_CANDIDATES":
             require_capability("ai.opportunity_reports", **capability_kwargs)
+            require_capability("strategy.intraday", **capability_kwargs)
         if self.provider is None:
             raise AIProviderNotConfiguredError(
                 "No AI provider adapter is configured; no request was sent."
