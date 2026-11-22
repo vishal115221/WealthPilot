@@ -1,0 +1,125 @@
+from datetime import date
+from decimal import Decimal
+
+import numpy as np
+import pandas as pd
+
+from config.capabilities import initialize_registry
+from instruments.models import (
+    AssetClass, Instrument, InstrumentType, Market, OptionType,
+)
+from instruments.store import InstrumentStore
+from scanner.fno_scanner import classify_underlying, scan_fno_universe
+
+
+def candles(base=100.0, slope=0.12, amplitude=0.5):
+    i = np.arange(100)
+    close = base + i * slope + np.sin(i * 1.7) * amplitude
+    return pd.DataFrame({
+        "Open": close - 0.1,
+        "High": close + 0.3,
+        "Low": close - 0.3,
+        "Close": close,
+        "Volume": np.full(100, 10000),
+    }, index=pd.date_range("2026-01-01", periods=100, freq="D"))
+
+
+def make_contract(kind, *, strike=None, option_type=None, symbol="ABC26DEC110CE"):
+    return Instrument(
+        instrument_id=f"TEST:{kind}:{symbol}",
+        symbol=symbol,
+        market=Market.INDIA,
+        exchange="NFO",
+        segment="STOCK_OPTIONS" if kind == "OPTION" else "STOCK_FUTURES",
+        asset_class=AssetClass.EQUITY,
+        instrument_type=InstrumentType(kind),
+        currency="INR",
+        timezone="Asia/Kolkata",
+        tick_size=Decimal("0.05"),
+        lot_size=25,
+        expiry=date(2026, 12, 31),
+        strike=Decimal(str(strike)) if strike is not None else None,
+        option_type=option_type,
+        underlying_symbol="ABC",
+        provider_symbol=symbol,
+        provider_token="12345",
+    )
+
+
+def test_classify_underlying_returns_bullish_with_atr_levels():
+    signal = classify_underlying(candles(slope=0.12))
+    assert signal["direction"] == "BULLISH"
+    assert signal["option_type"] is OptionType.CALL
+    assert signal["underlying_stop"] < signal["close"] < signal["underlying_target"]
+    assert 0 < signal["score"] <= 75
+
+
+def test_flat_market_is_not_forced_into_a_trade():
+    frame = candles(slope=0.0, amplitude=0.05)
+    signal = classify_underlying(frame)
+    assert signal["direction"] == "NEUTRAL"
+    assert signal["option_type"] is None
+    assert signal["underlying_stop"] is None
+
+
+def test_full_fno_scan_selects_liquid_atm_option_and_calculates_premium_risk(tmp_path):
+    store = InstrumentStore(tmp_path / "instruments.db")
+    option = make_contract(
+        "OPTION", strike=110, option_type=OptionType.CALL,
+        symbol="ABC26DEC110CE",
+    )
+    future = make_contract("FUTURE", symbol="ABC26DECFUT")
+    store.save_many([option, future])
+    capability_db = tmp_path / "capabilities.db"
+    initialize_registry(capability_db)
+
+    def candle_fetcher(symbol, exchange, capability, period, interval):
+        if exchange == "NSE":
+            return candles(slope=0.12)
+        return candles(base=10, slope=0.012, amplitude=0.05)
+
+    def quote_fetcher(symbols, capability):
+        return {
+            symbols[0]: {
+                "last_price": 10.0,
+                "volume": 50000,
+                "oi": 250000,
+                "depth": {
+                    "buy": [{"price": 9.95, "quantity": 1000}],
+                    "sell": [{"price": 10.05, "quantity": 1000}],
+                },
+            }
+        }
+
+    result = scan_fno_universe(
+        store,
+        horizon="SWING",
+        candle_fetcher=candle_fetcher,
+        quote_fetcher=quote_fetcher,
+        today=date(2026, 11, 22),
+        capability_db_path=capability_db,
+    )
+
+    assert result["universe_count"] == 1
+    assert result["setup_count"] == 1
+    assert result["candidate_count"] == 1
+    candidate = result["results"][0]
+    assert candidate["recommendation"] == "BUY CALL"
+    assert candidate["contract_symbol"] == "ABC26DEC110CE"
+    assert candidate["premium_stop_loss"] < candidate["entry_premium"]
+    assert candidate["premium_target"] > candidate["entry_premium"]
+    assert candidate["future_contract"].symbol == "ABC26DECFUT"
+    assert result["research_only"] is True
+
+
+def test_invalid_horizon_is_rejected(tmp_path):
+    store = InstrumentStore(tmp_path / "instruments.db")
+    try:
+        scan_fno_universe(
+            store, horizon="WEEKLY", candle_fetcher=lambda *args: None,
+            quote_fetcher=lambda *args: {},
+        )
+    except ValueError as exc:
+        assert "INTRADAY or SWING" in str(exc)
+    else:
+        raise AssertionError("Invalid horizon should be rejected")
