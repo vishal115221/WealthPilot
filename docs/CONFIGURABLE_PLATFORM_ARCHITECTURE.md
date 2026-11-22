@@ -172,3 +172,8 @@ The Swing scanner's Paper risk preview requires Paper trading, NSE cash, and Swi
 Capability readiness is resolved recursively through every parent dependency, with cycle detection and fail-closed behaviour. The Settings view reports the effective state and blocking reason across the full dependency chain. Zerodha historical candles, quotes, LTP and instrument-token resolution enforce market, exchange and segment capability checks even when the provider is called directly with exchange-qualified symbols. NSE cash historical and intraday research facades also require the NSE cash segment explicitly.
 
 The paper-position quote service and trailing-stop monitor intentionally remain separate from new-research capability gates. They are required to value, monitor and risk-reduce existing Paper positions, including automatic simulated stop exits.
+
+
+### Strategy-aware Paper preview enforcement
+
+Paper risk previews must identify the strategy that produced the setup. The preview service checks the corresponding strategy capability (Intraday or Swing), along with Paper trading and NSE cash-segment readiness. It does not require Swing to be enabled for an Intraday candidate, or Intraday to be enabled for a Swing candidate. The dashboard passes the actual strategy identity to the preview; the execution boundary independently checks the same strategy before recording a simulated BUY.
