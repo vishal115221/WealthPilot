@@ -245,6 +245,8 @@ def run_monitoring_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None, atr_
     positions = _cash_positions_if_initialized(db_path)
     if not positions:
         status = "IDLE" if derivative_result["status"] in {"IDLE", "NOT_DUE", "NO_SESSION"} else "DERIVATIVE_SQUAREOFF"
+        if status == "IDLE":
+            _audit("WORKER_HEARTBEAT", "NO_OPEN_POSITIONS", db_path)
         return {
             "status": status,
             "positions": 0,
