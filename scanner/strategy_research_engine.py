@@ -49,6 +49,17 @@ def assess_promotion_evidence(evidence: dict) -> dict:
     failures = []
     if evidence.get("holdout_type") != "UNTOUCHED_OUT_OF_SAMPLE":
         failures.append("An untouched out-of-sample holdout is required.")
+    for fingerprint in ("dataset_fingerprint", "strategy_code_fingerprint"):
+        value = evidence.get(fingerprint)
+        if not isinstance(value, str) or len(value) != 64 or any(ch not in "0123456789abcdef" for ch in value.lower()):
+            failures.append(f"{fingerprint} must be a 64-character hexadecimal SHA-256 fingerprint.")
+    try:
+        holdout_start = datetime.fromisoformat(str(evidence.get("holdout_start", "")))
+        holdout_end = datetime.fromisoformat(str(evidence.get("holdout_end", "")))
+        if holdout_start >= holdout_end:
+            failures.append("holdout_start must be earlier than holdout_end.")
+    except ValueError:
+        failures.append("Valid ISO holdout_start and holdout_end dates are required.")
     for flag in REQUIRED_PROMOTION_FLAGS:
         if evidence.get(flag) is not True:
             failures.append(f"{flag} must be explicitly true.")
