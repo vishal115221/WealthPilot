@@ -64,6 +64,43 @@ def _exchange_symbol(symbol: str, exchange: str = "NSE") -> str:
     return f"{exchange.upper()}:{value}"
 
 
+def _require_exchange_capability(
+    exchange: str,
+    *,
+    segment_id: str | None = None,
+    capability_db_path=None,
+):
+    capability_kwargs = {} if capability_db_path is None else {"db_path": capability_db_path}
+    normalized_exchange = str(exchange).strip().upper()
+    if normalized_exchange == "NSE":
+        selected_segment = segment_id or "segment.nse_cash"
+        if selected_segment not in {
+            "segment.nse_cash", "segment.nfo_futures", "segment.nfo_options"
+        }:
+            raise ValueError("Unsupported capability segment for NSE market data.")
+        require_capabilities(
+            ("market.india", "exchange.nse", selected_segment),
+            **capability_kwargs,
+        )
+    elif normalized_exchange == "NFO":
+        if segment_id not in {"segment.nfo_futures", "segment.nfo_options"}:
+            raise ValueError(
+                "NFO market data requires an explicit futures or options segment."
+            )
+        require_capabilities(
+            ("market.india", "exchange.nse", segment_id),
+            **capability_kwargs,
+        )
+    elif normalized_exchange == "BSE":
+        require_capabilities(("market.india", "exchange.bse"), **capability_kwargs)
+    elif normalized_exchange == "MCX":
+        require_capabilities(("market.india", "exchange.mcx"), **capability_kwargs)
+    else:
+        raise ValueError(
+            f"Market data for {normalized_exchange} is not supported by the current Zerodha capability configuration."
+        )
+
+
 class ZerodhaMarketDataProvider:
     """Read-only Kite Connect quotes, instruments and historical candles."""
 
@@ -75,13 +112,27 @@ class ZerodhaMarketDataProvider:
         self._instrument_cache: dict[str | None, pd.DataFrame] = {}
         self._last_historical_call_at = 0.0
 
-    def get_quote(self, symbols: list[str], *, exchange: str = "NSE") -> dict:
+    def get_quote(
+        self, symbols: list[str], *, exchange: str = "NSE",
+        capability_db_path=None, segment_id: str | None = None,
+    ) -> dict:
+        _require_exchange_capability(
+            exchange, segment_id=segment_id,
+            capability_db_path=capability_db_path,
+        )
         if not symbols:
             raise ValueError("Provide at least one trading symbol.")
         instruments = [_exchange_symbol(symbol, exchange) for symbol in symbols]
         return self.kite.quote(instruments)
 
-    def get_ltp(self, symbols: list[str], *, exchange: str = "NSE") -> dict:
+    def get_ltp(
+        self, symbols: list[str], *, exchange: str = "NSE",
+        capability_db_path=None, segment_id: str | None = None,
+    ) -> dict:
+        _require_exchange_capability(
+            exchange, segment_id=segment_id,
+            capability_db_path=capability_db_path,
+        )
         if not symbols:
             raise ValueError("Provide at least one trading symbol.")
         instruments = [_exchange_symbol(symbol, exchange) for symbol in symbols]
@@ -131,35 +182,10 @@ class ZerodhaMarketDataProvider:
         Period support makes this provider compatible with Strategy Lab's
         provider interface. Kite timestamps are exchange-local (Asia/Kolkata).
         """
-        capability_kwargs = {} if capability_db_path is None else {"db_path": capability_db_path}
-        normalized_exchange = str(exchange).strip().upper()
-        if normalized_exchange == "NSE":
-            selected_segment = segment_id or "segment.nse_cash"
-            if selected_segment not in {
-                "segment.nse_cash", "segment.nfo_futures", "segment.nfo_options"
-            }:
-                raise ValueError("Unsupported capability segment for NSE historical data.")
-            require_capabilities(
-                ("market.india", "exchange.nse", selected_segment),
-                **capability_kwargs,
-            )
-        elif normalized_exchange == "NFO":
-            if segment_id not in {"segment.nfo_futures", "segment.nfo_options"}:
-                raise ValueError(
-                    "NFO historical data requires an explicit futures or options segment."
-                )
-            require_capabilities(
-                ("market.india", "exchange.nse", segment_id),
-                **capability_kwargs,
-            )
-        elif normalized_exchange == "BSE":
-            require_capabilities(("market.india", "exchange.bse"), **capability_kwargs)
-        elif normalized_exchange == "MCX":
-            require_capabilities(("market.india", "exchange.mcx"), **capability_kwargs)
-        else:
-            raise ValueError(
-                f"Historical market data for {normalized_exchange} is not supported by the current Zerodha capability configuration."
-            )
+        _require_exchange_capability(
+            exchange, segment_id=segment_id,
+            capability_db_path=capability_db_path,
+        )
 
         if interval not in KITE_INTERVALS:
             raise ValueError(
