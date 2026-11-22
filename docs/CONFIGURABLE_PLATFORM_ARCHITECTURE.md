@@ -155,3 +155,8 @@ The India market and NSE exchange preferences are enforced at the historical mar
 ### AI scanner-context enforcement
 
 The AI service checks the AI Assistant capability before provider calls and budget reservations. Opportunity-report tasks additionally require the Opportunity Reports capability. When scanner context is requested, its context builders independently require the corresponding Swing or Intraday strategy capability, so previously stored scan results cannot bypass a disabled strategy setting.
+
+
+### Capability registry schema safety
+
+The persistent capability registry now records an explicit schema version. Existing databases are initialized without overwriting user preferences. A database marked with a newer schema is rejected rather than silently interpreted by an older application build; schema changes that require structural migration must be introduced as explicit migrations.
