@@ -140,13 +140,15 @@ def scan_fno_universe(store: InstrumentStore, *, horizon="INTRADAY",
                    "ema20": round(signal["ema20"], 2), "ema50": round(signal["ema50"], 2),
                    "underlying_stop": signal["underlying_stop"], "underlying_target": signal["underlying_target"],
                    "reason": signal["reason"], "candle_timestamp": signal["timestamp"],
-                   "status": "NO_SETUP"}
+                   "underlying_atr14": signal["atr14"], "status": "NO_SETUP"}
             if signal["direction"] != "NEUTRAL":
                 option = _select_contract(stock_contracts, underlying, signal["option_type"],
                                           today, signal["close"])
                 futures = [x for x in stock_contracts if x.underlying_symbol == underlying
                            and x.instrument_type == InstrumentType.FUTURE and x.expiry and x.expiry >= today]
                 row["future_contract"] = min(futures, key=lambda x: x.expiry) if futures else None
+                if row["future_contract"]:
+                    future_jobs.append((row, row["future_contract"], signal["atr14"]))
                 row["status"] = "DIRECTIONAL_SETUP" if option else "NO_OPTION_CONTRACT"
                 if option:
                     option_jobs.append((row, option))
