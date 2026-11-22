@@ -1,5 +1,12 @@
 import pytest
 
+import ai_layer.scanner_context as scanner_context_module
+from config.capabilities import (
+    set_capability_enabled,
+    require_capability as real_require_capability,
+    CapabilityDisabledError,
+)
+
 from ai_layer.scanner_context import (
     build_intraday_research_context,
     build_scanner_research_context,
@@ -117,3 +124,34 @@ def test_intraday_context_validates_input():
         build_intraday_research_context({})
     with pytest.raises(ValueError):
         build_intraday_research_context([], max_candidates=0)
+
+
+
+def test_disabled_swing_blocks_scanner_context_for_ai(tmp_path, monkeypatch):
+    capability_db = tmp_path / "capabilities.db"
+    set_capability_enabled("strategy.swing", False, db_path=capability_db)
+    monkeypatch.setattr(
+        scanner_context_module,
+        "require_capability",
+        lambda capability_id, **kwargs: real_require_capability(
+            capability_id, db_path=capability_db
+        ),
+    )
+
+    with pytest.raises(CapabilityDisabledError, match="disabled"):
+        build_scanner_research_context([{"symbol": "INFY", "score": 70}])
+
+
+def test_disabled_intraday_blocks_intraday_context_for_ai(tmp_path, monkeypatch):
+    capability_db = tmp_path / "capabilities.db"
+    set_capability_enabled("strategy.intraday", False, db_path=capability_db)
+    monkeypatch.setattr(
+        scanner_context_module,
+        "require_capability",
+        lambda capability_id, **kwargs: real_require_capability(
+            capability_id, db_path=capability_db
+        ),
+    )
+
+    with pytest.raises(CapabilityDisabledError, match="disabled"):
+        build_intraday_research_context([{"symbol": "INFY", "rank_score": 70}])
