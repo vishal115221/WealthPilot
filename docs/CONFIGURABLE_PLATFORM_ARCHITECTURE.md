@@ -165,3 +165,10 @@ The persistent capability registry now records an explicit schema version. Exist
 ### Paper preview enforcement
 
 The Swing scanner's Paper risk preview requires Paper trading, NSE cash, and Swing capabilities. A disabled capability returns a blocked preview with the reason rather than showing a misleading approval-ready state. This is separate from position monitoring and risk-reducing exits, which must remain available for existing positions.
+
+
+### Transitive dependency and provider-boundary enforcement
+
+Capability readiness is resolved recursively through every parent dependency, with cycle detection and fail-closed behaviour. The Settings view reports the effective state and blocking reason across the full dependency chain. Zerodha historical candles, quotes, LTP and instrument-token resolution enforce market, exchange and segment capability checks even when the provider is called directly with exchange-qualified symbols. NSE cash historical and intraday research facades also require the NSE cash segment explicitly.
+
+The paper-position quote service and trailing-stop monitor intentionally remain separate from new-research capability gates. They are required to value, monitor and risk-reduce existing Paper positions, including automatic simulated stop exits.
