@@ -93,6 +93,110 @@ def scan_candle_batch(
     }
 
 
+
+def create_proposals_from_scan(
+    scan_result: dict,
+    *,
+    approval_db_path=None,
+    paper_db_path=None,
+    capability_db_path=None,
+) -> dict:
+    """Risk-size long NSE cash candidates and place eligible proposals in the inbox.
+
+    This is a proposal-generation step only. It does not fetch live quotes,
+    execute orders, or treat an approval as execution consent.
+    """
+    from pathlib import Path
+    from config.capabilities import require_capability
+    from config.settings import settings
+    from paper_trading.ledger import DEFAULT_DB_PATH, get_account
+    from risk_manager.position_sizing import calculate_quantity
+    from trading_modes.trade_approval import TradeProposal, create_trade_proposal
+
+    if not isinstance(scan_result, dict) or scan_result.get("research_only") is not True:
+        raise ValueError("A research-only strategy scan result is required.")
+    horizon = str(scan_result.get("horizon", "")).strip().upper()
+    if horizon not in {"SWING", "INTRADAY"}:
+        raise ValueError("Only SWING and INTRADAY NSE cash proposals are supported.")
+    data_source = scan_result.get("data_source")
+    if not isinstance(data_source, str) or "zerodha" not in data_source.lower():
+        raise ValueError("Only explicitly identified Zerodha market data may create proposals.")
+
+    capability_kwargs = {} if capability_db_path is None else {"db_path": capability_db_path}
+    require_capability("trading.paper", **capability_kwargs)
+    require_capability("segment.nse_cash", **capability_kwargs)
+    require_capability("strategy.swing" if horizon == "SWING" else "strategy.intraday", **capability_kwargs)
+
+    ledger_path = DEFAULT_DB_PATH if paper_db_path is None else paper_db_path
+    account = get_account(ledger_path)
+    if account is None:
+        raise RuntimeError("Paper account is not initialized. Initialize the Paper ledger before sizing proposals.")
+    available_cash = float(account["available_cash"])
+    if available_cash <= 0:
+        raise RuntimeError("Paper account has no available cash for new proposals.")
+
+    created = []
+    skipped = []
+    for candidate in scan_result.get("candidates", []):
+        signal = candidate.get("signal") if isinstance(candidate, dict) else None
+        strategy_id = candidate.get("strategy_id") if isinstance(candidate, dict) else None
+        if signal is None or not strategy_id:
+            skipped.append({"reason": "Candidate is missing its signal or strategy identifier."})
+            continue
+        if getattr(signal, "direction", None) != "LONG" or getattr(signal, "research_only", None) is not True:
+            skipped.append({"symbol": getattr(signal, "symbol", "UNKNOWN"), "reason": "Only research-only LONG signals are supported."})
+            continue
+        if getattr(signal, "strategy", None) != horizon:
+            skipped.append({"symbol": signal.symbol, "reason": "Candidate horizon does not match scan horizon."})
+            continue
+        entry = getattr(signal, "entry_price", None)
+        stop = getattr(signal, "stop_loss", None)
+        target = getattr(signal, "target_1", None)
+        if entry is None or stop is None or target is None or not (0 < stop < entry < target):
+            skipped.append({"symbol": signal.symbol, "reason": "Valid entry, stop and target references are required."})
+            continue
+        quantity = calculate_quantity(
+            capital=available_cash,
+            entry_price=float(entry),
+            stop_price=float(stop),
+            risk_fraction=settings.risk_per_trade,
+        )
+        if quantity <= 0:
+            skipped.append({"symbol": signal.symbol, "strategy_id": strategy_id, "reason": "Available cash and configured risk budget cannot support one whole share."})
+            continue
+        proposal = TradeProposal(
+            symbol=str(signal.symbol).strip().upper(),
+            strategy_id=str(strategy_id),
+            market="NSE",
+            instrument_type="CASH",
+            horizon=horizon,
+            direction="LONG",
+            score=int(signal.score),
+            entry=float(entry),
+            stop_loss=float(stop),
+            target=float(target),
+            quantity=int(quantity),
+            max_loss_inr=round((float(entry) - float(stop)) * quantity, 2),
+            data_source=data_source,
+            data_as_of=str(signal.as_of),
+            rationale=tuple(signal.rationale),
+            risk_flags=tuple(signal.risk_flags),
+        )
+        kwargs = {} if approval_db_path is None else {"db_path": approval_db_path}
+        created.append(create_trade_proposal(proposal, **kwargs))
+
+    return {
+        "created_count": len(created),
+        "created": created,
+        "skipped": skipped,
+        "sizing_capital_inr": available_cash,
+        "risk_fraction": settings.risk_per_trade,
+        "research_only": True,
+        "execution_performed": False,
+        "note": "Sizing is preliminary. Fresh quote, daily-loss, portfolio, capability and kill-switch checks are required again before any Paper execution.",
+    }
+
+
 def analyze_opportunities(scan_result: dict, *, ai_service, estimated_cost_inr: float) -> dict:
     """Ask the configured AI service to compare deterministic candidates.
 
