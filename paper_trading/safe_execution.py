@@ -13,6 +13,7 @@ from paper_trading.ledger import (
 )
 from paper_trading.execution import (
     _execute_paper_order,
+    get_paper_proposal_execution,
 )
 from paper_trading.daily_pnl_tracker import update_daily_pnl
 from data.zerodha_quote_service import fetch_paper_position_quotes
@@ -325,6 +326,24 @@ def execute_approved_proposal_paper_order(
         raise ValueError("Proposal is not marked research-only; execution blocked.")
 
     strategy = horizon
+
+    # If the ledger committed but the approval DB update was interrupted,
+    # recover the exact prior order without requiring a second quote/risk pass
+    # and without creating another position or fill.
+    prior_execution = get_paper_proposal_execution(
+        proposal_id,
+        db_path=db_path,
+    )
+    if prior_execution is not None:
+        status = mark_trade_proposal_executed(
+            proposal_id,
+            int(prior_execution["order_id"]),
+            db_path=approval_db_path,
+        )
+        prior_execution["proposal_id"] = proposal_id
+        prior_execution["proposal_execution_status"] = status["execution_status"]
+        return prior_execution
+
     execution = _execute_cash_paper_order(
         symbol=proposal["symbol"],
         exchange="NSE",
