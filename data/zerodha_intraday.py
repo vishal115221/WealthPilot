@@ -32,7 +32,7 @@ def fetch_intraday_candles(
     and does not create or modify broker orders.
     """
     capability_kwargs = {} if capability_db_path is None else {"db_path": capability_db_path}
-    require_capabilities(("market.india", "exchange.nse"), **capability_kwargs)
+    require_capabilities(("market.india", "exchange.nse", "segment.nse_cash"), **capability_kwargs)
     if interval not in SUPPORTED_INTERVALS:
         raise ValueError(
             f"Unsupported interval. Choose one of: {', '.join(SUPPORTED_INTERVALS)}."
