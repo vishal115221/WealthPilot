@@ -68,9 +68,14 @@ def execute_derivative_paper_order(
     if not isinstance(instrument, PaperInstrument) or instrument.kind == "CASH":
         raise ValueError("A validated NFO futures/options instrument is required.")
     capability_kwargs = {} if capability_db_path is None else {"db_path": capability_db_path}
-    strategy_capability = "strategy.futures" if instrument.kind == "FUTURE" else "strategy.options"
-    segment_capability = "segment.nfo_futures" if instrument.kind == "FUTURE" else "segment.nfo_options"
-    require_capabilities(("trading.paper", segment_capability, strategy_capability), **capability_kwargs)
+    # Closing/reducing an existing paper position must remain possible even
+    # when new F&O entries are not PAPER_READY or the kill switch is active.
+    if str(side).strip().upper() == "BUY":
+        strategy_capability = "strategy.futures" if instrument.kind == "FUTURE" else "strategy.options"
+        segment_capability = "segment.nfo_futures" if instrument.kind == "FUTURE" else "segment.nfo_options"
+        require_capabilities(("trading.paper", segment_capability, strategy_capability), **capability_kwargs)
+    else:
+        require_capabilities(("trading.paper",), **capability_kwargs)
     side = str(side).strip().upper()
     if side not in {"BUY", "SELL"}:
         raise ValueError("side must be BUY or SELL.")
