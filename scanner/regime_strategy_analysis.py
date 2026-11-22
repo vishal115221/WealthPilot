@@ -71,9 +71,9 @@ def analyse_strategy_performance_by_regime(
 
     strategy_trades maps strategy names to trade DataFrames. Each DataFrame
     must contain signal_date, net_return_pct and exit_reason. Classification
-    require_capability("research.backtesting")
     never sees candles later than the signal date.
     """
+    require_capability("research.backtesting")
     if not isinstance(strategy_trades, dict) or not strategy_trades:
         raise ValueError("strategy_trades must contain at least one strategy.")
     if not isinstance(minimum_trades_for_interpretation, int) or minimum_trades_for_interpretation < 1:
