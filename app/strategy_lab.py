@@ -34,7 +34,12 @@ def render_strategy_lab() -> None:
         list_strategy_preferences,
         set_strategy_enabled,
     )
+    from config.capabilities import get_capability
     preference_rows = list_strategy_preferences()
+    parent_capabilities = {
+        "SWING": get_capability("strategy.swing"),
+        "INTRADAY": get_capability("strategy.intraday"),
+    }
     for horizon, heading in (("SWING", "Swing strategies"), ("INTRADAY", "Intraday strategies")):
         st.markdown(f"**{heading}**")
         for preference in (item for item in preference_rows if item["horizon"] == horizon):
@@ -43,6 +48,8 @@ def render_strategy_lab() -> None:
                 preference["strategy_id"].replace(".", " · ").replace("_", " ").title(),
                 value=preference["enabled"],
                 key=key,
+                disabled=not parent_capabilities[horizon]["effective_enabled"],
+                help=parent_capabilities[horizon]["effective_blocked_reason"],
             )
             if selected != preference["enabled"]:
                 try:
