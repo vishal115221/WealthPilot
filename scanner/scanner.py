@@ -3,6 +3,7 @@ import pandas as pd
 
 from data.market_data import fetch_history
 from scanner.indicators import add_indicators
+from config.capabilities import require_capability
 
 
 def score_latest_candle(frame: pd.DataFrame, symbol: str) -> dict:
@@ -144,6 +145,7 @@ def score_latest_candle(frame: pd.DataFrame, symbol: str) -> dict:
 
 def scan_symbol(symbol: str, period: str = "6mo") -> dict:
     """Fetch Zerodha historical candles and score the latest available candle."""
+    require_capability("strategy.swing")
     result = score_latest_candle(
         fetch_history(symbol, period=period),
         symbol.strip().upper(),
