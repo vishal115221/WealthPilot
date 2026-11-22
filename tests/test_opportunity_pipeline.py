@@ -1,0 +1,102 @@
+import numpy as np
+import pandas as pd
+
+from ai_layer.policy import AIResearchBrief
+from scanner.opportunity_pipeline import analyze_opportunities, scan_candle_batch
+from scanner.strategy_preferences import set_strategy_enabled
+
+
+def candles(rows=100):
+    index = pd.date_range("2026-01-01", periods=rows, freq="D", tz="Asia/Kolkata")
+    close = np.linspace(100, 150, rows)
+    return pd.DataFrame({
+        "Open": close - 0.4,
+        "High": close + 1.0,
+        "Low": close - 1.0,
+        "Close": close,
+        "Volume": np.full(rows, 100_000.0),
+    }, index=index)
+
+
+def test_scan_uses_enabled_strategies_and_returns_research_candidates(tmp_path):
+    strategy_db = tmp_path / "strategies.db"
+    capability_db = tmp_path / "capabilities.db"
+    for strategy_id in (
+        "swing.ma_crossover", "swing.breakout", "swing.pullback",
+        "swing.rsi_momentum", "swing.macd_momentum",
+        "swing.mean_reversion", "swing.relative_strength",
+    ):
+        set_strategy_enabled(strategy_id, False, db_path=strategy_db)
+    result = scan_candle_batch(
+        {"INFY": candles()},
+        horizon="SWING",
+        data_source="Zerodha Kite historical candles",
+        preference_db_path=strategy_db,
+        capability_db_path=capability_db,
+    )
+    assert result["strategies_evaluated"] == 1
+    assert result["candidate_count"] == 1
+    assert result["candidates"][0]["strategy_id"] == "swing.trend_following"
+    assert result["candidates"][0]["signal"].direction == "LONG"
+    assert result["approval_eligible"] is False
+    assert result["execution_performed"] is False
+
+
+def test_scan_excludes_short_and_no_trade_from_long_only_contract(tmp_path):
+    frame = candles()
+    frame["Close"] = np.linspace(150, 100, len(frame))
+    frame["Open"] = frame["Close"] + 0.4
+    frame["High"] = frame["Close"] + 1.0
+    frame["Low"] = frame["Close"] - 1.0
+    result = scan_candle_batch(
+        {"TCS": frame},
+        horizon="SWING",
+        data_source="Zerodha Kite historical candles",
+        preference_db_path=tmp_path / "strategies.db",
+        capability_db_path=tmp_path / "capabilities.db",
+    )
+    assert all(item["signal"].direction == "LONG" for item in result["candidates"])
+    assert result["approval_eligible"] is False
+
+
+def test_ai_comparison_is_optional_and_cannot_promote_to_approval(tmp_path):
+    class FakeAI:
+        def analyze(self, **kwargs):
+            assert kwargs["task"] == "COMPARE_RESEARCH_CANDIDATES"
+            return type("Result", (), {
+                "brief": AIResearchBrief(
+                    summary="Trend candidate is strongest based on supplied evidence.",
+                    evidence_refs=("INFY:swing.trend_following",),
+                    risks=("Historical candles are not live prices.",),
+                    uncertainties=("No central risk sizing has been performed.",),
+                ),
+                "budget_snapshot": {"remaining": 10},
+                "provider_cost_inr": 0.0,
+            })()
+
+    scan = scan_candle_batch(
+        {"INFY": candles()},
+        horizon="SWING",
+        data_source="Zerodha Kite historical candles",
+        preference_db_path=tmp_path / "strategies.db",
+        capability_db_path=tmp_path / "capabilities.db",
+    )
+    result = analyze_opportunities(scan, ai_service=FakeAI(), estimated_cost_inr=0)
+    assert result["ai_analysis_performed"] is True
+    assert "strongest" in result["ai_summary"]
+    assert result["approval_eligible"] is False
+    assert result["execution_performed"] is False
+
+
+def test_ai_comparison_skips_provider_when_no_candidates():
+    result = analyze_opportunities(
+        {
+            "research_only": True,
+            "candidates": [],
+            "approval_eligible": False,
+            "execution_performed": False,
+        },
+        ai_service=None,
+        estimated_cost_inr=0,
+    )
+    assert result["ai_analysis_performed"] is False
