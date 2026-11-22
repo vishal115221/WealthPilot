@@ -178,6 +178,7 @@ def scan_intraday_universe(
     intraday_fetcher=None,
 ) -> list[dict]:
     """Scan up to 25 distinct NSE symbols and retain per-symbol data errors."""
+    require_capability("strategy.intraday")
     cleaned = list(dict.fromkeys(
         normalize_nse_symbol(symbol) for symbol in symbols if str(symbol).strip()
     ))
