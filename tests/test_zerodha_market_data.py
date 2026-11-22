@@ -219,3 +219,17 @@ def test_qualified_nfo_symbol_cannot_bypass_segment_capability(tmp_path):
 
     assert kite.instrument_calls == 0
     assert kite.historical_calls == []
+
+
+
+def test_direct_instrument_resolution_respects_disabled_cash_segment(tmp_path):
+    capability_db = tmp_path / "capabilities.db"
+    set_capability_enabled("segment.nse_cash", False, db_path=capability_db)
+    kite = FakeKite()
+
+    with pytest.raises(CapabilityDisabledError, match="disabled"):
+        ZerodhaMarketDataProvider(kite).resolve_instrument_token(
+            "RELIANCE", capability_db_path=capability_db
+        )
+
+    assert kite.instrument_calls == 0
