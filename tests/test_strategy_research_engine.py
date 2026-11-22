@@ -89,7 +89,7 @@ def test_evidence_rejects_wrong_version_and_unsafe_reports(tmp_path):
         record_experiment_evidence(entry["version_id"], unsafe, path)
 
 
-def test_failed_evidence_marks_proposal_rejected(tmp_path):
+def test_valid_structured_evidence_requests_human_paper_review(tmp_path):
     path = tmp_path / "research.jsonl"
     entry = register_proposal(_proposal(), path)
     updated = record_experiment_evidence(entry["version_id"], _report(entry["version_id"]), path)
