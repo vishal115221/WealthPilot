@@ -1,6 +1,9 @@
 ﻿import pandas as pd
 import pytest
 
+import data.market_data as market_data_module
+from config.capabilities import set_capability_enabled, require_capabilities as real_require_capabilities, CapabilityDisabledError
+
 from data.market_data import fetch_history
 from data.normalizer import normalize_ohlcv
 
@@ -76,3 +79,27 @@ def test_fetch_history_defaults_to_zerodha_provider(monkeypatch):
 
     assert len(result) == 3
     assert calls == {"symbol": "INFY", "period": "6mo", "interval": "1d"}
+
+
+
+def test_disabled_india_market_blocks_history_before_provider_call(tmp_path, monkeypatch):
+    capability_db = tmp_path / "capabilities.db"
+    set_capability_enabled("market.india", False, db_path=capability_db)
+    calls = []
+
+    monkeypatch.setattr(
+        market_data_module, "require_capabilities",
+        lambda capability_ids, **kwargs: real_require_capabilities(
+            capability_ids, db_path=capability_db
+        ),
+    )
+
+    class FakeProvider:
+        def get_historical_candles(self, **kwargs):
+            calls.append(kwargs)
+            return sample_frame()
+
+    with pytest.raises(CapabilityDisabledError, match="disabled"):
+        fetch_history("INFY", provider=FakeProvider())
+
+    assert calls == []
