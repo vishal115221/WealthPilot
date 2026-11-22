@@ -27,6 +27,32 @@ def render_strategy_lab() -> None:
         "paper worker, submit orders, or enable live trading."
     )
 
+    st.divider()
+    st.subheader("Individual strategy controls")
+    st.caption("Turn each research strategy on or off independently. These switches control scanning only; they do not enable trading.")
+    from scanner.strategy_preferences import (
+        list_strategy_preferences,
+        set_strategy_enabled,
+    )
+    preference_rows = list_strategy_preferences()
+    for horizon, heading in (("SWING", "Swing strategies"), ("INTRADAY", "Intraday strategies")):
+        st.markdown(f"**{heading}**")
+        for preference in (item for item in preference_rows if item["horizon"] == horizon):
+            key = f"wp_strategy_enabled_{preference['strategy_id']}"
+            selected = st.checkbox(
+                preference["strategy_id"].replace(".", " · ").replace("_", " ").title(),
+                value=preference["enabled"],
+                key=key,
+            )
+            if selected != preference["enabled"]:
+                try:
+                    set_strategy_enabled(preference["strategy_id"], selected)
+                    st.success(f"{preference['strategy_id']} {'enabled' if selected else 'disabled'} for scanning.")
+                    st.rerun()
+                except (RuntimeError, ValueError, KeyError) as exc:
+                    st.error(str(exc))
+                    st.rerun()
+
     records = load_registry(REGISTRY_PATH)
     st.subheader("Research proposal catalogue")
     registered_versions = {item["version_id"] for item in records}
