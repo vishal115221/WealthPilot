@@ -71,7 +71,7 @@ def test_future_buy_reserves_margin_and_sell_releases_margin_plus_pnl(tmp_path):
     db = setup_db(tmp_path)
     buy = execute_derivative_paper_order(
         future(), side="BUY", lots=1, quote=quote("24999.95", "25000.00"),
-        now=NOW, futures_margin_per_lot=50000, fee_rate=0, db_path=db,
+        now=NOW, stop_price=24950, futures_margin_per_lot=50000, fee_rate=0, db_path=db,
         strategy_version="fut-v1",
     )
     account = get_derivative_account(db)
