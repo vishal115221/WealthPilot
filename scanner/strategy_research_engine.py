@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import math
 from pathlib import Path
 from typing import Iterable
 
@@ -64,7 +65,7 @@ def assess_promotion_evidence(evidence: dict) -> dict:
             failures.append(f"{key} must be a finite number.")
             return None
         number = float(value)
-        if not __import__("math").isfinite(number):
+        if not math.isfinite(number):
             failures.append(f"{key} must be a finite number.")
             return None
         return number
