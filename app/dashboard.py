@@ -1359,13 +1359,16 @@ def render_markets():
                 key="wp_analyst_question", height=100,
             )
             if st.button("Analyze candles and generate chart", type="primary", key="wp_run_analyst"):
-                provider = GeminiVisionProvider() if consent else None
-                result = MarketAnalyst(vision_provider=provider).analyze(
-                    frame, symbol=loaded_symbol, timeframe=loaded_interval,
-                    use_vision=consent, question=question,
-                )
-                st.session_state["wp_analyst_result"] = result
-                st.session_state["wp_analyst_result_symbol"] = loaded_symbol
+                try:
+                    provider = GeminiVisionProvider() if consent else None
+                    result = MarketAnalyst(vision_provider=provider).analyze(
+                        frame, symbol=loaded_symbol, timeframe=loaded_interval,
+                        use_vision=consent, question=question,
+                    )
+                    st.session_state["wp_analyst_result"] = result
+                    st.session_state["wp_analyst_result_symbol"] = loaded_symbol
+                except Exception as exc:
+                    st.error(f"Market analysis could not be completed: {exc}")
 
             result = st.session_state.get("wp_analyst_result")
             if result is not None and st.session_state.get("wp_analyst_result_symbol") == loaded_symbol:
