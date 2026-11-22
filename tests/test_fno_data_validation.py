@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
@@ -45,12 +46,13 @@ class FakeStore:
 
 
 class FakeKite:
-    def __init__(self, contracts, *, bad_quote=False, short_history=False, zero_volume=False, missing_oi=False):
+    def __init__(self, contracts, *, bad_quote=False, short_history=False, zero_volume=False, missing_oi=False, empty_history_tokens=None):
         self.contracts = contracts
         self.bad_quote = bad_quote
         self.short_history = short_history
         self.zero_volume = zero_volume
         self.missing_oi = missing_oi
+        self.empty_history_tokens = set(empty_history_tokens or [])
         self.quote_calls = []
         self.history_calls = []
 
@@ -73,6 +75,8 @@ class FakeKite:
 
     def historical_data(self, **kwargs):
         self.history_calls.append(kwargs)
+        if kwargs['instrument_token'] in self.empty_history_tokens:
+            return []
         count = 20 if self.short_history else 60
         start = datetime(2026, 11, 10, 9, 15, tzinfo=IST)
         rows = []
@@ -222,3 +226,69 @@ def test_missing_open_interest_remains_a_failure_even_outside_session():
     )
     quote_checks = [c for c in result["checks"] if "_quote:" in c["name"]]
     assert all(c["status"] == "FAIL" for c in quote_checks)
+
+
+
+def test_option_sampling_covers_both_sides_near_chain_midpoint():
+    _, store = _fixtures()
+    base = _contract(
+        InstrumentType.OPTION, "NIFTY26DEC25000PE", "303", option=True
+    )
+    options = [
+        replace(base, instrument_id="WP:24000CE", symbol="NIFTY26DEC24000CE",
+                provider_symbol="NIFTY26DEC24000CE", provider_token="304",
+                strike=Decimal("24000"), option_type=OptionType.CALL),
+        replace(base, instrument_id="WP:25000CE", symbol="NIFTY26DEC25000CE",
+                provider_symbol="NIFTY26DEC25000CE", provider_token="305",
+                strike=Decimal("25000"), option_type=OptionType.CALL),
+        replace(base, instrument_id="WP:25000PE", symbol="NIFTY26DEC25000PE",
+                provider_symbol="NIFTY26DEC25000PE", provider_token="303",
+                strike=Decimal("25000"), option_type=OptionType.PUT),
+        replace(base, instrument_id="WP:26000PE", symbol="NIFTY26DEC26000PE",
+                provider_symbol="NIFTY26DEC26000PE", provider_token="306",
+                strike=Decimal("26000"), option_type=OptionType.PUT),
+    ]
+    kite = FakeKite([])
+    result = validate_zerodha_fno_data(
+        kite, FakeStore([store.contracts[0], *options]),
+        now=datetime(2026, 11, 22, 12, 0, tzinfo=IST),
+        max_option_samples=3,
+    )
+    selected = kite.quote_calls[0]
+    assert len(selected) == 4  # one future plus three options
+    assert "NFO:NIFTY26DEC25000CE" in selected
+    assert "NFO:NIFTY26DEC25000PE" in selected
+    assert result["summary"]["sampled_options"] == 3
+
+
+def test_empty_option_history_reports_token_range_and_response_shape():
+    contracts, store = _fixtures()
+    option_token = next(
+        item.provider_token for item in contracts
+        if item.instrument_type == InstrumentType.OPTION
+    )
+    result = validate_zerodha_fno_data(
+        FakeKite(contracts, empty_history_tokens={option_token}), store,
+        now=datetime(2026, 11, 22, 12, 0, tzinfo=IST),
+    )
+    history = next(
+        c for c in result["checks"] if c["name"].startswith("option_historical:")
+    )
+    assert history["status"] == "FAIL"
+    assert history["returned_rows"] == 0
+    assert history["response_type"] == "list"
+    assert history["instrument_token"] == option_token
+    assert history["interval"] == "5minute"
+
+
+def test_quote_failure_includes_raw_zerodha_fields_and_depth_counts():
+    contracts, store = _fixtures()
+    result = validate_zerodha_fno_data(
+        FakeKite(contracts, missing_oi=True), store,
+        now=datetime(2026, 11, 22, 12, 0, tzinfo=IST),
+    )
+    quote = next(c for c in result["checks"] if "_quote:" in c["name"])
+    assert quote["status"] == "FAIL"
+    assert quote["raw_open_interest"] is None
+    assert quote["raw_volume"] == 10000
+    assert quote["buy_depth_levels"] == 1
