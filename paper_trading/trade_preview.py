@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 
 from risk_manager.engine import evaluate_paper_trade
 from risk_manager.position_sizing import calculate_quantity
+from config.capabilities import require_capabilities, CapabilityError
 
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -22,6 +23,7 @@ def build_paper_trade_preview(
     round_trip_cost_bps=20.0,
     fee_rate=0.001,
     now=None,
+    capability_db_path=None,
 ):
     """Calculate a candidate quantity and run central risk checks; never places orders."""
     result = {
@@ -48,6 +50,15 @@ def build_paper_trade_preview(
     def block(reason):
         result["reason"] = reason
         return result
+
+    capability_kwargs = {} if capability_db_path is None else {"db_path": capability_db_path}
+    try:
+        require_capabilities(
+            ("trading.paper", "segment.nse_cash", "strategy.swing"),
+            **capability_kwargs,
+        )
+    except CapabilityError as exc:
+        return block(str(exc))
 
     if not result["symbol"]:
         return block("A valid NSE symbol is required.")
