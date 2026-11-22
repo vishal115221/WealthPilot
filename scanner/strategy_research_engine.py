@@ -24,6 +24,73 @@ LIFECYCLE_STATES = {
 }
 TERMINAL_STATES = {"REJECTED", "ARCHIVED"}
 
+
+# Conservative default gates for requesting a human paper-trading review.
+# These thresholds are policy defaults, not a guarantee of future profitability.
+PROMOTION_MIN_TRADES = 30
+PROMOTION_MIN_PROFIT_FACTOR = 1.2
+PROMOTION_MAX_DRAWDOWN_PCT = 10.0
+REQUIRED_PROMOTION_FLAGS = (
+    "holdout_frozen_before_evaluation",
+    "data_quality_passed",
+    "no_lookahead_review_passed",
+    "net_of_costs",
+    "benchmark_comparison_passed",
+    "deterministic_risk_review_passed",
+    "paper_simulation_compatibility_passed",
+)
+
+
+def assess_promotion_evidence(evidence: dict) -> dict:
+    """Assess a standardized, untouched-holdout report; never trust its status label."""
+    if not isinstance(evidence, dict):
+        raise TypeError("promotion_evidence must be a dictionary.")
+    failures = []
+    if evidence.get("holdout_type") != "UNTOUCHED_OUT_OF_SAMPLE":
+        failures.append("An untouched out-of-sample holdout is required.")
+    for flag in REQUIRED_PROMOTION_FLAGS:
+        if evidence.get(flag) is not True:
+            failures.append(f"{flag} must be explicitly true.")
+
+    trade_count = evidence.get("trade_count")
+    if isinstance(trade_count, bool) or not isinstance(trade_count, int):
+        failures.append("trade_count must be an integer.")
+    elif trade_count < PROMOTION_MIN_TRADES:
+        failures.append(f"At least {PROMOTION_MIN_TRADES} completed out-of-sample trades are required.")
+
+    def finite_number(key):
+        value = evidence.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            failures.append(f"{key} must be a finite number.")
+            return None
+        number = float(value)
+        if not __import__("math").isfinite(number):
+            failures.append(f"{key} must be a finite number.")
+            return None
+        return number
+
+    expectancy = finite_number("expectancy_pct")
+    if expectancy is not None and expectancy <= 0:
+        failures.append("Out-of-sample expectancy must be positive.")
+    profit_factor = finite_number("profit_factor")
+    if profit_factor is not None and profit_factor < PROMOTION_MIN_PROFIT_FACTOR:
+        failures.append(f"Profit factor must be at least {PROMOTION_MIN_PROFIT_FACTOR}.")
+    drawdown = finite_number("max_drawdown_pct")
+    if drawdown is not None and (drawdown > 0 or abs(drawdown) > PROMOTION_MAX_DRAWDOWN_PCT):
+        failures.append(f"Maximum drawdown must be between -{PROMOTION_MAX_DRAWDOWN_PCT}% and 0%.")
+
+    return {
+        "eligible_for_paper_review": not failures,
+        "failures": failures,
+        "policy": {
+            "minimum_completed_trades": PROMOTION_MIN_TRADES,
+            "minimum_profit_factor": PROMOTION_MIN_PROFIT_FACTOR,
+            "maximum_drawdown_pct": -PROMOTION_MAX_DRAWDOWN_PCT,
+            "holdout_type": "UNTOUCHED_OUT_OF_SAMPLE",
+            "required_flags": list(REQUIRED_PROMOTION_FLAGS),
+        },
+    }
+
 # Fixed, reviewable seed hypotheses. Parameters are metadata, never executable code.
 SEED_PROPOSALS = (
     StrategyProposal(
@@ -127,10 +194,12 @@ def record_experiment_evidence(
     report: dict,
     path: str | Path,
 ) -> dict:
-    """Append evidence and set a conservative research state.
+    """Append standardized evidence and derive review eligibility from its contents.
 
-    A passing historical report only requests human paper review. It never
-    activates shadow-paper or live execution automatically.
+    A report's free-form status label is never trusted. Historical evidence that
+    lacks a frozen untouched holdout or any required metric remains BACKTESTED.
+    Passing evidence only requests human paper review; it never activates paper
+    execution or live trading.
     """
     if not isinstance(report, dict):
         raise TypeError("report must be a dictionary.")
@@ -151,21 +220,25 @@ def record_experiment_evidence(
     if proposal_version != version_id:
         raise ValueError("Evidence proposal version does not match the registry version.")
 
+    promotion_assessment = assess_promotion_evidence(report.get("promotion_evidence", {}))
     evidence = {
         "recorded_at_utc": datetime.now(timezone.utc).isoformat(),
-        "status": report.get("status", "UNKNOWN"),
+        "reported_status_untrusted": report.get("status", "UNKNOWN"),
+        "promotion_assessment": promotion_assessment,
+        "promotion_evidence": report.get("promotion_evidence", {}),
         "experiment": report.get("experiment"),
         "portfolio_level_comparison": report.get("portfolio_level_comparison"),
         "nifty_benchmark": report.get("nifty_benchmark"),
         "assumptions": report.get("comparison_contract"),
     }
-    current["evidence"].append(evidence)
+    current.setdefault("evidence", []).append(evidence)
     current["state"] = (
         "PAPER_REVIEW_REQUIRED"
-        if report.get("status") == "ELIGIBLE_FOR_PAPER_TRADING_REVIEW"
-        else "REJECTED"
+        if promotion_assessment["eligible_for_paper_review"]
+        else "BACKTESTED"
     )
     current["human_approval_required"] = True
+    current["live_trading_approved"] = False
     _rewrite_registry(path, records)
     return current
 
