@@ -112,7 +112,8 @@ def _select_contract(contracts, underlying, option_type, today, spot):
 
 
 def scan_fno_universe(store: InstrumentStore, *, horizon="INTRADAY",
-                      candle_fetcher, quote_fetcher, today=None, progress_callback=None,\n                      capability_db_path=None):
+                      candle_fetcher, quote_fetcher, today=None, progress_callback=None,
+                      capability_db_path=None):
     """Scan every active NSE stock-F&O underlying; dependencies are injectable."""
     horizon = str(horizon).upper()
     if horizon not in HORIZONS:
