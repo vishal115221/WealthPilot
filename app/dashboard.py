@@ -2939,6 +2939,19 @@ def render_ai_assistant():
                                 max_candidates=25,
                             )
                         )
+                        market_context["candidate_selection_instructions"] = (
+                            "The user explicitly asked for trading candidates. Use ONLY the "
+                            "automatic_intraday_market_scan candidates supplied here. Rank "
+                            "usable candidates by rank_score, timeframe alignment, relative "
+                            "volume and data freshness. Exclude DATA_ERROR, stale, conflicting "
+                            "or directionally unclear candidates, and explain exclusions. "
+                            "This scan uses historical Zerodha candles, not live quotes. "
+                            "Do not invent current prices, entry prices, stop-losses, targets, "
+                            "news catalysts or chart observations. The supplied last close, "
+                            "latest high/low, prior 20-bar levels, ATR and timestamps are "
+                            "historical references only. If evidence is insufficient, say no "
+                            "qualified setup. This is research only; never issue an order."
+                        )
                         st.caption(
                             f"Market scan completed: {sum(1 for row in automatic_scan if row.get('overall') != 'DATA_ERROR')} "
                             f"usable symbols · Zerodha historical candles · {automatic_scan_at}"
