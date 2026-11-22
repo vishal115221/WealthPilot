@@ -233,3 +233,90 @@ def test_direct_instrument_resolution_respects_disabled_cash_segment(tmp_path):
         )
 
     assert kite.instrument_calls == 0
+
+
+def test_historical_retry_recovers_after_transient_rate_limit(monkeypatch):
+    class RateLimitError(Exception):
+        status_code = 429
+
+    class FlakyKite(FakeKite):
+        def __init__(self):
+            super().__init__()
+            self.attempts = 0
+
+        def historical_data(self, **kwargs):
+            self.attempts += 1
+            if self.attempts < 3:
+                raise RateLimitError("rate limit")
+            return [{"date": datetime(2026, 11, 16, 9, 15, tzinfo=timezone.utc),
+                     "open": 100, "high": 102, "low": 99, "close": 101, "volume": 1000}]
+
+    delays = []
+    monkeypatch.setattr("data.providers.zerodha_provider.time.sleep", delays.append)
+    kite = FlakyKite()
+    provider = ZerodhaMarketDataProvider(
+        kite, historical_min_interval=0, retry_base_delay=0.25,
+        historical_max_retries=2,
+    )
+    result = provider.get_historical_candles("RELIANCE", period="5d", interval="1d")
+
+    assert not result.empty
+    assert kite.attempts == 3
+    assert delays == [0.25, 0.5]
+
+
+def test_historical_retry_stops_after_configured_attempts(monkeypatch):
+    class TemporaryServerError(Exception):
+        status_code = 503
+
+    class AlwaysFailKite(FakeKite):
+        def __init__(self):
+            super().__init__()
+            self.attempts = 0
+
+        def historical_data(self, **kwargs):
+            self.attempts += 1
+            raise TemporaryServerError("service unavailable")
+
+    monkeypatch.setattr("data.providers.zerodha_provider.time.sleep", lambda _: None)
+    kite = AlwaysFailKite()
+    provider = ZerodhaMarketDataProvider(
+        kite, historical_min_interval=0, retry_base_delay=0,
+        historical_max_retries=2,
+    )
+
+    with pytest.raises(TemporaryServerError):
+        provider.get_historical_candles("RELIANCE", period="5d", interval="1d")
+
+    assert kite.attempts == 3
+
+
+def test_historical_retry_does_not_retry_non_transient_errors(monkeypatch):
+    class BadRequestError(Exception):
+        status_code = 400
+
+    class InvalidRequestKite(FakeKite):
+        def __init__(self):
+            super().__init__()
+            self.attempts = 0
+
+        def historical_data(self, **kwargs):
+            self.attempts += 1
+            raise BadRequestError("invalid instrument token")
+
+    monkeypatch.setattr("data.providers.zerodha_provider.time.sleep", lambda _: None)
+    kite = InvalidRequestKite()
+    provider = ZerodhaMarketDataProvider(
+        kite, historical_min_interval=0, retry_base_delay=0,
+        historical_max_retries=3,
+    )
+
+    with pytest.raises(BadRequestError):
+        provider.get_historical_candles("RELIANCE", period="5d", interval="1d")
+
+    assert kite.attempts == 1
+
+
+def test_historical_retry_rejects_negative_configuration():
+    with pytest.raises(ValueError, match="cannot be negative"):
+        ZerodhaMarketDataProvider(FakeKite(), historical_max_retries=-1)
