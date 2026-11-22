@@ -155,3 +155,14 @@ def test_preview_strategy_must_match_requested_strategy(capability_db):
             strategy="INTRADAY",
             capability_db_path=capability_db,
         )
+
+def test_preview_prices_must_match_scanner_setup(capability_db):
+    with pytest.raises(ValueError, match="does not match"):
+        build_trade_proposal_from_preview(
+            intraday_scan(),
+            intraday_setup(),
+            preview(entry_price=101.0),
+            strategy="INTRADAY",
+            capability_db_path=capability_db,
+        )
+
