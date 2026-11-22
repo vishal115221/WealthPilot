@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 DEFAULT_DB_PATH = Path("data/capabilities.db")
+CAPABILITY_SCHEMA_VERSION = 1
 
 READY_STATES = {
     "PLANNED": 0,
@@ -82,6 +83,13 @@ def initialize_registry(db_path=DEFAULT_DB_PATH):
             )
         """)
         connection.execute("""
+            CREATE TABLE IF NOT EXISTS capability_schema_meta (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                schema_version INTEGER NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+        """)
+        connection.execute("""
             CREATE TABLE IF NOT EXISTS capability_audit (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 capability_id TEXT NOT NULL,
@@ -92,6 +100,18 @@ def initialize_registry(db_path=DEFAULT_DB_PATH):
             )
         """)
         now = datetime.now(timezone.utc).isoformat()
+        connection.execute(
+            """INSERT OR IGNORE INTO capability_schema_meta
+               (id, schema_version, updated_at) VALUES (1, ?, ?)""",
+            (CAPABILITY_SCHEMA_VERSION, now),
+        )
+        schema_row = connection.execute(
+            "SELECT schema_version FROM capability_schema_meta WHERE id=1"
+        ).fetchone()
+        if schema_row is None or schema_row["schema_version"] > CAPABILITY_SCHEMA_VERSION:
+            raise RuntimeError("Capability database schema is newer than this WealthPilot build.")
+        if schema_row["schema_version"] < CAPABILITY_SCHEMA_VERSION:
+            raise RuntimeError("Capability database schema requires a migration before use.")
         connection.executemany(
             """INSERT OR IGNORE INTO capability_preferences
                (capability_id, enabled, updated_at) VALUES (?, ?, ?)""",
