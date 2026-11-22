@@ -2911,7 +2911,7 @@ def render_ai_assistant():
                         from scanner.automated_intraday import scan_intraday_universe
 
                         configured_watchlist = st.session_state.get("wp_watchlist") or (
-                            "RELIANCE.NS\\nTCS.NS\\nINFY.NS\\nHDFCBANK.NS\\nICICIBANK.NS"
+                            "RELIANCE.NS\nTCS.NS\nINFY.NS\nHDFCBANK.NS\nICICIBANK.NS"
                         )
                         scan_symbols = list(dict.fromkeys(
                             line.strip().upper()
