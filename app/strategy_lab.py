@@ -123,9 +123,40 @@ def render_strategy_lab() -> None:
             with st.expander(f"Data/strategy issues ({len(last_scan['errors'])})"):
                 st.json(last_scan["errors"])
         st.warning(
-            "These are research candidates only. Position sizing and central risk review "
-            "have not run, so no proposal has been sent to the approval inbox and no order was placed."
+            "These are research candidates only. Proposal sizing below is preliminary; "
+            "fresh quote, daily-loss, portfolio and kill-switch checks are repeated before Paper execution."
         )
+        if st.button(
+            "Create risk-sized approval proposals",
+            key="wp_create_trade_proposals",
+            disabled=not bool(last_scan.get("candidates")),
+        ):
+            try:
+                from scanner.opportunity_pipeline import create_proposals_from_scan
+                generated = create_proposals_from_scan(
+                    last_scan,
+                    approval_db_path=APPROVAL_DB_PATH,
+                )
+                st.session_state["wp_last_proposal_generation"] = generated
+                st.success(
+                    f"Added {generated['created_count']} proposal(s) to the approval inbox. "
+                    "No order was placed."
+                )
+                if generated["skipped"]:
+                    st.warning(f"Skipped {len(generated['skipped'])} candidate(s) during sizing.")
+                st.rerun()
+            except Exception as exc:
+                st.error(f"Proposal generation failed: {exc}")
+        generated = st.session_state.get("wp_last_proposal_generation")
+        if generated:
+            st.caption(
+                f"Last sizing used ₹{generated['sizing_capital_inr']:,.2f} available Paper cash "
+                f"and {generated['risk_fraction']:.2%} configured risk per trade. "
+                "This is not an execution-time risk approval."
+            )
+            if generated["skipped"]:
+                with st.expander("Candidates skipped during proposal sizing"):
+                    st.json(generated["skipped"])
 
     records = load_registry(REGISTRY_PATH)
     st.subheader("Research proposal catalogue")
