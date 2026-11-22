@@ -2,6 +2,8 @@
 from datetime import datetime, timezone
 from math import isfinite
 
+from config.capabilities import require_capability
+
 
 _ALLOWED_FIELDS = (
     "symbol", "date", "close", "atr14", "prior_20_low", "sma20", "sma50",
@@ -33,12 +35,14 @@ def _safe_value(value):
 _OMIT = object()
 
 
-def build_scanner_research_context(results, *, scanned_at=None, max_candidates=20):
+def build_scanner_research_context(results, *, scanned_at=None, max_candidates=20, capability_db_path=None):
     """Convert scanner dictionaries into bounded context without trade authority.
 
     Scanner results are placed in market_context, not policy StrategySignals:
     their classification is descriptive and is not a LONG/NO_TRADE instruction.
     """
+    capability_kwargs = {} if capability_db_path is None else {"db_path": capability_db_path}
+    require_capability("strategy.swing", **capability_kwargs)
     if not isinstance(results, (list, tuple)):
         raise TypeError("Scanner results must be a list or tuple.")
     if isinstance(max_candidates, bool) or not isinstance(max_candidates, int):
@@ -106,8 +110,10 @@ _INTRADAY_ALLOWED_FIELDS = (
 )
 
 
-def build_intraday_research_context(results, *, scanned_at=None, max_candidates=20):
+def build_intraday_research_context(results, *, scanned_at=None, max_candidates=20, capability_db_path=None):
     """Convert automated intraday scanner rows into bounded research context."""
+    capability_kwargs = {} if capability_db_path is None else {"db_path": capability_db_path}
+    require_capability("strategy.intraday", **capability_kwargs)
     if not isinstance(results, (list, tuple)):
         raise TypeError("Intraday scanner results must be a list or tuple.")
     if isinstance(max_candidates, bool) or not isinstance(max_candidates, int):
