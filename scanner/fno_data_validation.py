@@ -70,32 +70,44 @@ def _validate_candles(rows):
 
 def _quote_check(quote, *, market_open):
     if not isinstance(quote, dict):
-        return "FAIL", "Quote response is missing.", {}
+        return "FAIL", "Quote response is missing.", {"quote_present": False}
     last = _positive_number(quote.get("last_price"))
     oi = _positive_number(quote.get("oi"))
     raw_volume = quote.get("volume")
-    volume_present = raw_volume is not None
     try:
-        volume = float(raw_volume) if volume_present else None
+        volume = float(raw_volume) if raw_volume is not None else None
     except (TypeError, ValueError):
         volume = None
-    if last is None:
-        return "FAIL", "Last traded price is missing or non-positive.", {}
-    if oi is None:
-        return "FAIL", "Open interest is missing or non-positive.", {}
-    if volume is None or not isfinite(volume) or volume < 0:
-        return "FAIL", "Traded volume field is missing or invalid.", {}
     depth = quote.get("depth") if isinstance(quote.get("depth"), dict) else {}
     buys = depth.get("buy") if isinstance(depth.get("buy"), list) else []
     sells = depth.get("sell") if isinstance(depth.get("sell"), list) else []
     bid = _positive_number(buys[0].get("price")) if buys and isinstance(buys[0], dict) else None
     ask = _positive_number(sells[0].get("price")) if sells and isinstance(sells[0], dict) else None
+    metrics = {
+        "quote_present": True,
+        "raw_last_price": quote.get("last_price"),
+        "raw_volume": raw_volume,
+        "raw_open_interest": quote.get("oi"),
+        "buy_depth_levels": len(buys),
+        "sell_depth_levels": len(sells),
+        "quote_timestamp": str(quote.get("timestamp") or quote.get("last_trade_time") or ""),
+    }
+    if last is not None:
+        metrics["last_price"] = last
+    if volume is not None and isfinite(volume):
+        metrics["volume"] = volume
+    if oi is not None:
+        metrics["open_interest"] = oi
+    if last is None:
+        return "FAIL", "Last traded price is missing or non-positive.", metrics
+    if oi is None:
+        return "FAIL", "Open interest is missing or non-positive.", metrics
+    if volume is None or not isfinite(volume) or volume < 0:
+        return "FAIL", "Traded volume field is missing or invalid.", metrics
     if bid is None or ask is None or ask < bid:
         return "FAIL", "Usable best bid/ask depth is unavailable or crossed.", metrics
     spread_pct = ((ask - bid) / last) * 100
-    metrics.update({
-        "bid": bid, "ask": ask, "spread_pct": round(spread_pct, 4),
-    })
+    metrics.update({"bid": bid, "ask": ask, "spread_pct": round(spread_pct, 4)})
     if spread_pct > 3:
         return "FAIL", f"Bid/ask spread {spread_pct:.2f}% exceeds the 3% diagnostic threshold.", metrics
     if volume == 0:
@@ -281,6 +293,12 @@ def validate_zerodha_fno_data(
                 f"{kind.lower()}_historical:{item.symbol}",
                 "PASS" if ok else "FAIL", message,
                 valid_candles=count, latest_candle=latest,
+                instrument_token=item.provider_token,
+                requested_from=from_date.isoformat(),
+                requested_to=local_now.isoformat(),
+                interval=DERIVATIVE_INTERVAL,
+                returned_rows=len(rows) if isinstance(rows, list) else None,
+                response_type=type(rows).__name__,
             ))
         except Exception as exc:
             checks.append(_check(
