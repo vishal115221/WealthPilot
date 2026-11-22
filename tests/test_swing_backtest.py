@@ -1,7 +1,8 @@
 import pandas as pd
 import pytest
 
-from config.capabilities import set_capability_enabled, CapabilityDisabledError
+from config.capabilities import set_capability_enabled, require_capability as real_require_capability, CapabilityDisabledError
+import scanner.swing_backtest as swing_module
 
 from scanner.swing_backtest import evaluate_swing_strategy_history
 
@@ -67,11 +68,13 @@ def test_swing_backtest_rejects_missing_ohlc_columns():
 
 
 
-def test_backtesting_toggle_blocks_swing_backtest(tmp_path):
+def test_backtesting_toggle_blocks_swing_backtest(tmp_path, monkeypatch):
     capability_db = tmp_path / "capabilities.db"
     set_capability_enabled("research.backtesting", False, db_path=capability_db)
 
+    monkeypatch.setattr(
+        swing_module, "require_capability",
+        lambda capability_id: real_require_capability(capability_id, db_path=capability_db),
+    )
     with pytest.raises(CapabilityDisabledError, match="disabled"):
-        evaluate_swing_strategy_history(
-            _prices(), holding_sessions=10,
-        )
+        evaluate_swing_strategy_history(_prices(), holding_sessions=10)
