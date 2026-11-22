@@ -103,3 +103,26 @@ def test_disabled_india_market_blocks_history_before_provider_call(tmp_path, mon
         fetch_history("INFY", provider=FakeProvider())
 
     assert calls == []
+
+
+
+def test_disabled_nse_cash_segment_blocks_history_facade(tmp_path, monkeypatch):
+    capability_db = tmp_path / "capabilities.db"
+    set_capability_enabled("segment.nse_cash", False, db_path=capability_db)
+    calls = []
+    monkeypatch.setattr(
+        market_data_module, "require_capabilities",
+        lambda capability_ids, **kwargs: real_require_capabilities(
+            capability_ids, db_path=capability_db
+        ),
+    )
+
+    class FakeProvider:
+        def get_historical_candles(self, **kwargs):
+            calls.append(kwargs)
+            return sample_frame()
+
+    with pytest.raises(CapabilityDisabledError, match="disabled"):
+        fetch_history("INFY", provider=FakeProvider())
+
+    assert calls == []
