@@ -110,6 +110,7 @@ Settings must eventually provide separate controls for:
 - Markets and exchanges.
 - Segments and asset classes.
 - Individual strategies and scanners.
+- Backtesting and historical research.
 - Data providers.
 - Paper trading.
 - Live trading and its per-market/per-strategy permissions.
