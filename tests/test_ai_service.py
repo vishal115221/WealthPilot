@@ -229,3 +229,60 @@ def test_disabled_intraday_blocks_market_wide_ai_opportunity_report(tmp_path):
     assert provider.calls == []
     assert budget.snapshot()["reserved_inr"] == 0
     assert budget.snapshot()["spent_inr"] == 0
+
+
+
+def test_swing_only_opportunity_report_does_not_require_intraday(tmp_path):
+    from scanner.strategy_contract import StrategySignal
+
+    capability_db = tmp_path / "capabilities.db"
+    set_capability_enabled("strategy.intraday", False, db_path=capability_db)
+    provider = FakeProvider()
+    service = AIResearchService(
+        make_budget(tmp_path), provider=provider, enabled=True,
+        capability_db_path=capability_db,
+    )
+    swing_signal = StrategySignal(
+        symbol="INFY", strategy="SWING", direction="LONG", timeframe="1d",
+        score=80, score_coverage=100, as_of="2026-11-20",
+        data_source="Zerodha Kite historical candles",
+        entry_price=1500, stop_loss=1460, target_1=1580,
+        rationale=("Trend alignment",),
+    )
+    result = service.analyze(
+        "COMPARE_RESEARCH_CANDIDATES",
+        [swing_signal],
+        estimated_cost_inr=5,
+        market_context={"strategy_candidates": [{"symbol": "INFY", "horizon": "SWING"}]},
+    )
+    assert result.brief.summary.startswith("Signal is positive")
+    assert provider.calls[0][0] == "COMPARE_RESEARCH_CANDIDATES"
+
+
+def test_swing_opportunity_report_is_blocked_when_swing_is_disabled(tmp_path):
+    from scanner.strategy_contract import StrategySignal
+
+    capability_db = tmp_path / "capabilities.db"
+    set_capability_enabled("strategy.swing", False, db_path=capability_db)
+    provider = FakeProvider()
+    budget = make_budget(tmp_path)
+    service = AIResearchService(
+        budget, provider=provider, enabled=True,
+        capability_db_path=capability_db,
+    )
+    swing_signal = StrategySignal(
+        symbol="INFY", strategy="SWING", direction="LONG", timeframe="1d",
+        score=80, score_coverage=100, as_of="2026-11-20",
+        data_source="Zerodha Kite historical candles",
+        entry_price=1500, stop_loss=1460, target_1=1580,
+        rationale=("Trend alignment",),
+    )
+    with pytest.raises(CapabilityDisabledError, match="strategy.swing"):
+        service.analyze(
+            "COMPARE_RESEARCH_CANDIDATES",
+            [swing_signal],
+            estimated_cost_inr=5,
+            market_context={"strategy_candidates": [{"symbol": "INFY", "horizon": "SWING"}]},
+        )
+    assert provider.calls == []
+    assert budget.snapshot()["reserved_inr"] == 0
