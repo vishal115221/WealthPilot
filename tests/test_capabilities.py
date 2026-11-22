@@ -5,6 +5,9 @@ from config.capabilities import (
     initialize_registry,
     list_capabilities,
     set_capability_enabled,
+    require_capability,
+    CapabilityDisabledError,
+    CapabilityNotReadyError,
 )
 
 
@@ -71,3 +74,31 @@ def test_registry_initialization_preserves_user_preferences(tmp_path):
 def test_every_declared_capability_has_a_stable_id():
     ids = [item["id"] for item in CAPABILITIES]
     assert len(ids) == len(set(ids))
+
+
+
+def test_runtime_guard_blocks_disabled_strategy(tmp_path):
+    db = tmp_path / "capabilities.db"
+    set_capability_enabled("strategy.swing", False, db_path=db)
+    with pytest.raises(CapabilityDisabledError, match="disabled"):
+        require_capability("strategy.swing", db_path=db)
+
+
+def test_runtime_guard_blocks_child_when_parent_market_disabled(tmp_path):
+    db = tmp_path / "capabilities.db"
+    set_capability_enabled("market.india", False, db_path=db)
+    with pytest.raises(CapabilityDisabledError, match="market.india"):
+        require_capability("strategy.intraday", db_path=db)
+
+
+def test_runtime_guard_blocks_unready_capability(tmp_path):
+    db = tmp_path / "capabilities.db"
+    with pytest.raises(CapabilityNotReadyError, match="requires"):
+        require_capability("trading.live", db_path=db)
+
+
+def test_runtime_guard_allows_enabled_strategy_and_dependencies(tmp_path):
+    db = tmp_path / "capabilities.db"
+    capability = require_capability("strategy.intraday", db_path=db)
+    assert capability["enabled"] is True
+    assert capability["ready"] is True
