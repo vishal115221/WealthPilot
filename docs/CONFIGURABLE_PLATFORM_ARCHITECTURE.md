@@ -194,3 +194,12 @@ Paper risk previews must identify the strategy that produced the setup. The prev
 ### Dashboard capability controls
 
 Dashboard scan and backtest actions are disabled when their required capabilities are unavailable, while service-layer guards remain authoritative if a function is called outside the dashboard. AI chat input is disabled when the AI Assistant capability is inactive. Scanner-context checkboxes are independently disabled and ignored when their corresponding strategy capability is inactive. Read-only monitoring and risk-reducing Paper position management remain available so disabling new research or entries does not strand existing positions.
+
+
+## 5B. Experiment evidence and paper-review eligibility
+
+The Strategy Research Engine derives eligibility from structured evidence, not a caller-supplied status label. A report must identify an untouched out-of-sample holdout, provide SHA-256 fingerprints for the dataset and strategy code, specify valid holdout dates, and attest to data quality, no-lookahead review, net-of-cost evaluation, benchmark comparison, deterministic risk review, and paper-simulation compatibility.
+
+Default conservative gates require at least 30 completed out-of-sample trades, positive net expectancy, profit factor of at least 1.2, and maximum drawdown no worse than -10%. Missing, malformed, non-finite, or failing evidence leaves the proposal in BACKTESTED and records the failed checks. Thresholds are policy defaults for review eligibility, not a prediction or guarantee of future performance.
+
+Passing these checks changes the lifecycle only to PAPER_REVIEW_REQUIRED. A human decision is still required before SHADOW_PAPER. That label is an approval record only; it does not start a paper worker, create orders, or enable live trading. Historical retrospective splits are not an untouched holdout and cannot satisfy this gate. Evidence flags and fingerprints are attestations supplied by the research workflow; they must be backed by reproducible artifacts and independent review before any real paper rollout.
