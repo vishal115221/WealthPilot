@@ -44,6 +44,7 @@ def initialize_derivative_ledger(allocation, db_path=DEFAULT_DB_PATH):
                 exchange TEXT NOT NULL CHECK (exchange = 'NFO'),
                 instrument_kind TEXT NOT NULL CHECK (instrument_kind IN ('FUTURE', 'OPTION')),
                 strategy TEXT NOT NULL CHECK (strategy IN ('FUTURES', 'OPTIONS')),
+                holding_style TEXT NOT NULL DEFAULT 'SWING' CHECK (holding_style IN ('INTRADAY', 'SWING')),
                 underlying TEXT NOT NULL,
                 expiry TEXT NOT NULL,
                 strike TEXT,
@@ -62,6 +63,8 @@ def initialize_derivative_ledger(allocation, db_path=DEFAULT_DB_PATH):
             )
         """)
         position_columns = {row["name"] for row in connection.execute("PRAGMA table_info(paper_derivative_positions)").fetchall()}
+        if "holding_style" not in position_columns:
+            connection.execute("ALTER TABLE paper_derivative_positions ADD COLUMN holding_style TEXT NOT NULL DEFAULT 'SWING'")
         if "mark_updated_at" not in position_columns:
             connection.execute("ALTER TABLE paper_derivative_positions ADD COLUMN mark_updated_at TEXT")
         if "execution_managed" not in position_columns:
@@ -143,11 +146,11 @@ def record_derivative_position(
     with _connect(db_path) as connection:
         connection.execute("""
             INSERT INTO paper_derivative_positions (
-                contract_key, symbol, exchange, instrument_kind, strategy,
+                contract_key, symbol, exchange, instrument_kind, strategy, holding_style,
                 underlying, expiry, strike, option_right, lot_size, lots,
                 quantity, average_price_paise, stop_price_paise,
                 margin_reserved_paise, strategy_version
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(contract_key) DO UPDATE SET
                 lots = excluded.lots,
                 quantity = excluded.quantity,
@@ -155,10 +158,11 @@ def record_derivative_position(
                 stop_price_paise = excluded.stop_price_paise,
                 margin_reserved_paise = excluded.margin_reserved_paise,
                 strategy_version = excluded.strategy_version,
+                holding_style = excluded.holding_style,
                 updated_at = CURRENT_TIMESTAMP
         """, (
             instrument.contract_key, instrument.symbol, instrument.exchange,
-            instrument.kind, instrument.strategy, str(instrument.underlying).upper(),
+            instrument.kind, instrument.strategy, instrument.holding_style, str(instrument.underlying).upper(),
             instrument.expiry.isoformat(), str(instrument.strike) if instrument.strike is not None else None,
             instrument.option_right, instrument.lot_size, lots, quantity,
             int((price * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP)),
