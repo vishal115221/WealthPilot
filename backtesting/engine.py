@@ -22,7 +22,6 @@ def run_backtest(
     """Run a long-only, all-in/all-out swing research backtest."""
     require_capability("research.backtesting")
     require_capability("strategy.swing")
-    require_capability("strategy.swing")
 
     if initial_capital <= 0:
         raise ValueError("initial_capital must be positive.")
