@@ -173,7 +173,7 @@ def _run_derivative_squareoff_cycle(
             "positions": len(intraday),
             "squareoff_at": squareoff_at.isoformat(),
         }
-    if now > close_at:
+    if now >= close_at:
         return {
             "status": "WINDOW_CLOSED",
             "closed": [],
@@ -486,9 +486,17 @@ class _ProcessLock:
             self.handle.close()
 
 
-def run_worker(*, db_path=DEFAULT_DB_PATH, interval_seconds=DEFAULT_INTERVAL_SECONDS, once=False):
+def run_worker(
+    *, db_path=DEFAULT_DB_PATH, interval_seconds=DEFAULT_INTERVAL_SECONDS,
+    once=False,
+    derivative_squareoff_buffer_minutes=DERIVATIVE_SQUAREOFF_BUFFER_MINUTES,
+):
     if not isinstance(interval_seconds, int) or not 10 <= interval_seconds <= 300:
         raise ValueError("Polling interval must be between 10 and 300 seconds.")
+    if (isinstance(derivative_squareoff_buffer_minutes, bool)
+            or not isinstance(derivative_squareoff_buffer_minutes, int)
+            or not 1 <= derivative_squareoff_buffer_minutes <= 30):
+        raise ValueError("Derivative square-off buffer must be an integer from 1 to 30 minutes.")
     lock_path = Path(db_path).with_suffix(Path(db_path).suffix + ".monitor.lock")
     with _ProcessLock(lock_path):
         _audit("WORKER_STARTED", "PAPER_MONITOR_STARTED", db_path, {
@@ -497,7 +505,10 @@ def run_worker(*, db_path=DEFAULT_DB_PATH, interval_seconds=DEFAULT_INTERVAL_SEC
         try:
             while True:
                 try:
-                    outcome = run_monitoring_cycle(db_path=db_path)
+                    outcome = run_monitoring_cycle(
+                        db_path=db_path,
+                        derivative_squareoff_buffer_minutes=derivative_squareoff_buffer_minutes,
+                    )
                     print(f"[{datetime.now(IST).isoformat()}] {outcome['status']}: {outcome['positions']} position(s)")
                 except Exception as exc:
                     # Fail closed: no new entries, no guessed prices, no broker orders.
@@ -523,6 +534,9 @@ def main():
                         help="Validate real Zerodha quote/ATR data in a temporary ledger during market hours.")
     parser.add_argument("--interval", type=int, default=DEFAULT_INTERVAL_SECONDS,
                         help="Polling interval in seconds (10-300, default 30).")
+    parser.add_argument("--derivative-squareoff-buffer-minutes", type=int,
+                        default=DERIVATIVE_SQUAREOFF_BUFFER_MINUTES,
+                        help="Attempt intraday derivative paper exits this many minutes before NFO close (1-30, default 5).")
     args = parser.parse_args()
     if args.self_test and args.live_data_self_test:
         parser.error("Choose only one self-test mode.")
@@ -534,7 +548,11 @@ def main():
         return
     if not args.enable:
         parser.error("Monitoring is OFF by default. Use --self-test or pass --enable to start Paper-only monitoring.")
-    run_worker(interval_seconds=args.interval, once=args.once)
+    run_worker(
+        interval_seconds=args.interval,
+        once=args.once,
+        derivative_squareoff_buffer_minutes=args.derivative_squareoff_buffer_minutes,
+    )
 
 
 if __name__ == "__main__":
