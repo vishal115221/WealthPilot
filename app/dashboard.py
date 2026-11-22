@@ -646,7 +646,7 @@ def render_markets():
             "Refresh downloads Zerodha's contract catalogue. It requires a valid "
             "Zerodha login session. This does not start live streaming or place orders."
         )
-        refresh_col1, refresh_col2 = st.columns(2)
+        refresh_col1, refresh_col2, validate_col = st.columns(3)
         refresh_nse = refresh_col1.button(
             "Refresh NSE cash catalogue", key="wp_refresh_nse_catalogue",
             use_container_width=True,
@@ -654,6 +654,11 @@ def render_markets():
         refresh_nfo = refresh_col2.button(
             "Refresh NFO F&O catalogue", key="wp_refresh_nfo_catalogue",
             use_container_width=True,
+        )
+        validate_nfo = validate_col.button(
+            "Validate NFO data", key="wp_validate_nfo_data",
+            use_container_width=True,
+            help="Runs read-only sample checks for stored NFO contracts, quotes and historical candles.",
         )
         if refresh_nse or refresh_nfo:
             target_exchange = "NSE" if refresh_nse else "NFO"
@@ -676,6 +681,41 @@ def render_markets():
                     f"Could not refresh {target_exchange} catalogue: {exc}. "
                     "Check Zerodha credentials and today's login session."
                 )
+
+        if validate_nfo:
+            try:
+                from brokers.zerodha.client import get_authenticated_client
+                from scanner.fno_data_validation import validate_zerodha_fno_data
+
+                with st.spinner("Running read-only Zerodha NFO data diagnostics..."):
+                    diagnostic = validate_zerodha_fno_data(
+                        get_authenticated_client(), store,
+                    )
+                st.session_state["wp_nfo_data_diagnostic"] = diagnostic
+            except Exception as exc:
+                st.error(f"NFO data diagnostics could not run: {exc}")
+
+        diagnostic = st.session_state.get("wp_nfo_data_diagnostic")
+        if diagnostic:
+            summary = diagnostic["summary"]
+            status_label = "PASS" if diagnostic["status"] == "PASS" else "FAIL"
+            st.subheader(f"NFO data diagnostics · {status_label}")
+            d1, d2, d3, d4 = st.columns(4)
+            d1.metric("Checks passed", summary["passed"])
+            d2.metric("Warnings", summary["warnings"])
+            d3.metric("Failures", summary["failed"])
+            d4.metric("Sampled contracts", summary["sampled_futures"] + summary["sampled_options"])
+            display_table(pd.DataFrame([
+                {
+                    "Check": item["name"],
+                    "Status": item["status"],
+                    "Details": item["message"],
+                    "Valid candles": item.get("valid_candles"),
+                    "Spread %": item.get("spread_pct"),
+                }
+                for item in diagnostic["checks"]
+            ]))
+            st.info(diagnostic["message"])
 
         segment_map = {
             "All NSE cash": None, "Cash equities": "CASH",
