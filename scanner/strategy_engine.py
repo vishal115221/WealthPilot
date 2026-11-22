@@ -199,14 +199,20 @@ def evaluate_strategy(strategy_id: str, frame: pd.DataFrame, *, symbol: str, dat
 
 
 def evaluate_enabled_strategies(frame: pd.DataFrame, *, symbol: str, data_source: str,
-                                horizon: str, enabled_strategy_ids: list[str] | tuple[str, ...] | None = None) -> list[dict]:
+                                horizon: str, enabled_strategy_ids: list[str] | tuple[str, ...] | None = None,
+                                preference_db_path=None, capability_db_path=None) -> list[dict]:
     """Evaluate selected rules for one supplied candle frame."""
     selected_horizon = horizon.strip().upper() if isinstance(horizon, str) else ""
     if selected_horizon not in {"SWING", "INTRADAY"}:
         raise ValueError("horizon must be SWING or INTRADAY.")
     if enabled_strategy_ids is None:
         from scanner.strategy_preferences import enabled_strategy_ids as load_enabled_strategy_ids
-        selected = load_enabled_strategy_ids(selected_horizon)
+        kwargs = {}
+        if preference_db_path is not None:
+            kwargs["db_path"] = preference_db_path
+        if capability_db_path is not None:
+            kwargs["capability_db_path"] = capability_db_path
+        selected = load_enabled_strategy_ids(selected_horizon, **kwargs)
     else:
         selected = tuple(enabled_strategy_ids)
     results = []
