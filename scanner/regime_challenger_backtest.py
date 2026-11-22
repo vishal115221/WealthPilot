@@ -46,9 +46,9 @@ def _regime_for(market_regimes, date):
 
 
 def _run(prices, *, symbol, round_trip_cost_bps, holding_sessions,
+         market_regimes, family, entry_start=None):
     require_capability("research.backtesting")
     require_capability("strategy.swing")
-         market_regimes, family, entry_start=None):
     data = _validate(prices, holding_sessions, round_trip_cost_bps)
     trades, rejected = [], {}
     next_available = 0
