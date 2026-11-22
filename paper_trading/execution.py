@@ -77,6 +77,7 @@ def _execute_paper_order(
     stop_price=None,
     strategy="UNATTRIBUTED",
     capability_db_path=None,
+    idempotency_key=None,
 ):
     """Internal ledger primitive; application code must use safe execution.
 
@@ -153,6 +154,54 @@ def _execute_paper_order(
             raise RuntimeError(
                 "Paper account is not initialized. "
                 "Call initialize_ledger() first."
+            )
+
+        if idempotency_key is not None:
+            if (
+                not isinstance(idempotency_key, str)
+                or len(idempotency_key) != 64
+                or any(ch not in "0123456789abcdef" for ch in idempotency_key)
+            ):
+                raise ValueError("idempotency_key must be a lowercase SHA-256 proposal ID.")
+            marker = connection.execute(
+                "SELECT order_id FROM paper_proposal_executions WHERE proposal_id=?",
+                (idempotency_key,),
+            ).fetchone()
+            if marker is not None:
+                if marker["order_id"] is None:
+                    raise RuntimeError(
+                        "A prior proposal execution is incomplete; manual ledger review is required."
+                    )
+                prior = connection.execute("""
+                    SELECT o.*, t.fees_paise, t.realized_pnl_paise,
+                           a.available_cash_paise
+                    FROM paper_orders o
+                    JOIN paper_trades t ON t.order_id=o.id
+                    JOIN paper_account a ON a.id=1
+                    WHERE o.id=?
+                """, (marker["order_id"],)).fetchone()
+                if prior is None:
+                    raise RuntimeError(
+                        "Proposal execution marker has no matching paper order; manual review required."
+                    )
+                return {
+                    "order_id": prior["id"],
+                    "symbol": prior["symbol"],
+                    "exchange": prior["exchange"],
+                    "side": prior["side"],
+                    "quantity": prior["quantity"],
+                    "execution_price": prior["price_paise"] / 100,
+                    "gross_value": (prior["price_paise"] * prior["quantity"]) / 100,
+                    "fees": prior["fees_paise"] / 100,
+                    "realized_pnl": prior["realized_pnl_paise"] / 100,
+                    "available_cash": prior["available_cash_paise"] / 100,
+                    "strategy": prior["strategy"],
+                    "status": prior["status"],
+                    "duplicate": True,
+                }
+            connection.execute(
+                "INSERT INTO paper_proposal_executions(proposal_id) VALUES (?)",
+                (idempotency_key,),
             )
 
         account = connection.execute("""
@@ -331,6 +380,12 @@ def _execute_paper_order(
         ))
 
         order_id = cursor.lastrowid
+
+        if idempotency_key is not None:
+            connection.execute(
+                "UPDATE paper_proposal_executions SET order_id=? WHERE proposal_id=?",
+                (order_id, idempotency_key),
+            )
 
         connection.execute("""
             INSERT INTO paper_trades (
