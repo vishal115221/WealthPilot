@@ -47,7 +47,7 @@ def _indicators(frame):
     delta = close.diff()
     gain = delta.clip(lower=0).ewm(alpha=1 / 14, adjust=False).mean()
     loss = (-delta.clip(upper=0)).ewm(alpha=1 / 14, adjust=False).mean()
-    rs = gain / loss.replace(0, float("nan"))
+    rs = gain / loss.replace(0, 1e-12)
     rsi = 100 - 100 / (1 + rs)
     ema20 = close.ewm(span=20, adjust=False).mean()
     ema50 = close.ewm(span=50, adjust=False).mean()
@@ -112,7 +112,7 @@ def _select_contract(contracts, underlying, option_type, today, spot):
 
 
 def scan_fno_universe(store: InstrumentStore, *, horizon="INTRADAY",
-                      candle_fetcher, quote_fetcher, today=None, progress_callback=None):
+                      candle_fetcher, quote_fetcher, today=None, progress_callback=None,\n                      capability_db_path=None):
     """Scan every active NSE stock-F&O underlying; dependencies are injectable."""
     horizon = str(horizon).upper()
     if horizon not in HORIZONS:
