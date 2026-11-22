@@ -476,7 +476,7 @@ with st.sidebar:
     st.divider()
     st.caption("NAVIGATION")
     pages = [
-        "Dashboard", "Markets & Opportunities", "Stock Scanner", "Portfolio",
+        "Dashboard", "Markets & Opportunities", "Stock Scanner", "F&O Scanner", "Portfolio",
         "Orders & Trades", "AI Assistant", "AI Strategies", "Risk Management",
         "Backtesting & Analytics", "Settings",
     ]
@@ -534,6 +534,14 @@ def render_dashboard():
         else:
             st.info("Today's paper P&L is unavailable until a valid daily baseline is recorded.")
 
+        fno_result = st.session_state.get("wp_fno_scan_result")
+        if fno_result:
+            st.subheader("Latest F&O research scan")
+            x, y, z = st.columns(3)
+            x.metric("F&O underlyings scanned", fno_result.get("universe_count", 0))
+            y.metric("Directional setups", fno_result.get("setup_count", 0))
+            z.metric("Option candidates", fno_result.get("candidate_count", 0))
+            st.caption("Research-only results. Open F&O Scanner for contract-level details.")
         st.subheader("Open paper positions")
         display_table(portfolio["positions"])
         st.caption("All figures on this page come from the paper ledger only.")
@@ -3340,6 +3348,93 @@ def render_risk_management():
         "positions or submit SELL orders. It has no effect on Live trading."
     )
 
+
+def render_fno_scanner():
+    page_header("Futures & Options Scanner",
+                "Full NSE stock-F&O universe · Zerodha Kite data · technical research only")
+    st.warning("Research only. Signals are not guaranteed outcomes. This page does not place broker orders or create paper positions.")
+    from config.capabilities import require_capabilities, CapabilityError
+    try:
+        require_capabilities(("market.india", "exchange.nse", "segment.nse_cash",
+                              "segment.nfo_futures", "segment.nfo_options",
+                              "strategy.futures", "strategy.options"))
+    except CapabilityError as exc:
+        st.error(f"F&O research is unavailable: {exc}")
+        st.info("Check the F&O capability switches in Settings.")
+        return
+    controls = st.columns([1, 2, 2])
+    horizon = controls[0].selectbox("Time horizon", ["INTRADAY", "SWING"], key="wp_fno_horizon")
+    controls[1].caption("Intraday: 5-minute candles · Swing: daily candles")
+    controls[2].caption("Universe: active stock F&O underlyings")
+    if st.button("Run full F&O scan", type="primary", key="wp_run_fno_scan"):
+        progress = st.progress(0.0, text="Preparing F&O scan...")
+        status = st.empty()
+        try:
+            from scanner.fno_scanner import scan_zerodha_fno_universe
+            def update_progress(item):
+                total = max(int(item.get("total", 1)), 1)
+                completed = int(item.get("completed", 0))
+                progress.progress(min(completed / total, 1.0),
+                                  text=f"Scanning {item.get('underlying', '')} ({completed}/{total})")
+            with st.spinner("Fetching Zerodha candles and option quotes..."):
+                result = scan_zerodha_fno_universe(horizon=horizon, progress_callback=update_progress)
+            st.session_state["wp_fno_scan_result"] = result
+            progress.progress(1.0, text="F&O scan completed")
+            status.success(f"Scanned {result['universe_count']} underlyings · {result['setup_count']} directional setups · {result['candidate_count']} option candidates")
+        except Exception as exc:
+            progress.empty()
+            status.error(f"F&O scan failed: {exc}")
+            st.caption("Confirm Zerodha login, refresh the NFO catalogue, and verify F&O research is enabled.")
+    result = st.session_state.get("wp_fno_scan_result")
+    if not result:
+        st.info("Refresh the NFO instrument master from Markets & Opportunities, then run the scan. Results appear here after the first successful scan.")
+        return
+    st.caption(f"Last scan horizon: {result['horizon']} · Source: {result['data_source']} · Confidence is a rule-based confluence score, not a probability.")
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Underlyings", result["universe_count"])
+    m2.metric("Directional setups", result["setup_count"])
+    m3.metric("Option candidates", result["candidate_count"])
+    m4.metric("Data errors", len(result["errors"]))
+    futures_rows, option_rows = [], []
+    for item in result["results"]:
+        future = item.get("future_contract")
+        futures_rows.append({
+            "Underlying": item["underlying"], "Direction": item["direction"],
+            "Score": item["score"], "Spot": item["spot"],
+            "Underlying stop": item["underlying_stop"], "Underlying target": item["underlying_target"],
+            "Future contract": (future.provider_symbol or future.symbol) if future else "Unavailable",
+            "Future expiry": future.expiry.isoformat() if future and future.expiry else "—",
+            "Lot size": future.lot_size if future else None, "Reason": item["reason"], "Status": item["status"],
+        })
+        if item["status"] == "RESEARCH_CANDIDATE":
+            option_rows.append({
+                "Underlying": item["underlying"], "Recommendation": item["recommendation"],
+                "Contract": item["contract_symbol"], "Expiry": item["expiry"], "Strike": item["strike"],
+                "Entry premium": item["entry_premium"], "Stop-loss": item["premium_stop_loss"],
+                "Target": item["premium_target"], "R:R": item["risk_reward"],
+                "Spread %": item["spread_pct"], "Volume": item["volume"],
+                "OI": item["open_interest"], "Score": item["confidence_score"],
+            })
+    tab_futures, tab_options, tab_all = st.tabs(["Futures setups", "Options recommendations", "All underlying signals"])
+    with tab_futures:
+        st.caption("Directional futures research uses underlying chart levels, not futures-contract premium levels or execution instructions.")
+        display_table(futures_rows)
+    with tab_options:
+        st.caption("Option candidates require live quotes, non-zero volume/OI, usable bid/ask depth and a maximum 3% quoted spread. Premium levels use option ATR.")
+        if option_rows:
+            display_table(option_rows)
+        else:
+            st.info("No option contract passed all current signal, quote, liquidity and history checks.")
+    with tab_all:
+        display_table([{
+            "Underlying": x["underlying"], "Direction": x["direction"], "Score": x["score"],
+            "Spot": x["spot"], "RSI": x["rsi14"], "EMA20": x["ema20"], "EMA50": x["ema50"],
+            "Candle time": x["candle_timestamp"], "Reason": x["reason"], "Status": x["status"],
+        } for x in result["results"]])
+    if result["errors"]:
+        with st.expander(f"Underlying data errors ({len(result['errors'])})"):
+            display_table(result["errors"])
+
 def render_settings():
     page_header(
         "Settings",
@@ -3527,7 +3622,7 @@ def render_settings():
 routes = {
     "Dashboard": render_dashboard,
     "Markets & Opportunities": render_markets,
-    "Stock Scanner": render_scanner,
+    "Stock Scanner": render_scanner,\n    "F&O Scanner": render_fno_scanner,
     "Portfolio": render_portfolio,
     "Orders & Trades": render_orders,
     "AI Assistant": render_ai_assistant,
