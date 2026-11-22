@@ -107,13 +107,6 @@ def execute_derivative_paper_order(
     if side == "BUY" and safety["entries_halted"]:
         raise ValueError("Derivative paper entries are halted: " + str(safety["reason"]))
 
-    stop = instrument.validate_price(stop_price) if stop_price is not None else None
-    if side == "BUY":
-        if stop is None:
-            raise ValueError("A protective stop price is mandatory for derivative paper entries.")
-        if stop >= fill:
-            raise ValueError("Protective stop must be below the simulated long entry fill.")
-
     margin_per_lot_paise = 0
     if instrument.kind == "FUTURE" and side == "BUY":
         if futures_margin_per_lot is None:
@@ -123,6 +116,13 @@ def execute_derivative_paper_order(
             raise ValueError("Estimated futures margin per lot must be positive.")
     elif futures_margin_per_lot is not None:
         margin_per_lot_paise = _money_paise(futures_margin_per_lot, "futures_margin_per_lot")
+
+    stop = instrument.validate_price(stop_price) if stop_price is not None else None
+    if side == "BUY":
+        if stop is None:
+            raise ValueError("A protective stop price is mandatory for derivative paper entries.")
+        if stop >= fill:
+            raise ValueError("Protective stop must be below the simulated long entry fill.")
 
     with _connect(db_path) as connection:
         connection.execute("BEGIN IMMEDIATE")
@@ -156,11 +156,6 @@ def execute_derivative_paper_order(
             old_lots = int(position["lots"]) if position else 0
             old_qty = int(position["quantity"]) if position else 0
             old_cost = int(position["average_price_paise"]) * old_qty if position else 0
-            stop_risk_paise = (fill_paise - _paise(stop)) * (old_qty + quantity)
-            capital_paise = int(account["initial_capital_paise"])
-            max_risk_paise = int(Decimal(capital_paise) * Decimal(str(safety["max_risk_fraction"])))
-            if stop_risk_paise <= 0 or stop_risk_paise > max_risk_paise:
-                raise ValueError("Derivative position stop risk exceeds the configured per-position risk limit.")
             if instrument.kind == "OPTION":
                 debit = gross_paise + fee_paise
                 if debit > cash:
@@ -177,6 +172,11 @@ def execute_derivative_paper_order(
                 new_margin = (int(position["margin_reserved_paise"]) if position else 0) + margin
                 # Entry fees are included in cost per unit for net realized P&L.
                 new_avg = int(Decimal(old_cost + gross_paise + fee_paise) / Decimal(old_qty + quantity))
+            stop_risk_paise = (fill_paise - _paise(stop)) * (old_qty + quantity)
+            capital_paise = int(account["initial_capital_paise"])
+            max_risk_paise = int(Decimal(capital_paise) * Decimal(str(safety["max_risk_fraction"])))
+            if stop_risk_paise <= 0 or stop_risk_paise > max_risk_paise:
+                raise ValueError("Derivative position stop risk exceeds the configured per-position risk limit.")
             new_lots = old_lots + lots
             new_qty = old_qty + quantity
             connection.execute("""
