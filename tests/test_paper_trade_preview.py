@@ -92,12 +92,44 @@ def test_blocks_missing_account_or_invalid_inputs():
 
 
 
-@pytest.mark.parametrize("capability_id", ["trading.paper", "strategy.swing"])
-def test_preview_blocks_when_required_capability_is_disabled(tmp_path, capability_id):
+@pytest.mark.parametrize(
+    ("strategy", "capability_id"),
+    [("SWING", "strategy.swing"), ("INTRADAY", "strategy.intraday")],
+)
+def test_preview_blocks_when_selected_strategy_capability_is_disabled(
+    tmp_path, strategy, capability_id
+):
     capability_db = tmp_path / "capabilities.db"
     set_capability_enabled(capability_id, False, db_path=capability_db)
 
-    result = preview(capability_db_path=capability_db)
+    result = preview(strategy=strategy, capability_db_path=capability_db)
 
     assert result["preview_status"] == "BLOCKED"
     assert "disabled" in result["reason"].lower()
+
+
+
+def test_intraday_preview_is_not_blocked_by_disabled_swing(tmp_path):
+    capability_db = tmp_path / "capabilities.db"
+    set_capability_enabled("strategy.swing", False, db_path=capability_db)
+
+    result = preview(strategy="INTRADAY", capability_db_path=capability_db)
+
+    assert result["preview_status"] == "READY_FOR_EXPLICIT_PAPER_APPROVAL"
+    assert result["strategy"] == "INTRADAY"
+
+
+def test_swing_preview_is_not_blocked_by_disabled_intraday(tmp_path):
+    capability_db = tmp_path / "capabilities.db"
+    set_capability_enabled("strategy.intraday", False, db_path=capability_db)
+
+    result = preview(strategy="SWING", capability_db_path=capability_db)
+
+    assert result["preview_status"] == "READY_FOR_EXPLICIT_PAPER_APPROVAL"
+    assert result["strategy"] == "SWING"
+
+
+def test_preview_rejects_unknown_strategy():
+    result = preview(strategy="OPTIONS")
+    assert result["preview_status"] == "BLOCKED"
+    assert "INTRADAY or SWING" in result["reason"]
