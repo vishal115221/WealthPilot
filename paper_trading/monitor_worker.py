@@ -210,6 +210,11 @@ def _run_derivative_squareoff_cycle(
 
 def run_monitoring_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None, atr_builder=None, derivative_session_close_provider=None, derivative_quote_fetcher=None, derivative_squareoff_buffer_minutes=DERIVATIVE_SQUAREOFF_BUFFER_MINUTES):
     """Run one fail-closed monitoring cycle; injectable client/time for tests."""
+    if (isinstance(derivative_squareoff_buffer_minutes, bool)
+            or not isinstance(derivative_squareoff_buffer_minutes, int)
+            or not 1 <= derivative_squareoff_buffer_minutes <= 30):
+        raise ValueError("Derivative square-off buffer must be an integer from 1 to 30 minutes.")
+
     current = datetime.now(IST) if now is None else now
     if current.tzinfo is None:
         current = current.replace(tzinfo=IST)
