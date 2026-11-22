@@ -20,9 +20,14 @@ from risk_manager.engine import evaluate_paper_trade
 from config.capabilities import require_capability
 from config.settings import settings
 from trading_modes.operating_policy import EntryPath, authorize_new_entry
+from trading_modes.trade_approval import (
+    DEFAULT_DB_PATH as DEFAULT_APPROVAL_DB_PATH,
+    get_approved_trade_proposal,
+    mark_trade_proposal_executed,
+)
 
 
-def execute_approved_paper_order(
+def _execute_cash_paper_order(
     symbol,
     exchange,
     quantity,
@@ -35,7 +40,10 @@ def execute_approved_paper_order(
     max_entry_deviation_fraction=0.01,
     strategy="UNATTRIBUTED",
     capability_db_path=None,
-    explicit_user_action=False,
+    _entry_path=EntryPath.MANUAL,
+    _explicit_user_action=False,
+    _approval_verified=False,
+    _proposal_id=None,
 ):
     """Validate and execute a paper BUY using tracker-derived daily P&L.
 
@@ -49,8 +57,9 @@ def execute_approved_paper_order(
     # advisory only; this gate also blocks direct service calls in other modes.
     authorize_new_entry(
         mode=settings.operating_mode,
-        entry_path=EntryPath.MANUAL,
-        explicit_user_action=explicit_user_action,
+        entry_path=_entry_path,
+        explicit_user_action=_explicit_user_action,
+        approval_verified=_approval_verified,
     )
 
     capability_kwargs = {} if capability_db_path is None else {"db_path": capability_db_path}
@@ -231,6 +240,7 @@ def execute_approved_paper_order(
             stop_price=stop_price,
             strategy=strategy,
             capability_db_path=capability_db_path,
+            idempotency_key=_proposal_id,
         )
 
         execution_result["risk_check"] = risk_result
@@ -238,3 +248,106 @@ def execute_approved_paper_order(
         execution_result["daily_pnl_snapshot"] = pnl_snapshot
 
     return execution_result
+
+def execute_approved_paper_order(
+    symbol,
+    exchange,
+    quantity,
+    entry_price,
+    stop_price,
+    quote_client,
+    fee_rate=0.001,
+    db_path=DEFAULT_DB_PATH,
+    now=None,
+    max_entry_deviation_fraction=0.01,
+    strategy="UNATTRIBUTED",
+    capability_db_path=None,
+    explicit_user_action=False,
+):
+    """Execute a direct MANUAL-mode cash paper BUY after explicit confirmation."""
+    return _execute_cash_paper_order(
+        symbol=symbol,
+        exchange=exchange,
+        quantity=quantity,
+        entry_price=entry_price,
+        stop_price=stop_price,
+        quote_client=quote_client,
+        fee_rate=fee_rate,
+        db_path=db_path,
+        now=now,
+        max_entry_deviation_fraction=max_entry_deviation_fraction,
+        strategy=strategy,
+        capability_db_path=capability_db_path,
+        _entry_path=EntryPath.MANUAL,
+        _explicit_user_action=explicit_user_action,
+    )
+
+
+def execute_approved_proposal_paper_order(
+    proposal_id,
+    quote_client,
+    *,
+    fee_rate=0.001,
+    db_path=DEFAULT_DB_PATH,
+    approval_db_path=DEFAULT_APPROVAL_DB_PATH,
+    now=None,
+    max_entry_deviation_fraction=0.01,
+    capability_db_path=None,
+):
+    """Execute an explicitly approved NSE cash proposal once in SEMI_AUTOMATED mode.
+
+    The proposal is immutable and hash-verified. Only long NSE cash INTRADAY
+    and SWING proposals are currently executable. Approval is synchronized
+    after the ledger commits; the ledger's unique proposal key makes retries
+    safe if the process stops between those two database commits.
+    """
+    authorize_new_entry(
+        mode=settings.operating_mode,
+        entry_path=EntryPath.APPROVAL,
+        approval_verified=True,
+    )
+    approved = get_approved_trade_proposal(
+        proposal_id,
+        db_path=approval_db_path,
+    )
+    proposal = approved["proposal"]
+
+    if proposal.get("market") != "NSE":
+        raise ValueError("Only NSE proposals can be executed in this release.")
+    if proposal.get("instrument_type") != "CASH":
+        raise ValueError("Only NSE cash-equity proposals can be executed.")
+    if proposal.get("direction") != "LONG":
+        raise ValueError("Only LONG cash proposals can be executed.")
+    horizon = proposal.get("horizon")
+    if horizon not in {"INTRADAY", "SWING"}:
+        raise ValueError("Only INTRADAY and SWING proposals can be executed.")
+    if proposal.get("research_only") is not True:
+        raise ValueError("Proposal is not marked research-only; execution blocked.")
+
+    strategy = horizon
+    execution = _execute_cash_paper_order(
+        symbol=proposal["symbol"],
+        exchange="NSE",
+        quantity=proposal["quantity"],
+        entry_price=proposal["entry"],
+        stop_price=proposal["stop_loss"],
+        quote_client=quote_client,
+        fee_rate=fee_rate,
+        db_path=db_path,
+        now=now,
+        max_entry_deviation_fraction=max_entry_deviation_fraction,
+        strategy=strategy,
+        capability_db_path=capability_db_path,
+        _entry_path=EntryPath.APPROVAL,
+        _approval_verified=True,
+        _proposal_id=proposal_id,
+    )
+    status = mark_trade_proposal_executed(
+        proposal_id,
+        int(execution["order_id"]),
+        db_path=approval_db_path,
+    )
+    execution["proposal_id"] = proposal_id
+    execution["proposal_execution_status"] = status["execution_status"]
+    return execution
+
