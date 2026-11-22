@@ -1461,9 +1461,12 @@ def render_scanner():
             if not symbols:
                 st.warning("Add at least one symbol.")
             else:
-                with st.spinner(f"Scanning {len(symbols)} symbols..."):
-                    st.session_state["wp_scanner_results"] = scan_watchlist(symbols)
-                    st.session_state["wp_scanner_scanned_at"] = pd.Timestamp.now(tz="Asia/Kolkata").isoformat()
+                try:
+                    with st.spinner(f"Scanning {len(symbols)} symbols..."):
+                        st.session_state["wp_scanner_results"] = scan_watchlist(symbols)
+                        st.session_state["wp_scanner_scanned_at"] = pd.Timestamp.now(tz="Asia/Kolkata").isoformat()
+                except Exception as exc:
+                    st.error(f"Stock scanner is unavailable: {exc}")
 
         results = st.session_state.get("wp_scanner_results")
         if results:
