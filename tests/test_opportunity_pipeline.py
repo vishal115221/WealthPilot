@@ -100,3 +100,81 @@ def test_ai_comparison_skips_provider_when_no_candidates():
         estimated_cost_inr=0,
     )
     assert result["ai_analysis_performed"] is False
+
+
+
+def test_risk_sized_candidates_create_pending_approval_proposals(tmp_path):
+    from scanner.opportunity_pipeline import create_proposals_from_scan
+    from paper_trading.ledger import initialize_ledger
+    from trading_modes.trade_approval import list_trade_proposals, list_pending_notifications
+
+    paper_db = tmp_path / "paper.db"
+    approval_db = tmp_path / "approvals.db"
+    initialize_ledger(50_000, db_path=paper_db)
+    signal = type("Signal", (), {
+        "direction": "LONG",
+        "research_only": True,
+        "strategy": "SWING",
+        "symbol": "INFY",
+        "score": 84,
+        "entry_price": 100.0,
+        "stop_loss": 95.0,
+        "target_1": 115.0,
+        "as_of": "2026-11-20T10:00:00+05:30",
+        "rationale": ("Trend confirmation",),
+        "risk_flags": (),
+    })()
+    scan = {
+        "research_only": True,
+        "horizon": "SWING",
+        "data_source": "Zerodha Kite historical candles",
+        "candidates": [{"signal": signal, "strategy_id": "swing.trend_following"}],
+    }
+    result = create_proposals_from_scan(
+        scan, approval_db_path=approval_db, paper_db_path=paper_db
+    )
+    assert result["created_count"] == 1
+    assert result["execution_performed"] is False
+    assert result["created"][0]["state"] == "PENDING"
+    stored = list_trade_proposals(db_path=approval_db)
+    assert stored[0]["proposal"]["quantity"] == 50
+    assert stored[0]["proposal"]["max_loss_inr"] == 250
+    assert len(list_pending_notifications(db_path=approval_db)) == 1
+
+
+def test_proposal_builder_rejects_non_zerodha_scan(tmp_path):
+    from scanner.opportunity_pipeline import create_proposals_from_scan
+    from paper_trading.ledger import initialize_ledger
+
+    paper_db = tmp_path / "paper.db"
+    initialize_ledger(50_000, db_path=paper_db)
+    with pytest.raises(ValueError, match="Zerodha"):
+        create_proposals_from_scan({
+            "research_only": True,
+            "horizon": "SWING",
+            "data_source": "Yahoo Finance",
+            "candidates": [],
+        }, paper_db_path=paper_db)
+
+
+def test_proposal_builder_skips_candidates_that_cannot_fit_one_share(tmp_path):
+    from scanner.opportunity_pipeline import create_proposals_from_scan
+    from paper_trading.ledger import initialize_ledger
+
+    paper_db = tmp_path / "paper.db"
+    approval_db = tmp_path / "approvals.db"
+    initialize_ledger(100, db_path=paper_db)
+    signal = type("Signal", (), {
+        "direction": "LONG", "research_only": True, "strategy": "SWING",
+        "symbol": "EXPENSIVE", "score": 80, "entry_price": 500.0,
+        "stop_loss": 490.0, "target_1": 520.0,
+        "as_of": "2026-11-20T10:00:00+05:30",
+        "rationale": ("Trend confirmation",), "risk_flags": (),
+    })()
+    result = create_proposals_from_scan({
+        "research_only": True, "horizon": "SWING",
+        "data_source": "Zerodha Kite historical candles",
+        "candidates": [{"signal": signal, "strategy_id": "swing.trend_following"}],
+    }, approval_db_path=approval_db, paper_db_path=paper_db)
+    assert result["created_count"] == 0
+    assert result["skipped"][0]["symbol"] == "EXPENSIVE"
