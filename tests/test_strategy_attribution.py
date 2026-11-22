@@ -214,6 +214,7 @@ def test_safe_execution_preserves_strategy_attribution(tmp_path):
         db_path=db_path,
         now=now,
         strategy="SWING",
+        explicit_user_action=True,
     )
 
     assert result["status"] == "FILLED"
