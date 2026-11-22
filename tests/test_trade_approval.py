@@ -80,3 +80,21 @@ def test_non_zerodha_source_is_rejected():
 def test_invalid_market_is_rejected():
     with pytest.raises(ValueError, match="NSE"):
         proposal(market="NASDAQ").to_record()
+
+
+def test_identical_pending_proposal_does_not_duplicate_notification(tmp_path):
+    db = tmp_path / "approvals.db"
+    first = create_trade_proposal(proposal(), db)
+    second = create_trade_proposal(proposal(), db)
+    assert first["proposal_id"] == second["proposal_id"]
+    assert first["state"] == second["state"] == "PENDING"
+    assert len(list_pending_notifications(db_path=db)) == 1
+
+
+def test_rejected_proposal_can_be_recreated_without_new_pending_notification(tmp_path):
+    db = tmp_path / "approvals.db"
+    created = create_trade_proposal(proposal(), db)
+    decide_trade_proposal(created["proposal_id"], "REJECT", decided_by="user", db_path=db)
+    recreated = create_trade_proposal(proposal(), db)
+    assert recreated["state"] == "REJECTED"
+    assert len(list_pending_notifications(db_path=db)) == 2
