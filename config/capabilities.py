@@ -265,7 +265,7 @@ _CAPABILITY_DEPENDENCIES = {
     "strategy.swing": ("market.india", "exchange.nse", "segment.nse_cash"),
     "strategy.futures": ("market.india", "exchange.nse", "segment.nfo_futures"),
     "strategy.options": ("market.india", "exchange.nse", "segment.nfo_options"),
-    "ai.opportunity_reports": ("ai.assistant", "strategy.intraday"),
+    "ai.opportunity_reports": ("ai.assistant",),
 }
 
 
