@@ -17,6 +17,7 @@ from paper_trading.ledger import (
     record_paper_risk_event,
 )
 from paper_trading.execution import get_paper_positions, _execute_paper_order
+from paper_trading.ledger import _connect
 
 IST = ZoneInfo("Asia/Kolkata")
 DEFAULT_INTERVAL_SECONDS = 30
@@ -39,17 +40,187 @@ def _audit(event_type, reason, db_path, details=None):
     )
 
 
-def run_monitoring_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None, atr_builder=None):
+
+DERIVATIVE_SQUAREOFF_BUFFER_MINUTES = 5
+DERIVATIVE_MAX_QUOTE_AGE_SECONDS = 10
+
+
+def _derivative_positions_if_initialized(db_path):
+    """Return derivative positions without creating or migrating derivative tables."""
+    with _connect(db_path) as connection:
+        exists = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' "
+            "AND name='paper_derivative_positions'"
+        ).fetchone()
+    if exists is None:
+        return []
+    from paper_trading.derivative_ledger import get_derivative_positions
+    return get_derivative_positions(db_path)
+
+
+def _kite_derivative_exit_quotes(client, positions):
+    """Fetch one read-only NFO quote batch and extract timestamped top-of-book."""
+    instruments = sorted({
+        f'{str(row["exchange"]).upper()}:{str(row["symbol"]).upper()}'
+        for row in positions
+    })
+    if not instruments:
+        return {}
+    response = client.quote(instruments)
+    if not isinstance(response, dict):
+        raise RuntimeError("Invalid NFO quote response from Zerodha.")
+    quotes = {}
+    for row in positions:
+        instrument = f'{str(row["exchange"]).upper()}:{str(row["symbol"]).upper()}'
+        raw = response.get(instrument)
+        if not isinstance(raw, dict):
+            continue
+        depth = raw.get("depth") or {}
+        buys = depth.get("buy") or []
+        sells = depth.get("sell") or []
+        if not buys or not sells:
+            continue
+        timestamp = raw.get("timestamp")
+        if timestamp is None:
+            continue
+        if isinstance(timestamp, datetime):
+            if timestamp.tzinfo is None:
+                timestamp = timestamp.replace(tzinfo=IST)
+            timestamp = timestamp.isoformat()
+        else:
+            timestamp = str(timestamp)
+            try:
+                parsed = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=IST)
+            timestamp = parsed.isoformat()
+        quotes[row["contract_key"]] = {
+            "bid": buys[0].get("price"),
+            "ask": sells[0].get("price"),
+            "timestamp": timestamp,
+        }
+    return quotes
+
+
+def _run_derivative_squareoff_cycle(
+    *, db_path, now, client=None,
+    session_close_provider=None, quote_fetcher=None,
+):
+    """Attempt intraday derivative exits during the final five scheduled minutes."""
+    positions = _derivative_positions_if_initialized(db_path)
+    intraday = [
+        row for row in positions
+        if row.get("holding_style", "SWING") == "INTRADAY"
+    ]
+    if not intraday:
+        return {"status": "IDLE", "closed": [], "failed": [], "positions": 0}
+
+    from config.capabilities import require_capability
+    try:
+        require_capability("trading.paper", db_path=db_path)
+    except Exception as exc:
+        return {
+            "status": "BLOCKED",
+            "closed": [],
+            "failed": [{"reason": f"Paper trading capability unavailable: {exc}"}],
+            "positions": len(intraday),
+        }
+
+    if session_close_provider is None:
+        from data.market_calendar import default_market_calendar
+        session_close_provider = default_market_calendar.session_close_at
+    close_at = session_close_provider("NFO", now.date())
+    if close_at is None:
+        return {
+            "status": "NO_SESSION",
+            "closed": [],
+            "failed": [],
+            "positions": len(intraday),
+        }
+    if close_at.tzinfo is None:
+        raise ValueError("Market calendar session close must be timezone-aware.")
+    close_at = close_at.astimezone(IST)
+    squareoff_at = close_at - __import__("datetime").timedelta(
+        minutes=DERIVATIVE_SQUAREOFF_BUFFER_MINUTES
+    )
+    if now < squareoff_at:
+        return {
+            "status": "NOT_DUE",
+            "closed": [],
+            "failed": [],
+            "positions": len(intraday),
+            "squareoff_at": squareoff_at.isoformat(),
+        }
+    if now > close_at:
+        return {
+            "status": "WINDOW_CLOSED",
+            "closed": [],
+            "failed": [{
+                "reason": "Pre-close quote window has passed; no post-close fill was fabricated."
+            }],
+            "positions": len(intraday),
+        }
+
+    if client is None:
+        from brokers.zerodha.client import get_authenticated_client
+        client = get_authenticated_client()
+    if quote_fetcher is None:
+        quote_fetcher = _kite_derivative_exit_quotes
+    try:
+        quotes = quote_fetcher(client, intraday)
+    except Exception:
+        # Missing quote snapshots are passed through as absent; the square-off
+        # service records each contract as failed and leaves it open for retry.
+        quotes = {}
+
+    from paper_trading.derivative_squareoff import square_off_intraday_derivatives
+    result = square_off_intraday_derivatives(
+        now=now,
+        session_close_at=squareoff_at,
+        quotes_by_contract=quotes,
+        db_path=db_path,
+        max_quote_age_seconds=DERIVATIVE_MAX_QUOTE_AGE_SECONDS,
+    )
+    result["positions"] = len(intraday)
+    result["squareoff_at"] = squareoff_at.isoformat()
+    return result
+
+
+def run_monitoring_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None, atr_builder=None, derivative_session_close_provider=None, derivative_quote_fetcher=None):
     """Run one fail-closed monitoring cycle; injectable client/time for tests."""
     current = datetime.now(IST) if now is None else now
     if current.tzinfo is None:
         current = current.replace(tzinfo=IST)
     current = current.astimezone(IST)
 
+    derivative_result = _run_derivative_squareoff_cycle(
+        db_path=db_path,
+        now=current,
+        client=client,
+        session_close_provider=derivative_session_close_provider,
+        quote_fetcher=derivative_quote_fetcher,
+    )
+    if derivative_result["status"] not in {"IDLE", "NOT_DUE", "NO_SESSION"}:
+        _audit("DERIVATIVE_SQUAREOFF", derivative_result["status"], db_path, {
+            "positions": derivative_result.get("positions", 0),
+            "closed": len(derivative_result.get("closed", [])),
+            "failed": len(derivative_result.get("failed", [])),
+            "paper_only": True,
+            "broker_orders_placed": 0,
+        })
+
     positions = get_paper_positions(db_path)
     if not positions:
-        _audit("WORKER_HEARTBEAT", "NO_OPEN_POSITIONS", db_path)
-        return {"status": "IDLE", "positions": 0, "paper_only": True}
+        status = "IDLE" if derivative_result["status"] in {"IDLE", "NOT_DUE", "NO_SESSION"} else "DERIVATIVE_SQUAREOFF"
+        return {
+            "status": status,
+            "positions": 0,
+            "derivative_squareoff": derivative_result,
+            "paper_only": True,
+            "broker_orders_placed": 0,
+        }
 
     if not _market_session_open(current):
         _audit("WORKER_HEARTBEAT", "MARKET_SESSION_CLOSED", db_path,
