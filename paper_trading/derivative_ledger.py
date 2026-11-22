@@ -245,3 +245,89 @@ def configure_derivative_risk_limits(
             WHERE id=1
         """, (float(fraction), max_open_positions))
     return get_derivative_kill_switch(db_path)
+
+
+
+def update_derivative_daily_loss(
+    *, trading_day, daily_pnl, loss_limit, db_path=DEFAULT_DB_PATH,
+):
+    """Persist an externally calculated daily net P&L and halt entries at its loss limit.
+
+    The caller must calculate daily_pnl from a valid opening-equity baseline and
+    fresh marks. This function deliberately does not infer daily P&L from entry
+    prices, which would misstate overnight positions.
+    """
+    from datetime import date
+
+    try:
+        day = date.fromisoformat(str(trading_day))
+    except (TypeError, ValueError):
+        raise ValueError("trading_day must be an ISO date.") from None
+    pnl_paise = _money_paise(abs(Decimal(str(daily_pnl))), "daily_pnl")
+    if Decimal(str(daily_pnl)) < 0:
+        pnl_paise = -pnl_paise
+    limit_paise = _money_paise(loss_limit, "loss_limit")
+    if limit_paise <= 0:
+        raise ValueError("loss_limit must be greater than zero.")
+    ensure_derivative_safety_schema(db_path)
+    breached = pnl_paise <= -limit_paise
+    with _connect(db_path) as connection:
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS paper_derivative_daily_risk (
+                trading_day TEXT PRIMARY KEY,
+                daily_pnl_paise INTEGER NOT NULL,
+                loss_limit_paise INTEGER NOT NULL CHECK (loss_limit_paise > 0),
+                breached INTEGER NOT NULL CHECK (breached IN (0,1)),
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        connection.execute("""
+            INSERT INTO paper_derivative_daily_risk
+                (trading_day, daily_pnl_paise, loss_limit_paise, breached)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(trading_day) DO UPDATE SET
+                daily_pnl_paise=excluded.daily_pnl_paise,
+                loss_limit_paise=excluded.loss_limit_paise,
+                breached=excluded.breached,
+                updated_at=CURRENT_TIMESTAMP
+        """, (day.isoformat(), pnl_paise, limit_paise, int(breached)))
+        if breached:
+            connection.execute("""
+                UPDATE paper_derivative_safety_controls
+                SET entries_halted=1,
+                    reason=?,
+                    updated_at=CURRENT_TIMESTAMP
+                WHERE id=1
+            """, (
+                f"Daily loss limit breached on {day.isoformat()}: "
+                f"{pnl_paise / 100:.2f} <= -{limit_paise / 100:.2f}",
+            ))
+    return {
+        "trading_day": day.isoformat(),
+        "daily_pnl": pnl_paise / 100,
+        "loss_limit": limit_paise / 100,
+        "breached": breached,
+        "kill_switch": get_derivative_kill_switch(db_path),
+    }
+
+
+def get_derivative_daily_risk(trading_day, db_path=DEFAULT_DB_PATH):
+    from datetime import date
+
+    try:
+        day = date.fromisoformat(str(trading_day))
+    except (TypeError, ValueError):
+        raise ValueError("trading_day must be an ISO date.") from None
+    with _connect(db_path) as connection:
+        row = connection.execute("""
+            SELECT * FROM paper_derivative_daily_risk WHERE trading_day=?
+        """, (day.isoformat(),)).fetchone()
+    if row is None:
+        return None
+    return {
+        "trading_day": row["trading_day"],
+        "daily_pnl": row["daily_pnl_paise"] / 100,
+        "loss_limit": row["loss_limit_paise"] / 100,
+        "breached": bool(row["breached"]),
+        "updated_at": row["updated_at"],
+    }
