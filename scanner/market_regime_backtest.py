@@ -23,9 +23,9 @@ def evaluate_market_regime_history(
 
     At timestamp t, the classifier sees only candles through t. Forward
     returns begin at t's close and end h sessions later. Rows without a full
-    require_capability("research.backtesting")
     forward horizon are excluded from outcome summaries.
     """
+    require_capability("research.backtesting")
     if not isinstance(forward_horizons, tuple) or not forward_horizons:
         raise ValueError("forward_horizons must be a non-empty tuple.")
     if any(not isinstance(h, int) or h <= 0 for h in forward_horizons):
