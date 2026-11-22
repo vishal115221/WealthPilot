@@ -12,6 +12,7 @@ from typing import Literal
 
 InstrumentKind = Literal["CASH", "FUTURE", "OPTION"]
 PaperStrategy = Literal["INTRADAY", "SWING", "FUTURES", "OPTIONS"]
+HoldingStyle = Literal["INTRADAY", "SWING"]
 OptionRight = Literal["CALL", "PUT"]
 
 
@@ -39,16 +40,19 @@ class PaperInstrument:
     expiry: date | None = None
     strike: Decimal | None = None
     option_right: OptionRight | None = None
+    holding_style: HoldingStyle = "SWING"
 
     def __post_init__(self) -> None:
         symbol = str(self.symbol).strip().upper()
         exchange = str(self.exchange).strip().upper()
         kind = str(self.kind).strip().upper()
         strategy = str(self.strategy).strip().upper()
+        holding_style = str(self.holding_style).strip().upper()
         object.__setattr__(self, "symbol", symbol)
         object.__setattr__(self, "exchange", exchange)
         object.__setattr__(self, "kind", kind)
         object.__setattr__(self, "strategy", strategy)
+        object.__setattr__(self, "holding_style", holding_style)
 
         if not symbol or not exchange:
             raise ValueError("Instrument symbol and exchange are required.")
@@ -56,6 +60,8 @@ class PaperInstrument:
             raise ValueError("kind must be CASH, FUTURE or OPTION.")
         if strategy not in {"INTRADAY", "SWING", "FUTURES", "OPTIONS"}:
             raise ValueError("Unsupported paper strategy.")
+        if holding_style not in {"INTRADAY", "SWING"}:
+            raise ValueError("holding_style must be INTRADAY or SWING.")
         if not isinstance(self.lot_size, int) or isinstance(self.lot_size, bool) or self.lot_size <= 0:
             raise ValueError("lot_size must be a positive integer.")
         tick = _positive_decimal(self.tick_size, "tick_size")
