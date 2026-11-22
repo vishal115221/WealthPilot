@@ -199,7 +199,7 @@ def test_futures_entry_fee_is_debited_in_addition_to_reserved_margin(tmp_path):
     db = setup_db(tmp_path)
     execute_derivative_paper_order(
         future(), side="BUY", lots=1,
-        quote=quote("24999.95", "25000.00"), now=NOW,
+        quote=quote("24999.95", "25000.00"), now=NOW, stop_price=24950,
         futures_margin_per_lot=50000, fee_rate=0.001, db_path=db,
     )
     account = get_derivative_account(db)
