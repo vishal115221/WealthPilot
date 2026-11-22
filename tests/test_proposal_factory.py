@@ -91,6 +91,9 @@ def test_builds_swing_proposal_from_eligible_daily_signal(capability_db):
     setup = {
         "setup_status": "ELIGIBLE_FOR_PAPER_RISK_REVIEW",
         "setup_reason": "Trend, momentum and risk checks passed.",
+        "entry_reference": 200.0,
+        "stop_loss": 190.0,
+        "target_1": 215.0,
         "research_only": True,
     }
     swing_preview = preview(
