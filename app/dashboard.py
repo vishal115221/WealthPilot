@@ -2764,6 +2764,21 @@ def render_orders():
     )
 
 
+def is_market_candidate_question(question):
+    """Detect explicit requests for ranked stock candidates, not general trading chat."""
+    if not isinstance(question, str):
+        return False
+    normalized = " ".join(question.lower().replace("-", " ").split())
+    phrases = (
+        "top candidates", "trading candidates", "stocks to trade",
+        "stock to trade", "trade tomorrow", "trading tomorrow",
+        "for tomorrow", "intraday stocks", "best stocks for intraday",
+        "which stocks should i trade", "which stocks to buy tomorrow",
+        "market opportunities",
+    )
+    return any(phrase in normalized for phrase in phrases)
+
+
 def render_ai_assistant():
     page_header(
         "AI Assistant",
@@ -2892,6 +2907,42 @@ def render_ai_assistant():
                         "user_question": question,
                         "conversation_history": conversation_context,
                     }
+                    if is_market_candidate_question(question):
+                        from scanner.automated_intraday import scan_intraday_universe
+
+                        configured_watchlist = st.session_state.get("wp_watchlist") or (
+                            "RELIANCE.NS\\nTCS.NS\\nINFY.NS\\nHDFCBANK.NS\\nICICIBANK.NS"
+                        )
+                        scan_symbols = list(dict.fromkeys(
+                            line.strip().upper()
+                            for line in configured_watchlist.splitlines()
+                            if line.strip()
+                        ))[:25]
+                        if not scan_symbols:
+                            raise ValueError(
+                                "Add NSE symbols to the Stock Scanner watchlist before requesting trading candidates."
+                            )
+                        st.caption(
+                            f"Running Zerodha historical intraday research across {len(scan_symbols)} "
+                            "watchlist symbols. This is not a live tick feed."
+                        )
+                        automatic_scan = scan_intraday_universe(scan_symbols)
+                        automatic_scan_at = pd.Timestamp.now(
+                            tz="Asia/Kolkata"
+                        ).isoformat()
+                        st.session_state["wp_ai_automatic_market_scan"] = automatic_scan
+                        st.session_state["wp_ai_automatic_market_scan_at"] = automatic_scan_at
+                        market_context["automatic_intraday_market_scan"] = (
+                            build_intraday_research_context(
+                                automatic_scan,
+                                scanned_at=automatic_scan_at,
+                                max_candidates=25,
+                            )
+                        )
+                        st.caption(
+                            f"Market scan completed: {sum(1 for row in automatic_scan if row.get('overall') != 'DATA_ERROR')} "
+                            f"usable symbols · Zerodha historical candles · {automatic_scan_at}"
+                        )
                     if include_scanner_context:
                         market_context["scanner_research"] = (
                             build_scanner_research_context(
