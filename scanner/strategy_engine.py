@@ -220,6 +220,25 @@ def evaluate_enabled_strategies(frame: pd.DataFrame, *, symbol: str, data_source
         definition = STRATEGY_LIBRARY.get(strategy_id)
         if definition is None:
             raise KeyError(f"Unknown strategy_id: {strategy_id}")
-        if definition.horizon == selected_horizon:
-            results.append(evaluate_strategy(strategy_id, frame, symbol=symbol, data_source=data_source))
+        if definition.horizon != selected_horizon:
+            continue
+        try:
+            results.append(evaluate_strategy(
+                strategy_id, frame, symbol=symbol, data_source=data_source
+            ))
+        except ValueError as exc:
+            # A missing strategy-specific input must not suppress other rules
+            # that can be evaluated from the same candle set.
+            results.append({
+                "symbol": symbol.strip().upper(),
+                "strategy_id": strategy_id,
+                "strategy_name": definition.display_name,
+                "horizon": definition.horizon,
+                "direction": "NO_TRADE",
+                "score": 0,
+                "evaluation_status": "DATA_UNAVAILABLE",
+                "error": str(exc),
+                "research_only": True,
+                "execution_authority": False,
+            })
     return sorted(results, key=lambda item: (item["score"], item["strategy_id"]), reverse=True)
