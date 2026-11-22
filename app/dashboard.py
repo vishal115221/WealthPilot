@@ -51,6 +51,7 @@ from data.zerodha_intraday import fetch_intraday_candles
 from scanner.intraday import add_intraday_indicators, classify_intraday_setup
 from ai_layer.market_analyst.service import MarketAnalyst
 from ai_layer.gemini_vision_provider import GeminiVisionProvider
+from scanner.signal_adapters import list_strategy_adapters
 
 def capability_active(*capability_ids):
     """Return whether a dashboard action is currently available by capability policy."""
@@ -2939,6 +2940,42 @@ def render_ai_assistant():
     )
 
 
+def render_strategy_catalog():
+    page_header(
+        "AI Strategies",
+        "Registered deterministic strategies and their current capability status.",
+    )
+    st.caption(
+        "The catalogue is the common research interface. Strategy signals are "
+        "research-only and cannot place, approve, or size orders."
+    )
+    adapters = list_strategy_adapters()
+    if adapters:
+        frame = pd.DataFrame([
+            {
+                "Strategy": item["name"],
+                "Timeframe": item["timeframe"],
+                "Universe": item["universe"],
+                "Readiness": item["readiness"],
+                "User enabled": "Yes" if item["enabled"] else "No",
+                "Effective status": "Available" if item["available"] else "Blocked",
+                "Block reason": item["blocked_reason"] or "—",
+                "Research only": "Yes",
+            }
+            for item in adapters
+        ])
+        display_table(frame)
+    st.info(
+        "Only NSE cash Intraday and Swing strategies are currently registered. "
+        "Futures, options, BSE, MCX and US strategies remain unavailable until "
+        "their data, research, simulator and risk requirements are validated."
+    )
+    st.caption(
+        "Change strategy availability in Settings. Disabling a strategy blocks "
+        "its scanner and research dispatch without disabling the other strategy."
+    )
+
+
 def render_planned(title, subtitle, bullets):
     page_header(title, subtitle)
     st.info("This module is planned and is not yet connected to an execution engine.")
@@ -3484,15 +3521,7 @@ routes = {
     "Portfolio": render_portfolio,
     "Orders & Trades": render_orders,
     "AI Assistant": render_ai_assistant,
-    "AI Strategies": lambda: render_planned(
-        "AI Strategies",
-        "Strategy research, signal evaluation and future automation.",
-        [
-            "Strategy catalogue and configuration",
-            "Signal history and evaluation",
-            "Paper-only automation controls before live activation",
-        ],
-    ),
+    "AI Strategies": render_strategy_catalog,
     "Risk Management": render_risk_management,
     "Backtesting & Analytics": render_analytics,
     "Settings": render_settings,
