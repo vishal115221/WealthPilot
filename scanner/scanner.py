@@ -155,6 +155,8 @@ def scan_symbol(symbol: str, period: str = "6mo") -> dict:
 
 
 def scan_watchlist(symbols: list[str]) -> list[dict]:
+    """Scan a watchlist only when the Swing strategy capability is active."""
+    require_capability("strategy.swing")
     results = []
     for symbol in symbols:
         try:
