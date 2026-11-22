@@ -177,3 +177,8 @@ The paper-position quote service and trailing-stop monitor intentionally remain 
 ### Strategy-aware Paper preview enforcement
 
 Paper risk previews must identify the strategy that produced the setup. The preview service checks the corresponding strategy capability (Intraday or Swing), along with Paper trading and NSE cash-segment readiness. It does not require Swing to be enabled for an Intraday candidate, or Intraday to be enabled for a Swing candidate. The dashboard passes the actual strategy identity to the preview; the execution boundary independently checks the same strategy before recording a simulated BUY.
+
+
+### Dashboard capability controls
+
+Dashboard scan and backtest actions are disabled when their required capabilities are unavailable, while service-layer guards remain authoritative if a function is called outside the dashboard. AI chat input is disabled when the AI Assistant capability is inactive. Scanner-context checkboxes are independently disabled and ignored when their corresponding strategy capability is inactive. Read-only monitoring and risk-reducing Paper position management remain available so disabling new research or entries does not strand existing positions.
