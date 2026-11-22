@@ -163,3 +163,131 @@ def get_derivative_performance(*, db_path=DEFAULT_DB_PATH):
         ),
         "note": "Unrealized P&L excludes fees not yet charged on exit; unmarked positions are excluded from the unrealized total.",
     }
+
+
+
+def _derivative_equity_paise(account, positions, now, max_mark_age_seconds):
+    equity = int(account["available_cash_paise"]) + int(account["reserved_margin_paise"])
+    unmarked = []
+    stale = []
+    for row in positions:
+        mark = row["mark_price_paise"]
+        mark_at = row["mark_updated_at"]
+        if mark is None or not mark_at:
+            unmarked.append(row["contract_key"])
+            continue
+        timestamp = datetime.fromisoformat(mark_at.replace("Z", "+00:00"))
+        age = (now.astimezone(timezone.utc) - timestamp.astimezone(timezone.utc)).total_seconds()
+        if age < -2 or age > max_mark_age_seconds:
+            stale.append(row["contract_key"])
+            continue
+        quantity = int(row["quantity"])
+        if row["instrument_kind"] == "OPTION":
+            # Long option asset value is the marked premium times units.
+            equity += int(mark) * quantity
+        else:
+            # Futures collateral is already represented by reserved margin;
+            # add only the contract's unrealized variation P&L.
+            equity += (int(mark) - int(row["average_price_paise"])) * quantity
+    if unmarked or stale:
+        raise ValueError(
+            "Derivative equity cannot be calculated safely; "
+            f"unmarked={unmarked}, stale={stale}."
+        )
+    return equity
+
+
+def capture_derivative_daily_baseline(
+    *, trading_day, now, db_path=DEFAULT_DB_PATH,
+    max_mark_age_seconds=10,
+):
+    """Capture start-of-day equity; every open contract must have a fresh mark."""
+    from datetime import date
+    from paper_trading.derivative_ledger import ensure_derivative_safety_schema
+
+    try:
+        day = date.fromisoformat(str(trading_day)).isoformat()
+    except (TypeError, ValueError):
+        raise ValueError("trading_day must be an ISO date.") from None
+    if not isinstance(now, datetime) or now.tzinfo is None:
+        raise ValueError("now must be timezone-aware.")
+    if now.date().isoformat() != day:
+        raise ValueError("now and trading_day must refer to the same local calendar date.")
+    if not isinstance(max_mark_age_seconds, int) or max_mark_age_seconds < 0:
+        raise ValueError("max_mark_age_seconds must be non-negative.")
+    with _connect(db_path) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        account = connection.execute(
+            "SELECT * FROM paper_derivative_account WHERE id=1"
+        ).fetchone()
+        if account is None:
+            raise RuntimeError("Derivative paper account is not initialized.")
+        positions = connection.execute(
+            "SELECT * FROM paper_derivative_positions"
+        ).fetchall()
+        equity = _derivative_equity_paise(
+            account, positions, now, max_mark_age_seconds
+        )
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS paper_derivative_daily_baselines (
+                trading_day TEXT PRIMARY KEY,
+                opening_equity_paise INTEGER NOT NULL,
+                captured_at TEXT NOT NULL
+            )
+        """)
+        connection.execute("""
+            INSERT INTO paper_derivative_daily_baselines
+                (trading_day, opening_equity_paise, captured_at)
+            VALUES (?, ?, ?)
+        """, (day, equity, now.astimezone(timezone.utc).isoformat()))
+    return {"trading_day": day, "opening_equity": equity / 100}
+
+
+def update_derivative_daily_pnl_from_marks(
+    *, trading_day, now, loss_limit, db_path=DEFAULT_DB_PATH,
+    max_mark_age_seconds=10,
+):
+    """Calculate derivative daily P&L from cash, collateral and fresh contract marks.
+
+    Fails closed if no opening baseline exists or any open contract lacks a
+    sufficiently fresh mark. A breached loss limit halts new derivative entries.
+    """
+    from datetime import date
+    from paper_trading.derivative_ledger import update_derivative_daily_loss
+
+    try:
+        day = date.fromisoformat(str(trading_day)).isoformat()
+    except (TypeError, ValueError):
+        raise ValueError("trading_day must be an ISO date.") from None
+    if not isinstance(now, datetime) or now.tzinfo is None:
+        raise ValueError("now must be timezone-aware.")
+    if now.date().isoformat() != day:
+        raise ValueError("now and trading_day must refer to the same local calendar date.")
+    with _connect(db_path) as connection:
+        baseline = connection.execute("""
+            SELECT opening_equity_paise FROM paper_derivative_daily_baselines
+            WHERE trading_day=?
+        """, (day,)).fetchone()
+        account = connection.execute(
+            "SELECT * FROM paper_derivative_account WHERE id=1"
+        ).fetchone()
+        positions = connection.execute(
+            "SELECT * FROM paper_derivative_positions"
+        ).fetchall()
+    if baseline is None:
+        raise RuntimeError("Derivative daily opening baseline is unavailable.")
+    if account is None:
+        raise RuntimeError("Derivative paper account is not initialized.")
+    current_equity = _derivative_equity_paise(
+        account, positions, now, max_mark_age_seconds
+    )
+    daily_pnl = (current_equity - int(baseline["opening_equity_paise"])) / 100
+    result = update_derivative_daily_loss(
+        trading_day=day, daily_pnl=daily_pnl, loss_limit=loss_limit,
+        db_path=db_path,
+    )
+    result.update({
+        "opening_equity": int(baseline["opening_equity_paise"]) / 100,
+        "current_equity": current_equity / 100,
+    })
+    return result
