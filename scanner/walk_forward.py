@@ -4,6 +4,7 @@ Thresholds are selected only from completed training-window trades, then frozen
 for the immediately following unseen test window. This is a research study,
 not a live signal or portfolio simulator.
 """
+from config.capabilities import require_capability
 from __future__ import annotations
 
 import math
@@ -49,6 +50,7 @@ def walk_forward_validate(
     minimum_training_trades: int = 5,
 ) -> dict:
     """Select score threshold in rolling training windows and test out of sample."""
+    require_capability("research.backtesting")
     frame = _validate_prices(prices, "prices")
     if not isinstance(horizon, int) or horizon <= 0:
         raise ValueError("horizon must be a positive integer.")
