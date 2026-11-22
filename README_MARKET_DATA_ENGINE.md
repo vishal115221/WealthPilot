@@ -1,24 +1,32 @@
-﻿# WealthPilot Market Data Engine - Phase 1
+# WealthPilot Market Data Engine
 
-This phase adds a provider-independent historical market-data interface.
+## Primary data provider
 
-New modules:
-- data/providers/base.py: provider contract and candle validation
-- data/providers/yahoo.py: adapter using existing fetch_history()
-- data/market_data_service.py: common service entry point
-- tests/test_market_data_engine.py: offline tests
+Zerodha Kite Connect is the primary market-data provider for Indian
+market instruments.
 
-Example:
+Historical candles are fetched through the shared market-data facade:
 
-from data.market_data_service import get_historical_candles
-from data.providers.yahoo import YahooFinanceProvider
+```python
+from data.market_data import fetch_history
 
-candles = get_historical_candles(
-    YahooFinanceProvider(),
-    "RELIANCE.NS",
+candles = fetch_history(
+    "RELIANCE",
     period="6mo",
-    interval="1d"
+    interval="1d",
 )
+```
 
-Yahoo Finance is for historical research and prototyping, not live execution.
-No broker orders are placed by this module.
+## Data-source policy
+
+- Zerodha Kite is the default provider for NSE market data.
+- Yahoo Finance is not an automatic fallback.
+- If Zerodha authentication or data retrieval fails, the application
+  must report the failure instead of silently switching providers.
+- Historical candles must not be presented as live prices.
+- Quote snapshots and historical candles must be clearly distinguished.
+- US-market data is not provided by Zerodha and must be reported as
+  unavailable until a separate provider is explicitly configured
+  and validated.
+
+No broker orders are placed by the market-data module.
