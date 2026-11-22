@@ -23,6 +23,7 @@ from risk_manager.engine import evaluate_paper_trade
 from config.capabilities import require_capability
 from config.settings import settings
 from trading_modes.operating_policy import EntryPath, authorize_new_entry
+from trading_modes.runtime_settings import get_operating_mode
 from trading_modes.trade_approval import (
     DEFAULT_DB_PATH as DEFAULT_APPROVAL_DB_PATH,
     get_approved_trade_proposal,
@@ -59,7 +60,7 @@ def _execute_cash_paper_order(
     # Read the configured mode at the trusted execution boundary. UI controls are
     # advisory only; this gate also blocks direct service calls in other modes.
     authorize_new_entry(
-        mode=settings.operating_mode,
+        mode=get_operating_mode(default=settings.operating_mode),
         entry_path=_entry_path,
         explicit_user_action=_explicit_user_action,
         approval_verified=_approval_verified,
