@@ -18,6 +18,8 @@ from paper_trading.daily_pnl_tracker import update_daily_pnl
 from data.zerodha_quote_service import fetch_paper_position_quotes
 from risk_manager.engine import evaluate_paper_trade
 from config.capabilities import require_capability
+from config.settings import settings
+from trading_modes.operating_policy import EntryPath, authorize_new_entry
 
 
 def execute_approved_paper_order(
@@ -33,6 +35,7 @@ def execute_approved_paper_order(
     max_entry_deviation_fraction=0.01,
     strategy="UNATTRIBUTED",
     capability_db_path=None,
+    explicit_user_action=False,
 ):
     """Validate and execute a paper BUY using tracker-derived daily P&L.
 
@@ -41,6 +44,14 @@ def execute_approved_paper_order(
 
     Supports NSE cash-equity paper orders only.
     """
+
+    # Read the configured mode at the trusted execution boundary. UI controls are
+    # advisory only; this gate also blocks direct service calls in other modes.
+    authorize_new_entry(
+        mode=settings.operating_mode,
+        entry_path=EntryPath.MANUAL,
+        explicit_user_action=explicit_user_action,
+    )
 
     capability_kwargs = {} if capability_db_path is None else {"db_path": capability_db_path}
     require_capability("trading.paper", **capability_kwargs)
