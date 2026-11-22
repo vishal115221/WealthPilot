@@ -7,7 +7,7 @@ Run explicitly with: python -m paper_trading.monitor_worker --enable
 import argparse
 import time
 from tempfile import TemporaryDirectory
-from datetime import datetime, time as clock_time
+from datetime import datetime, time as clock_time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -15,9 +15,9 @@ from paper_trading.ledger import (
     DEFAULT_DB_PATH,
     initialize_ledger,
     record_paper_risk_event,
+    _connect,
 )
 from paper_trading.execution import get_paper_positions, _execute_paper_order
-from paper_trading.ledger import _connect
 
 IST = ZoneInfo("Asia/Kolkata")
 DEFAULT_INTERVAL_SECONDS = 30
@@ -56,6 +56,19 @@ def _derivative_positions_if_initialized(db_path):
         return []
     from paper_trading.derivative_ledger import get_derivative_positions
     return get_derivative_positions(db_path)
+
+
+
+
+def _cash_positions_if_initialized(db_path):
+    """Return cash positions without creating a cash account or ledger schema."""
+    with _connect(db_path) as connection:
+        exists = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='paper_positions'"
+        ).fetchone()
+    if exists is None:
+        return []
+    return get_paper_positions(db_path)
 
 
 def _kite_derivative_exit_quotes(client, positions):
@@ -119,7 +132,7 @@ def _run_derivative_squareoff_cycle(
 
     from config.capabilities import require_capability
     try:
-        require_capability("trading.paper", db_path=db_path)
+        require_capability("trading.paper")
     except Exception as exc:
         return {
             "status": "BLOCKED",
@@ -142,9 +155,7 @@ def _run_derivative_squareoff_cycle(
     if close_at.tzinfo is None:
         raise ValueError("Market calendar session close must be timezone-aware.")
     close_at = close_at.astimezone(IST)
-    squareoff_at = close_at - __import__("datetime").timedelta(
-        minutes=DERIVATIVE_SQUAREOFF_BUFFER_MINUTES
-    )
+    squareoff_at = close_at - timedelta(minutes=DERIVATIVE_SQUAREOFF_BUFFER_MINUTES)
     if now < squareoff_at:
         return {
             "status": "NOT_DUE",
@@ -211,7 +222,7 @@ def run_monitoring_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None, atr_
             "broker_orders_placed": 0,
         })
 
-    positions = get_paper_positions(db_path)
+    positions = _cash_positions_if_initialized(db_path)
     if not positions:
         status = "IDLE" if derivative_result["status"] in {"IDLE", "NOT_DUE", "NO_SESSION"} else "DERIVATIVE_SQUAREOFF"
         return {
@@ -225,7 +236,7 @@ def run_monitoring_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None, atr_
     if not _market_session_open(current):
         _audit("WORKER_HEARTBEAT", "MARKET_SESSION_CLOSED", db_path,
                {"open_positions": len(positions)})
-        return {"status": "OUTSIDE_MARKET_HOURS", "positions": len(positions), "paper_only": True}
+        return {"status": "OUTSIDE_MARKET_HOURS", "positions": len(positions), "derivative_squareoff": derivative_result, "paper_only": True, "broker_orders_placed": 0}
 
     if client is None:
         from brokers.zerodha.client import get_authenticated_client
@@ -281,6 +292,7 @@ def run_monitoring_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None, atr_
         "result": result,
         "paper_only": True,
         "broker_orders_placed": 0,
+        "derivative_squareoff": derivative_result,
     }
 
 
