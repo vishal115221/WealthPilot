@@ -123,6 +123,7 @@ def evaluate_scanner_history(
     exchange/broker-specific tax calculation.
     """
     require_capability("research.backtesting")
+    require_capability("strategy.swing")
     frame = _validate_prices(prices, "prices")
     if benchmark is not None:
         benchmark_frame = _validate_prices(benchmark, "benchmark")
