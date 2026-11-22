@@ -106,11 +106,50 @@ class ZerodhaMarketDataProvider:
 
     name = "zerodha_kite"
 
-    def __init__(self, kite=None):
+    def __init__(self, kite=None, *, historical_min_interval=0.35,
+                 historical_max_retries=2, retry_base_delay=1.0):
         # Injection is supported for tests. Production uses the saved daily session.
+        if historical_max_retries < 0 or historical_min_interval < 0 or retry_base_delay < 0:
+            raise ValueError("Historical pacing and retry settings cannot be negative.")
         self.kite = kite if kite is not None else get_authenticated_client()
         self._instrument_cache: dict[str | None, pd.DataFrame] = {}
         self._last_historical_call_at = 0.0
+        self.historical_min_interval = float(historical_min_interval)
+        self.historical_max_retries = int(historical_max_retries)
+        self.retry_base_delay = float(retry_base_delay)
+
+    @staticmethod
+    def _is_retryable_historical_error(exc: Exception) -> bool:
+        """Retry transient transport/server/rate-limit failures, never bad requests."""
+        status = getattr(exc, "status_code", None)
+        if status == 429 or (isinstance(status, int) and 500 <= status < 600):
+            return True
+        if isinstance(exc, (TimeoutError, ConnectionError)):
+            return True
+        name = type(exc).__name__.lower()
+        if any(token in name for token in ("network", "timeout", "connection")):
+            return True
+        message = str(exc).lower()
+        return any(token in message for token in (
+            "too many requests", "rate limit", "ratelimit", "temporarily unavailable",
+            "service unavailable", "gateway timeout",
+        ))
+
+    def _historical_data_with_retry(self, **kwargs):
+        """Apply bounded exponential backoff to transient historical-data failures."""
+        for attempt in range(self.historical_max_retries + 1):
+            elapsed = time.monotonic() - self._last_historical_call_at
+            if self._last_historical_call_at and elapsed < self.historical_min_interval:
+                time.sleep(self.historical_min_interval - elapsed)
+            try:
+                rows = self.kite.historical_data(**kwargs)
+                self._last_historical_call_at = time.monotonic()
+                return rows
+            except Exception as exc:
+                self._last_historical_call_at = time.monotonic()
+                if attempt >= self.historical_max_retries or not self._is_retryable_historical_error(exc):
+                    raise
+                time.sleep(self.retry_base_delay * (2 ** attempt))
 
     def get_quote(
         self, symbols: list[str], *, exchange: str = "NSE",
@@ -257,10 +296,7 @@ class ZerodhaMarketDataProvider:
         chunk_start = from_date
         while chunk_start <= to_date:
             chunk_end = min(chunk_start + timedelta(days=max_chunk_days), to_date)
-            elapsed = time.monotonic() - self._last_historical_call_at
-            if self._last_historical_call_at and elapsed < 0.35:
-                time.sleep(0.35 - elapsed)
-            rows = self.kite.historical_data(
+            rows = self._historical_data_with_retry(
                 instrument_token=token,
                 from_date=chunk_start,
                 to_date=chunk_end,
@@ -268,7 +304,6 @@ class ZerodhaMarketDataProvider:
                 continuous=False,
                 oi=oi,
             )
-            self._last_historical_call_at = time.monotonic()
             if rows:
                 chunks.extend(rows)
             if chunk_end >= to_date:
