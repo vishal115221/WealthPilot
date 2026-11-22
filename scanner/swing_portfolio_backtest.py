@@ -10,6 +10,7 @@ import math
 import pandas as pd
 
 from scanner.swing_backtest import evaluate_swing_strategy_history
+from config.capabilities import require_capability
 
 
 def _market_calendar_date(value) -> str:
@@ -39,6 +40,7 @@ def evaluate_swing_portfolio(
     strategy_evaluator may supply a reviewed deterministic challenger using
     the same portfolio sizing, cash, concurrency and valuation engine.
     """
+    require_capability("strategy.swing")
     if not isinstance(histories, dict) or not histories:
         raise ValueError("histories must contain at least one symbol and price frame.")
     if not math.isfinite(float(initial_capital)) or initial_capital <= 0:
