@@ -150,3 +150,8 @@ Disabling the Paper trading capability blocks new simulated BUY exposure at both
 ### Runtime market-data enforcement
 
 The India market and NSE exchange preferences are enforced at the historical market-data facade, validated market-data service, and direct Zerodha intraday-candle service. A disabled market or exchange therefore blocks new historical/intraday fetches before a provider request is made. Risk-management and position-exit paths are deliberately not globally blocked by this data switch: disabling new market research must not trap an existing paper position or prevent a risk-reducing exit that still needs a validated quote.
+
+
+### AI scanner-context enforcement
+
+The AI service checks the AI Assistant capability before provider calls and budget reservations. Opportunity-report tasks additionally require the Opportunity Reports capability. When scanner context is requested, its context builders independently require the corresponding Swing or Intraday strategy capability, so previously stored scan results cannot bypass a disabled strategy setting.
