@@ -144,3 +144,139 @@ def analyze_opportunities(scan_result: dict, *, ai_service, estimated_cost_inr: 
         "approval_eligible": False,
         "execution_performed": False,
     }
+
+
+
+def add_intraday_strategy_features(frame):
+    """Derive session VWAP, first-15-minute opening range and prior-day levels."""
+    import pandas as pd
+
+    if not isinstance(frame, pd.DataFrame) or frame.empty:
+        raise ValueError("Intraday candles must be a non-empty DataFrame.")
+    required = {"High", "Low", "Close", "Volume"}
+    missing = required.difference(frame.columns)
+    if missing:
+        raise ValueError("Intraday candles missing columns: " + ", ".join(sorted(missing)))
+    result = frame.copy()
+    if not result.index.is_monotonic_increasing or result.index.has_duplicates:
+        raise ValueError("Intraday candle index must be strictly increasing and unique.")
+    if getattr(result.index, "tz", None) is not None:
+        session_dates = pd.Index(result.index.tz_convert("Asia/Kolkata").date)
+    else:
+        session_dates = pd.Index(result.index.date)
+    typical = (result["High"] + result["Low"] + result["Close"]) / 3.0
+    volume = pd.to_numeric(result["Volume"], errors="coerce").fillna(0)
+    cumulative_pv = (typical * volume).groupby(session_dates).cumsum()
+    cumulative_volume = volume.groupby(session_dates).cumsum()
+    result["VWAP"] = cumulative_pv / cumulative_volume.replace(0, float("nan"))
+
+    session_groups = result.groupby(session_dates, sort=True)
+    opening_high = {}
+    opening_low = {}
+    daily_high = {}
+    daily_low = {}
+    for day, group in session_groups:
+        opening = group.iloc[:3]
+        opening_high[day] = float(opening["High"].max())
+        opening_low[day] = float(opening["Low"].min())
+        daily_high[day] = float(group["High"].max())
+        daily_low[day] = float(group["Low"].min())
+    unique_days = list(daily_high)
+    previous_levels = {}
+    for index, day in enumerate(unique_days):
+        if index:
+            previous_day = unique_days[index - 1]
+            previous_levels[day] = (daily_high[previous_day], daily_low[previous_day])
+    result["OpeningRangeHigh"] = [opening_high[day] for day in session_dates]
+    result["OpeningRangeLow"] = [opening_low[day] for day in session_dates]
+    result["PriorDayHigh"] = [
+        previous_levels.get(day, (float("nan"), float("nan")))[0]
+        for day in session_dates
+    ]
+    result["PriorDayLow"] = [
+        previous_levels.get(day, (float("nan"), float("nan")))[1]
+        for day in session_dates
+    ]
+    return result
+
+
+def scan_zerodha_strategy_universe(
+    symbols,
+    *,
+    horizon,
+    candle_fetcher=None,
+    ai_service=None,
+    estimated_ai_cost_inr=0.0,
+    preference_db_path=None,
+    capability_db_path=None,
+    max_symbols=25,
+):
+    """Fetch Zerodha OHLCV for a bounded NSE universe, evaluate enabled rules,
+    and optionally request an AI comparison of deterministic long candidates.
+    """
+    from config.capabilities import require_capability
+    from data.providers.zerodha_provider import ZerodhaMarketDataProvider
+
+    selected_horizon = horizon.strip().upper() if isinstance(horizon, str) else ""
+    if selected_horizon not in {"SWING", "INTRADAY"}:
+        raise ValueError("horizon must be SWING or INTRADAY.")
+    if isinstance(max_symbols, bool) or not isinstance(max_symbols, int) or not 1 <= max_symbols <= 100:
+        raise ValueError("max_symbols must be an integer between 1 and 100.")
+    capability_id = "strategy.swing" if selected_horizon == "SWING" else "strategy.intraday"
+    capability_kwargs = {} if capability_db_path is None else {"db_path": capability_db_path}
+    require_capability(capability_id, **capability_kwargs)
+    require_capability("segment.nse_cash", **capability_kwargs)
+
+    cleaned = list(dict.fromkeys(
+        str(symbol).strip().upper().removesuffix(".NS")
+        for symbol in symbols if str(symbol).strip()
+    ))
+    if not cleaned:
+        raise ValueError("Provide at least one NSE symbol.")
+    if len(cleaned) > max_symbols:
+        raise ValueError(f"Universe is limited to {max_symbols} symbols per run.")
+
+    provider = None
+    if candle_fetcher is None:
+        provider = ZerodhaMarketDataProvider()
+        candle_fetcher = lambda symbol, period, interval: provider.get_historical_candles(
+            symbol, period=period, interval=interval, exchange="NSE"
+        )
+
+    frames = {}
+    fetch_errors = []
+    period, interval = ("6mo", "1d") if selected_horizon == "SWING" else ("5d", "5m")
+    for symbol in cleaned:
+        try:
+            frame = candle_fetcher(symbol, period, interval)
+            if selected_horizon == "INTRADAY":
+                frame = add_intraday_strategy_features(frame)
+            frames[symbol] = frame
+        except Exception as exc:
+            fetch_errors.append({"symbol": symbol, "error": str(exc)})
+
+    if not frames:
+        return {
+            "horizon": selected_horizon, "data_source": "Zerodha Kite historical candles",
+            "symbols_received": len(cleaned), "strategies_evaluated": 0,
+            "candidate_count": 0, "candidates": [], "errors": fetch_errors,
+            "research_only": True, "ai_analysis_performed": False,
+            "approval_eligible": False, "execution_performed": False,
+        }
+
+    result = scan_candle_batch(
+        frames,
+        horizon=selected_horizon,
+        data_source="Zerodha Kite historical candles",
+        preference_db_path=preference_db_path,
+        capability_db_path=capability_db_path,
+    )
+    result["symbols_received"] = len(cleaned)
+    result["symbols_fetched"] = len(frames)
+    result["errors"] = fetch_errors + result["errors"]
+    if ai_service is not None and result["candidate_count"]:
+        result = analyze_opportunities(
+            result, ai_service=ai_service,
+            estimated_cost_inr=estimated_ai_cost_inr,
+        )
+    return result
