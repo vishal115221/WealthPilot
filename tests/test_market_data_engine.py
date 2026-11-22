@@ -82,3 +82,23 @@ def test_market_data_service_blocks_disabled_nse_before_provider_call(tmp_path):
         )
 
     assert calls == []
+
+
+
+def test_market_data_service_blocks_disabled_cash_segment(tmp_path):
+    capability_db = tmp_path / "capabilities.db"
+    set_capability_enabled("segment.nse_cash", False, db_path=capability_db)
+    calls = []
+
+    class CountingProvider(FakeProvider):
+        def get_historical_candles(self, *args, **kwargs):
+            calls.append((args, kwargs))
+            return super().get_historical_candles(*args, **kwargs)
+
+    with pytest.raises(CapabilityDisabledError, match="disabled"):
+        get_historical_candles(
+            "INFY", provider=CountingProvider(),
+            capability_db_path=capability_db,
+        )
+
+    assert calls == []
