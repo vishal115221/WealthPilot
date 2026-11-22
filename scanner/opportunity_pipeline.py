@@ -17,8 +17,9 @@ def scan_candle_batch(
     data_source: str,
     preference_db_path=None,
     capability_db_path=None,
+    all_strategies=False,
 ) -> dict:
-    """Evaluate all enabled strategies for each symbol's completed OHLCV frame."""
+    """Evaluate enabled strategies, or the complete strategy library, per symbol."""
     if not isinstance(symbol_frames, dict) or not symbol_frames:
         raise ValueError("symbol_frames must be a non-empty symbol-to-DataFrame mapping.")
     candidates = []
@@ -26,14 +27,19 @@ def scan_candle_batch(
     evaluated_count = 0
     for symbol, frame in symbol_frames.items():
         try:
-            results = evaluate_enabled_strategies(
-                frame,
-                symbol=symbol,
-                data_source=data_source,
-                horizon=horizon,
-                preference_db_path=preference_db_path,
-                capability_db_path=capability_db_path,
-            )
+            if all_strategies:
+                from scanner.strategy_engine import list_strategies
+                selected_ids = [item["strategy_id"] for item in list_strategies(horizon)]
+                results = evaluate_enabled_strategies(
+                    frame, symbol=symbol, data_source=data_source,
+                    horizon=horizon, enabled_strategy_ids=selected_ids,
+                )
+            else:
+                results = evaluate_enabled_strategies(
+                    frame, symbol=symbol, data_source=data_source, horizon=horizon,
+                    preference_db_path=preference_db_path,
+                    capability_db_path=capability_db_path,
+                )
             evaluated_count += sum(
                 1 for result in results
                 if result.get("evaluation_status") != "DATA_UNAVAILABLE"
