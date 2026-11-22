@@ -2911,8 +2911,8 @@ def render_trade_approval_inbox():
     if not proposals:
         st.info(
             "No proposals are available in this inbox. The approval and execution "
-            "workflow is ready for persisted proposals, but scanner-to-proposal "
-            "generation has not yet been connected."
+            "Run the automated intraday scanner or the swing scanner in SEMI_AUTOMATED "
+            "mode, then send an eligible candidate to this inbox. Scanning never places an order."
         )
         return
 
