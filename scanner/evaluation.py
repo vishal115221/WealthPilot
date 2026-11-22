@@ -10,6 +10,7 @@ import math
 import pandas as pd
 
 from scanner.scanner import score_latest_candle
+from config.capabilities import require_capability
 
 
 DEFAULT_HORIZONS = (5, 10, 20)
@@ -121,6 +122,7 @@ def evaluate_scanner_history(
     Round-trip costs are a configurable estimate in basis points, not an
     exchange/broker-specific tax calculation.
     """
+    require_capability("research.backtesting")
     frame = _validate_prices(prices, "prices")
     if benchmark is not None:
         benchmark_frame = _validate_prices(benchmark, "benchmark")
