@@ -18,6 +18,8 @@ class Settings:
     )
 
     trading_mode: str = "PAPER"
+    # Entry authorization mode; intentionally independent of the PAPER/LIVE view.
+    operating_mode: str = os.getenv("OPERATING_MODE", "MANUAL").strip().upper()
     live_trading_enabled: bool = False
     require_order_approval: bool = True
 
@@ -40,6 +42,9 @@ class Settings:
 
 
 settings = Settings()
+
+if settings.operating_mode not in {"MANUAL", "SEMI_AUTOMATED", "FULLY_AUTOMATED"}:
+    raise ValueError("OPERATING_MODE must be MANUAL, SEMI_AUTOMATED or FULLY_AUTOMATED.")
 
 if settings.trading_mode != "PAPER":
     raise RuntimeError("Only PAPER mode is supported currently.")
