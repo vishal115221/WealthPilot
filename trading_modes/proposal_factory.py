@@ -14,6 +14,7 @@ def build_trade_proposal_from_preview(
     preview: dict,
     *,
     strategy: str,
+    capability_db_path=None,
 ) -> TradeProposal:
     """Create an NSE cash proposal only when scanner and central risk preview pass."""
     if not isinstance(preview, dict):
@@ -29,7 +30,9 @@ def build_trade_proposal_from_preview(
     if str(preview.get("strategy", "")).strip().upper() != key:
         raise ValueError("Preview strategy does not match the requested proposal strategy.")
 
-    signal = adapt_scan_result(key, scan_result, trade_setup)
+    signal = adapt_scan_result(
+        key, scan_result, trade_setup, db_path=capability_db_path
+    )
     if signal.direction != "LONG":
         raise ValueError("Scanner signal is not an eligible LONG candidate.")
     if signal.research_only is not True:
