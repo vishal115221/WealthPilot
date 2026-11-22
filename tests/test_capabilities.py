@@ -1,3 +1,5 @@
+import sqlite3
+
 import pytest
 
 from config.capabilities import (
@@ -122,3 +124,28 @@ def test_opportunity_report_depends_on_ai_assistant(tmp_path):
     set_capability_enabled("ai.assistant", False, db_path=db)
     with pytest.raises(CapabilityDisabledError, match="ai.assistant"):
         require_capability("ai.opportunity_reports", db_path=db)
+
+
+
+def test_registry_persists_explicit_schema_version(tmp_path):
+    db = tmp_path / "capabilities.db"
+    initialize_registry(db)
+
+    with sqlite3.connect(db) as connection:
+        row = connection.execute(
+            "SELECT schema_version FROM capability_schema_meta WHERE id=1"
+        ).fetchone()
+
+    assert row == (1,)
+
+
+def test_registry_rejects_database_from_newer_schema(tmp_path):
+    db = tmp_path / "capabilities.db"
+    initialize_registry(db)
+    with sqlite3.connect(db) as connection:
+        connection.execute(
+            "UPDATE capability_schema_meta SET schema_version=999 WHERE id=1"
+        )
+
+    with pytest.raises(RuntimeError, match="newer than this WealthPilot build"):
+        list_capabilities(db)
