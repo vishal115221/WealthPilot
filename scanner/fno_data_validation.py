@@ -1,15 +1,13 @@
 """Read-only Zerodha NFO data diagnostics.
 
-This module deliberately uses only Kite's instrument, quote and historical-data
-endpoints. It does not place, modify or cancel orders and it does not promote
-capability readiness. It exists so NFO data can be validated while normal
-NFO provider access remains fail-closed behind the capability registry.
+This path uses only Kite quote and historical-data endpoints. It never places,
+modifies or cancels orders and never promotes capability readiness.
 """
 from __future__ import annotations
 
-from collections import Counter
-from datetime import date, datetime, timedelta
+from datetime import datetime, time, timedelta
 from math import isfinite
+from zoneinfo import ZoneInfo
 
 from instruments.models import InstrumentType, Market
 from instruments.store import InstrumentStore
@@ -17,6 +15,10 @@ from instruments.store import InstrumentStore
 
 DERIVATIVE_INTERVAL = "5minute"
 MIN_SCANNER_CANDLES = 55
+IST = ZoneInfo("Asia/Kolkata")
+INDEX_UNDERLYINGS = frozenset({
+    "NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50",
+})
 
 
 def _positive_number(value):
@@ -29,6 +31,12 @@ def _positive_number(value):
 
 def _check(name, status, message, **details):
     return {"name": name, "status": status, "message": message, **details}
+
+
+def _is_regular_nse_session(now):
+    """Approximate NSE regular hours; exchange holiday calendar is not consulted."""
+    local = now.astimezone(IST) if now.tzinfo else now.replace(tzinfo=IST)
+    return local.weekday() < 5 and time(9, 15) <= local.time().replace(tzinfo=None) <= time(15, 30)
 
 
 def _validate_candles(rows):
@@ -60,28 +68,57 @@ def _validate_candles(rows):
     )
 
 
-def _quote_check(quote):
+def _quote_check(quote, *, market_open):
     if not isinstance(quote, dict):
-        return False, "Quote response is missing."
+        return "FAIL", "Quote response is missing.", {}
     last = _positive_number(quote.get("last_price"))
-    volume = _positive_number(quote.get("volume"))
     oi = _positive_number(quote.get("oi"))
+    raw_volume = quote.get("volume")
+    volume_present = raw_volume is not None
+    try:
+        volume = float(raw_volume) if volume_present else None
+    except (TypeError, ValueError):
+        volume = None
+    if last is None:
+        return "FAIL", "Last traded price is missing or non-positive.", {}
+    if oi is None:
+        return "FAIL", "Open interest is missing or non-positive.", {}
+    if volume is None or not isfinite(volume) or volume < 0:
+        return "FAIL", "Traded volume field is missing or invalid.", {}
     depth = quote.get("depth") if isinstance(quote.get("depth"), dict) else {}
     buys = depth.get("buy") if isinstance(depth.get("buy"), list) else []
     sells = depth.get("sell") if isinstance(depth.get("sell"), list) else []
     bid = _positive_number(buys[0].get("price")) if buys and isinstance(buys[0], dict) else None
     ask = _positive_number(sells[0].get("price")) if sells and isinstance(sells[0], dict) else None
-    if last is None:
-        return False, "Last traded price is missing or non-positive."
-    if volume is None or oi is None:
-        return False, "Quote is missing positive traded volume or open interest."
     if bid is None or ask is None or ask < bid:
-        return False, "Usable best bid/ask depth is unavailable."
+        return "FAIL", "Usable best bid/ask depth is unavailable or crossed.", {
+            "last_price": last, "volume": volume, "open_interest": oi,
+        }
     spread_pct = ((ask - bid) / last) * 100
-    return True, "Quote contains LTP, volume, OI and valid best bid/ask.", {
+    metrics = {
         "last_price": last, "volume": volume, "open_interest": oi,
         "bid": bid, "ask": ask, "spread_pct": round(spread_pct, 4),
     }
+    if spread_pct > 3:
+        return "FAIL", f"Bid/ask spread {spread_pct:.2f}% exceeds the 3% diagnostic threshold.", metrics
+    if volume == 0:
+        if market_open:
+            return "FAIL", "Traded volume is zero during the approximate NSE regular session.", metrics
+        return "WARN", (
+            "Traded volume is zero outside the approximate NSE regular session; "
+            "recheck during market hours. NSE holiday calendar is not applied."
+        ), metrics
+    return "PASS", "Quote contains positive LTP, volume, OI and valid best bid/ask.", metrics
+
+
+def _sample_sort_key(item):
+    underlying = (item.underlying_symbol or "").upper()
+    return (
+        0 if underlying in INDEX_UNDERLYINGS else 1,
+        item.expiry,
+        underlying,
+        item.symbol,
+    )
 
 
 def validate_zerodha_fno_data(
@@ -92,13 +129,7 @@ def validate_zerodha_fno_data(
     history_lookback_days: int = 10,
     max_samples_per_type: int = 1,
 ):
-    """Run bounded, read-only NFO diagnostics against stored contracts and Kite.
-
-    The function does not use the normal ZerodhaMarketDataProvider because
-    that provider correctly blocks NFO calls until the corresponding capability
-    reaches PAPER_READY. This diagnostic path is intentionally narrow and
-    cannot be used by the scanner or execution layer.
-    """
+    """Run bounded, read-only NFO diagnostics against stored contracts and Kite."""
     if not hasattr(kite_client, "quote") or not hasattr(kite_client, "historical_data"):
         raise TypeError("kite_client must expose read-only quote() and historical_data() methods.")
     if isinstance(history_lookback_days, bool) or not isinstance(history_lookback_days, int) or history_lookback_days < 1:
@@ -107,43 +138,47 @@ def validate_zerodha_fno_data(
         raise ValueError("max_samples_per_type must be a positive integer.")
 
     store = store or InstrumentStore()
-    now = now or datetime.now().astimezone()
-    today = now.date()
+    now = now or datetime.now(IST)
+    local_now = now.astimezone(IST) if now.tzinfo else now.replace(tzinfo=IST)
+    today = local_now.date()
     contracts = store.list_instruments(
         market=Market.INDIA, exchange="NFO", active_only=True
     )
     futures = [item for item in contracts if item.instrument_type == InstrumentType.FUTURE]
     options = [item for item in contracts if item.instrument_type == InstrumentType.OPTION]
-    checks = []
-
-    checks.append(_check(
-        "instrument_catalogue",
-        "PASS" if futures and options else "FAIL",
+    checks = [_check(
+        "instrument_catalogue", "PASS" if futures and options else "FAIL",
         f"Found {len(futures)} active futures and {len(options)} active options contracts.",
         futures_count=len(futures), options_count=len(options),
-    ))
+    )]
 
+    expired_count = sum(item.expiry is not None and item.expiry < today for item in contracts)
     metadata_errors = []
     for item in contracts:
+        if item.expiry is not None and item.expiry < today:
+            continue
         if not item.provider_symbol or not item.provider_token or not str(item.provider_token).isdigit():
             metadata_errors.append(f"{item.symbol}: missing/invalid provider symbol or numeric token")
         if not item.underlying_symbol:
             metadata_errors.append(f"{item.symbol}: missing underlying")
-        if item.expiry is None or item.expiry < today:
-            metadata_errors.append(f"{item.symbol}: missing or expired contract expiry")
+        if item.expiry is None:
+            metadata_errors.append(f"{item.symbol}: missing contract expiry")
         if item.lot_size <= 0:
             metadata_errors.append(f"{item.symbol}: invalid lot size")
         if item.instrument_type == InstrumentType.OPTION and (
             item.strike is None or item.option_type is None
         ):
             metadata_errors.append(f"{item.symbol}: incomplete option strike/type")
+    metadata_status = "FAIL" if metadata_errors or not contracts else "PASS"
+    metadata_message = (
+        "; ".join(metadata_errors[:10]) if metadata_errors
+        else "Unexpired active contracts have required metadata."
+    )
+    if expired_count:
+        metadata_message += f" Ignored {expired_count} expired active catalogue row(s); refresh/deactivation should be reviewed."
     checks.append(_check(
-        "contract_metadata",
-        "PASS" if contracts and not metadata_errors else "FAIL",
-        "All active NFO contracts have required metadata."
-        if contracts and not metadata_errors
-        else ("No active NFO contracts are stored." if not contracts else "; ".join(metadata_errors[:10])),
-        error_count=len(metadata_errors),
+        "contract_metadata", metadata_status, metadata_message,
+        error_count=len(metadata_errors), expired_active_count=expired_count,
     ))
 
     samples = []
@@ -154,7 +189,7 @@ def validate_zerodha_fno_data(
             and item.provider_symbol and item.provider_token
             and str(item.provider_token).isdigit()
         ]
-        eligible.sort(key=lambda item: (item.expiry, item.underlying_symbol or "", item.symbol))
+        eligible.sort(key=_sample_sort_key)
         samples.extend((kind, item) for item in eligible[:max_samples_per_type])
 
     quote_results = {}
@@ -164,34 +199,36 @@ def validate_zerodha_fno_data(
             quote_results = kite_client.quote(symbols) or {}
             if not isinstance(quote_results, dict):
                 raise TypeError("Kite quote() did not return a mapping.")
+            missing = [symbol for symbol in symbols if symbol not in quote_results]
             checks.append(_check(
-                "quote_endpoint", "PASS",
-                f"Kite returned a quote response for {len(quote_results)} requested contract(s).",
-                requested=len(symbols), returned=len(quote_results),
+                "quote_endpoint", "PASS" if not missing else "FAIL",
+                f"Kite returned {len(symbols) - len(missing)} of {len(symbols)} requested contract quote(s)."
+                if not missing else f"Kite response omitted {len(missing)} requested contract quote(s): {', '.join(missing)}",
+                requested=len(symbols), returned=len(symbols) - len(missing),
             ))
         except Exception as exc:
             checks.append(_check("quote_endpoint", "FAIL", f"Kite quote request failed: {exc}"))
     else:
         checks.append(_check("quote_endpoint", "FAIL", "No eligible unexpired contracts available to quote."))
 
+    market_open = _is_regular_nse_session(local_now)
     for kind, item in samples:
         key = f"NFO:{item.provider_symbol}"
-        ok, message, *metrics = _quote_check(quote_results.get(key))
+        status, message, metrics = _quote_check(
+            quote_results.get(key), market_open=market_open
+        )
         checks.append(_check(
-            f"{kind.lower()}_quote:{item.symbol}",
-            "PASS" if ok else "FAIL",
-            message,
-            **(metrics[0] if metrics else {}),
+            f"{kind.lower()}_quote:{item.symbol}", status, message,
+            **metrics,
         ))
 
-    candle_failures = []
-    from_date = now - timedelta(days=history_lookback_days)
+    from_date = local_now - timedelta(days=history_lookback_days)
     for kind, item in samples:
         try:
             rows = kite_client.historical_data(
                 instrument_token=int(item.provider_token),
                 from_date=from_date,
-                to_date=now,
+                to_date=local_now,
                 interval=DERIVATIVE_INTERVAL,
                 continuous=False,
                 oi=True,
@@ -199,15 +236,10 @@ def validate_zerodha_fno_data(
             ok, count, latest, message = _validate_candles(rows)
             checks.append(_check(
                 f"{kind.lower()}_historical:{item.symbol}",
-                "PASS" if ok else "FAIL",
-                message,
-                valid_candles=count,
-                latest_candle=latest,
+                "PASS" if ok else "FAIL", message,
+                valid_candles=count, latest_candle=latest,
             ))
-            if not ok:
-                candle_failures.append(item.symbol)
         except Exception as exc:
-            candle_failures.append(item.symbol)
             checks.append(_check(
                 f"{kind.lower()}_historical:{item.symbol}", "FAIL",
                 f"Kite historical-data request failed: {exc}",
@@ -216,21 +248,24 @@ def validate_zerodha_fno_data(
     failures = sum(check["status"] == "FAIL" for check in checks)
     warnings = sum(check["status"] == "WARN" for check in checks)
     return {
-        "status": "PASS" if failures == 0 and samples else "FAIL",
+        "status": "FAIL" if failures or not samples else ("WARN" if warnings else "PASS"),
         "checks": checks,
         "summary": {
             "total_checks": len(checks),
             "passed": sum(check["status"] == "PASS" for check in checks),
             "warnings": warnings,
             "failed": failures,
+            "expired_active_contracts": expired_count,
             "sampled_futures": sum(kind == "FUTURE" for kind, _ in samples),
             "sampled_options": sum(kind == "OPTION" for kind, _ in samples),
+            "approximate_nse_session": market_open,
         },
         "research_only": True,
         "read_only": True,
         "capability_readiness_changed": False,
         "message": (
             "Diagnostics only. A passing result does not promote F&O capabilities "
-            "to PAPER_READY and does not authorize paper or live orders."
+            "to PAPER_READY and does not authorize paper or live orders. "
+            "Session detection uses weekdays and NSE clock hours, not the exchange holiday calendar."
         ),
     }
