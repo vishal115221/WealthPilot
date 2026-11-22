@@ -126,43 +126,68 @@ def list_capabilities(db_path=DEFAULT_DB_PATH):
             row["capability_id"]: row
             for row in connection.execute("SELECT * FROM capability_preferences")
         }
-    result = []
     metadata_by_id = {item["id"]: item for item in CAPABILITIES}
-    for item in CAPABILITIES:
-        row = rows[item["id"]]
+    effective_cache = {}
+
+    def resolve_effective(capability_id, stack=()):
+        if capability_id in effective_cache:
+            return effective_cache[capability_id]
+        if capability_id in stack:
+            return False, f"Capability dependency cycle detected at {capability_id}."
+        item = metadata_by_id[capability_id]
+        enabled = bool(rows[capability_id]["enabled"])
         readiness = item["readiness"]
-        required = _REQUIRED_READINESS[item["id"]]
+        required = _REQUIRED_READINESS[capability_id]
         ready = READY_STATES[readiness] >= READY_STATES[required]
-        dependency_ids = _CAPABILITY_DEPENDENCIES.get(item["id"], ())
+        if not ready:
+            state = (False, f"Implementation readiness is {readiness}; requires {required}.")
+        elif not enabled:
+            state = (False, f"{item['name']} is disabled in Settings.")
+        else:
+            state = (True, None)
+            for dependency_id in _CAPABILITY_DEPENDENCIES.get(capability_id, ()):
+                dependency_enabled, dependency_reason = resolve_effective(
+                    dependency_id, stack + (capability_id,)
+                )
+                if not dependency_enabled:
+                    dependency_name = metadata_by_id[dependency_id]["name"]
+                    state = (
+                        False,
+                        f"Requires {dependency_name}: {dependency_reason}",
+                    )
+                    break
+        effective_cache[capability_id] = state
+        return state
+
+    result = []
+    for item in CAPABILITIES:
+        capability_id = item["id"]
+        row = rows[capability_id]
+        readiness = item["readiness"]
+        required = _REQUIRED_READINESS[capability_id]
+        ready = READY_STATES[readiness] >= READY_STATES[required]
+        enabled = bool(row["enabled"])
+        dependency_ids = _CAPABILITY_DEPENDENCIES.get(capability_id, ())
         dependency_states = []
         for dependency_id in dependency_ids:
             dependency = metadata_by_id[dependency_id]
-            dependency_row = rows[dependency_id]
             dependency_ready = (
                 READY_STATES[dependency["readiness"]]
                 >= READY_STATES[_REQUIRED_READINESS[dependency_id]]
             )
+            dependency_enabled, dependency_reason = resolve_effective(dependency_id)
             dependency_states.append({
                 "id": dependency_id,
                 "name": dependency["name"],
-                "enabled": bool(dependency_row["enabled"]),
+                "enabled": bool(rows[dependency_id]["enabled"]),
                 "ready": dependency_ready,
+                "effective_enabled": dependency_enabled,
+                "effective_blocked_reason": dependency_reason,
             })
-        dependency_block = next(
-            (
-                f"Requires {dependency['name']} to be enabled."
-                if not dependency["enabled"]
-                else f"Requires {dependency['name']} to be ready."
-                for dependency in dependency_states
-                if not dependency["enabled"] or not dependency["ready"]
-            ),
-            None,
-        )
+        effective_enabled, effective_reason = resolve_effective(capability_id)
         own_block = None if ready else (
             f"Implementation readiness is {readiness}; requires {required}."
         )
-        enabled = bool(row["enabled"])
-        effective_enabled = enabled and ready and dependency_block is None
         result.append({
             **item,
             "enabled": enabled,
@@ -173,9 +198,7 @@ def list_capabilities(db_path=DEFAULT_DB_PATH):
             "dependencies": dependency_states,
             "updated_at": row["updated_at"],
             "blocked_reason": own_block,
-            "effective_blocked_reason": own_block or (
-                dependency_block if enabled else None
-            ),
+            "effective_blocked_reason": effective_reason if enabled else None,
         })
     return result
 
@@ -260,8 +283,12 @@ def is_capability_enabled(capability_id, db_path=DEFAULT_DB_PATH):
     return True
 
 
-def require_capability(capability_id, *, db_path=DEFAULT_DB_PATH):
-    """Fail closed unless a capability and its declared dependencies are enabled."""
+def require_capability(capability_id, *, db_path=DEFAULT_DB_PATH, _stack=()):
+    """Fail closed unless a capability and every transitive dependency are active."""
+    if capability_id in _stack:
+        raise CapabilityNotReadyError(
+            f"Capability dependency cycle detected at {capability_id}."
+        )
     capability = get_capability(capability_id, db_path=db_path)
     if not capability["ready"]:
         raise CapabilityNotReadyError(
@@ -272,15 +299,14 @@ def require_capability(capability_id, *, db_path=DEFAULT_DB_PATH):
             f"{capability['name']} is disabled in Settings."
         )
     for dependency_id in _CAPABILITY_DEPENDENCIES.get(capability_id, ()):
-        dependency = get_capability(dependency_id, db_path=db_path)
-        if not dependency["ready"]:
-            raise CapabilityNotReadyError(
-                f"{capability_id} requires {dependency_id}, which is not ready."
+        try:
+            require_capability(
+                dependency_id, db_path=db_path, _stack=_stack + (capability_id,)
             )
-        if not dependency["enabled"]:
-            raise CapabilityDisabledError(
-                f"{capability_id} is unavailable because {dependency_id} is disabled."
-            )
+        except CapabilityError as exc:
+            raise type(exc)(
+                f"{capability_id} is unavailable because {dependency_id} is blocked: {exc}"
+            ) from exc
     return capability
 
 
