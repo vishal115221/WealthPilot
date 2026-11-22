@@ -161,3 +161,74 @@ def set_capability_enabled(capability_id, enabled, *, actor="user", db_path=DEFA
                 (capability_id, int(previous), int(enabled), actor.strip(), now),
             )
     return next(item for item in list_capabilities(db_path) if item["id"] == capability_id)
+
+
+class CapabilityError(RuntimeError):
+    """Base class for runtime capability enforcement failures."""
+
+
+class CapabilityDisabledError(CapabilityError):
+    """Raised when a user has disabled a required capability."""
+
+
+class CapabilityNotReadyError(CapabilityError):
+    """Raised when implementation readiness does not permit a capability."""
+
+
+# Runtime dependencies prevent child features from bypassing disabled parents.
+_CAPABILITY_DEPENDENCIES = {
+    "exchange.nse": ("market.india",),
+    "segment.nse_cash": ("market.india", "exchange.nse"),
+    "segment.nfo_futures": ("market.india", "exchange.nse"),
+    "segment.nfo_options": ("market.india", "exchange.nse"),
+    "strategy.intraday": ("market.india", "exchange.nse", "segment.nse_cash"),
+    "strategy.swing": ("market.india", "exchange.nse", "segment.nse_cash"),
+    "strategy.futures": ("market.india", "exchange.nse", "segment.nfo_futures"),
+    "strategy.options": ("market.india", "exchange.nse", "segment.nfo_options"),
+}
+
+
+def get_capability(capability_id, db_path=DEFAULT_DB_PATH):
+    """Return one capability with its persisted preference and readiness."""
+    rows = {item["id"]: item for item in list_capabilities(db_path)}
+    if capability_id not in rows:
+        raise KeyError(f"Unknown capability: {capability_id}")
+    return rows[capability_id]
+
+
+def is_capability_enabled(capability_id, db_path=DEFAULT_DB_PATH):
+    """Return True only when the capability and all its parents are enabled and ready."""
+    require_capability(capability_id, db_path=db_path)
+    return True
+
+
+def require_capability(capability_id, *, db_path=DEFAULT_DB_PATH):
+    """Fail closed unless a capability and its declared dependencies are enabled."""
+    capability = get_capability(capability_id, db_path=db_path)
+    if not capability["ready"]:
+        raise CapabilityNotReadyError(
+            capability["blocked_reason"] or f"{capability_id} is not ready."
+        )
+    if not capability["enabled"]:
+        raise CapabilityDisabledError(
+            f"{capability['name']} is disabled in Settings."
+        )
+    for dependency_id in _CAPABILITY_DEPENDENCIES.get(capability_id, ()):
+        dependency = get_capability(dependency_id, db_path=db_path)
+        if not dependency["ready"]:
+            raise CapabilityNotReadyError(
+                f"{capability_id} requires {dependency_id}, which is not ready."
+            )
+        if not dependency["enabled"]:
+            raise CapabilityDisabledError(
+                f"{capability_id} is unavailable because {dependency_id} is disabled."
+            )
+    return capability
+
+
+def require_capabilities(capability_ids, *, db_path=DEFAULT_DB_PATH):
+    """Require multiple capabilities in order and return their metadata."""
+    return [
+        require_capability(capability_id, db_path=db_path)
+        for capability_id in capability_ids
+    ]
