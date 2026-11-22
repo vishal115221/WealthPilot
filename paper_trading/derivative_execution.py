@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from paper_trading.ledger import DEFAULT_DB_PATH, _connect
-from paper_trading.derivative_ledger import _money_paise
+from paper_trading.derivative_ledger import (\n    _money_paise, get_derivative_kill_switch,\n)
 from paper_trading.instrument_models import PaperInstrument
 from config.capabilities import require_capabilities
 
@@ -55,7 +55,8 @@ def execute_derivative_paper_order(
     instrument: PaperInstrument, *, side, lots, quote, now,
     fee_rate=0.001, futures_margin_per_lot=None,
     max_quote_age_seconds=10, max_spread_fraction=0.02,
-    strategy_version=None, db_path=DEFAULT_DB_PATH, capability_db_path=None,
+    strategy_version=None, stop_price=None, db_path=DEFAULT_DB_PATH,
+    capability_db_path=None,
 ):
     """Execute a simulated long-only NFO trade in one SQLite transaction.
 
@@ -100,6 +101,17 @@ def execute_derivative_paper_order(
         )
     )
 
+    safety = get_derivative_kill_switch(db_path)
+    if side == "BUY" and safety["entries_halted"]:
+        raise ValueError("Derivative paper entries are halted: " + str(safety["reason"]))
+
+    stop = instrument.validate_price(stop_price) if stop_price is not None else None
+    if side == "BUY":
+        if stop is None:
+            raise ValueError("A protective stop price is mandatory for derivative paper entries.")
+        if stop >= fill:
+            raise ValueError("Protective stop must be below the simulated long entry fill.")
+
     margin_per_lot_paise = 0
     if instrument.kind == "FUTURE" and side == "BUY":
         if futures_margin_per_lot is None:
@@ -131,11 +143,22 @@ def execute_derivative_paper_order(
             raise ValueError("Snapshot-only derivative positions cannot be traded; open through paper execution.")
 
         if side == "BUY":
+            open_count = connection.execute(
+                "SELECT COUNT(*) AS n FROM paper_derivative_positions"
+            ).fetchone()["n"]
+            is_new_position = position is None
+            if is_new_position and open_count >= safety["max_open_positions"]:
+                raise ValueError("Maximum concurrent derivative positions reached.")
             if position is not None and position["strategy_version"] not in (None, strategy_version):
                 raise ValueError("Close the existing contract position before changing strategy version.")
             old_lots = int(position["lots"]) if position else 0
             old_qty = int(position["quantity"]) if position else 0
             old_cost = int(position["average_price_paise"]) * old_qty if position else 0
+            stop_risk_paise = (fill_paise - _paise(stop)) * (old_qty + quantity)
+            capital_paise = int(account["initial_capital_paise"])
+            max_risk_paise = int(Decimal(capital_paise) * Decimal(str(safety["max_risk_fraction"])))
+            if stop_risk_paise <= 0 or stop_risk_paise > max_risk_paise:
+                raise ValueError("Derivative position stop risk exceeds the configured per-position risk limit.")
             if instrument.kind == "OPTION":
                 debit = gross_paise + fee_paise
                 if debit > cash:
@@ -159,13 +182,15 @@ def execute_derivative_paper_order(
                     contract_key, symbol, exchange, instrument_kind, strategy,
                     underlying, expiry, strike, option_right, lot_size, lots,
                     quantity, average_price_paise, stop_price_paise,
-                    margin_reserved_paise, strategy_version, execution_managed
-                ) VALUES (?, ?, 'NFO', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, 1)
+                    margin_reserved_paise, strategy_version, execution_managed,
+                    stop_price_paise
+                ) VALUES (?, ?, 'NFO', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
                 ON CONFLICT(contract_key) DO UPDATE SET
                     lots=excluded.lots, quantity=excluded.quantity,
                     average_price_paise=excluded.average_price_paise,
                     margin_reserved_paise=excluded.margin_reserved_paise,
                     strategy_version=excluded.strategy_version,
+                    stop_price_paise=excluded.stop_price_paise,
                     execution_managed=1,
                     updated_at=CURRENT_TIMESTAMP
             """, (
@@ -174,7 +199,7 @@ def execute_derivative_paper_order(
                 instrument.expiry.isoformat(),
                 str(instrument.strike) if instrument.strike is not None else None,
                 instrument.option_right, instrument.lot_size, new_lots, new_qty,
-                new_avg, new_margin, strategy_version,
+                new_avg, new_margin, strategy_version, _paise(stop),
             ))
         else:
             if position is None:
