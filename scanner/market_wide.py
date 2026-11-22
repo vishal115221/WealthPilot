@@ -107,6 +107,8 @@ def screen_nse_cash_universe(instruments, *, quote_provider, max_candidates=MAX_
 
 def run_market_wide_intraday_scan(instruments, *, quote_provider=None, max_candidates=MAX_DEEP_ANALYSIS):
     """Discover NSE cash candidates broadly, then analyse up to 25 with OHLCV."""
+    require_capability("strategy.intraday")
+    require_capability("segment.nse_cash")
     if quote_provider is None:
         from data.providers.zerodha_provider import ZerodhaMarketDataProvider
         quote_provider = ZerodhaMarketDataProvider()
