@@ -2,6 +2,7 @@ import pandas as pd
 import pytest
 
 from scanner.scanner import score_latest_candle
+from config.capabilities import set_capability_enabled, require_capability as real_require_capability, CapabilityDisabledError
 
 
 def _uptrend_frame(rows=90):
@@ -70,3 +71,27 @@ def test_scan_symbol_labels_zerodha_historical_data_source(monkeypatch):
     )
     result = scanner_module.scan_symbol("RELIANCE.NS")
     assert result["data_source"] == "Zerodha Kite historical candles"
+
+
+
+def test_disabled_swing_capability_blocks_watchlist_before_fetch(tmp_path, monkeypatch):
+    import scanner.scanner as scanner_module
+
+    capability_db = tmp_path / "capabilities.db"
+    set_capability_enabled("strategy.swing", False, db_path=capability_db)
+    fetch_calls = []
+    monkeypatch.setattr(
+        scanner_module, "require_capability",
+        lambda capability_id: real_require_capability(
+            capability_id, db_path=capability_db
+        ),
+    )
+    monkeypatch.setattr(
+        scanner_module, "fetch_history",
+        lambda *args, **kwargs: fetch_calls.append((args, kwargs)),
+    )
+
+    with pytest.raises(CapabilityDisabledError, match="disabled"):
+        scanner_module.scan_watchlist(["RELIANCE", "TCS"])
+
+    assert fetch_calls == []
