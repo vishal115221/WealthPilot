@@ -58,6 +58,8 @@ def execute_order(
     entry_price=100,
     stop_price=95,
     capability_db_path=None,
+    strategy="UNATTRIBUTED",
+    quote_client=None,
 ):
     """Common helper using the fake quote client."""
 
@@ -67,11 +69,12 @@ def execute_order(
         quantity=quantity,
         entry_price=entry_price,
         stop_price=stop_price,
-        quote_client=FakeKiteClient(),
+        quote_client=quote_client or FakeKiteClient(),
         fee_rate=0,
         db_path=db_path,
         now=TEST_NOW,
         capability_db_path=capability_db_path,
+        strategy=strategy,
     )
 
 
@@ -329,5 +332,35 @@ def test_disabled_paper_capability_blocks_order_before_quote_or_ledger_change(pa
     with pytest.raises(CapabilityDisabledError, match="disabled"):
         execute_order(paper_db, quantity=1, capability_db_path=capability_db)
 
+    assert get_paper_positions(paper_db) == []
+    assert get_account(paper_db)["available_cash"] == 50_000
+
+
+
+def test_disabled_intraday_strategy_blocks_safe_buy_before_quote_request(
+    paper_db, tmp_path
+):
+    capability_db = tmp_path / "capabilities.db"
+    set_capability_enabled("strategy.intraday", False, db_path=capability_db)
+
+    class CountingQuoteClient(FakeKiteClient):
+        def __init__(self):
+            self.calls = 0
+
+        def quote(self, instruments):
+            self.calls += 1
+            return super().quote(instruments)
+
+    quote_client = CountingQuoteClient()
+    with pytest.raises(CapabilityDisabledError, match="disabled"):
+        execute_order(
+            paper_db,
+            quantity=10,
+            capability_db_path=capability_db,
+            strategy="INTRADAY",
+            quote_client=quote_client,
+        )
+
+    assert quote_client.calls == 0
     assert get_paper_positions(paper_db) == []
     assert get_account(paper_db)["available_cash"] == 50_000
