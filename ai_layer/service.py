@@ -68,7 +68,18 @@ class AIResearchService:
         require_capability("ai.assistant", **capability_kwargs)
         if normalized_task == "COMPARE_RESEARCH_CANDIDATES":
             require_capability("ai.opportunity_reports", **capability_kwargs)
-            require_capability("strategy.intraday", **capability_kwargs)
+            signal_horizons = {
+                getattr(signal, "strategy", None)
+                for signal in signals
+            }
+            for horizon in sorted(signal_horizons):
+                capability_id = {
+                    "SWING": "strategy.swing",
+                    "INTRADAY": "strategy.intraday",
+                }.get(horizon)
+                if capability_id is None:
+                    raise ValueError("AI comparison received an unsupported strategy horizon.")
+                require_capability(capability_id, **capability_kwargs)
         if self.provider is None:
             raise AIProviderNotConfiguredError(
                 "No AI provider adapter is configured; no request was sent."
