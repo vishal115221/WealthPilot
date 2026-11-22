@@ -149,3 +149,15 @@ def test_registry_rejects_database_from_newer_schema(tmp_path):
 
     with pytest.raises(RuntimeError, match="newer than this WealthPilot build"):
         list_capabilities(db)
+
+
+
+def test_opportunity_reports_depend_on_intraday_strategy(tmp_path):
+    db = tmp_path / "capabilities.db"
+    set_capability_enabled("strategy.intraday", False, db_path=db)
+    rows = {item["id"]: item for item in list_capabilities(db)}
+
+    assert rows["ai.opportunity_reports"]["effective_enabled"] is False
+    assert "Intraday scanner" in rows["ai.opportunity_reports"]["effective_blocked_reason"]
+    with pytest.raises(CapabilityDisabledError, match="strategy.intraday"):
+        require_capability("ai.opportunity_reports", db_path=db)
