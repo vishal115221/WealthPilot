@@ -117,8 +117,10 @@ def scan_fno_universe(store: InstrumentStore, *, horizon="INTRADAY",
     horizon = str(horizon).upper()
     if horizon not in HORIZONS:
         raise ValueError("horizon must be INTRADAY or SWING.")
-    require_capabilities(("market.india", "exchange.nse", "segment.nfo_options",
-                          "strategy.options", "segment.nfo_futures", "strategy.futures"))
+    capability_kwargs = {} if capability_db_path is None else {"db_path": capability_db_path}
+    require_capabilities(("market.india", "exchange.nse", "segment.nse_cash",
+                          "segment.nfo_options", "strategy.options",
+                          "segment.nfo_futures", "strategy.futures"), **capability_kwargs)
     today = today or date.today()
     contracts = store.list_instruments(market=Market.INDIA, exchange="NFO", active_only=True)
     stock_contracts = [x for x in contracts if x.asset_class == AssetClass.EQUITY
