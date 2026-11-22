@@ -182,3 +182,25 @@ def test_disabled_intraday_capability_blocks_symbol_scan_before_data_fetch(tmp_p
         )
 
     assert fetch_calls == []
+
+
+
+def test_disabled_intraday_capability_blocks_universe_before_symbol_loop(tmp_path, monkeypatch):
+    capability_db = tmp_path / "capabilities.db"
+    set_capability_enabled("strategy.intraday", False, db_path=capability_db)
+    calls = []
+    monkeypatch.setattr(
+        intraday_module, "require_capability",
+        lambda capability_id: real_require_capability(
+            capability_id, db_path=capability_db
+        ),
+    )
+    monkeypatch.setattr(
+        intraday_module, "scan_intraday_symbol",
+        lambda *args, **kwargs: calls.append((args, kwargs)),
+    )
+
+    with pytest.raises(CapabilityDisabledError, match="disabled"):
+        scan_intraday_universe(["RELIANCE", "TCS"])
+
+    assert calls == []
