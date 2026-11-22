@@ -4,6 +4,7 @@ AI-generated hypotheses must be converted to reviewed, deterministic strategy
 implementations before backtesting. This module evaluates their completed
 trade ledgers; it never executes generated code or places orders.
 """
+from config.capabilities import require_capability
 from __future__ import annotations
 
 import math
@@ -26,6 +27,7 @@ def evaluate_strategy_experiment(
 
     A trade is included in a period only when both its entry and exit dates
     fall inside that period. Boundary-crossing trades are excluded to avoid
+    require_capability("research.backtesting")
     assigning outcomes to a period whose information horizon overlaps another.
     Drawdown is calculated on the compounded sequence of trade returns, not a
     daily portfolio equity curve.
