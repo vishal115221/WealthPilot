@@ -1160,7 +1160,7 @@ def render_markets():
                 )
                 active_job_id = st.session_state.get("wp_full_market_scan_job_id")
                 if st.button(
-                    "Scan Entire NSE — All Strategies",
+                    "Scan Entire NSE — Intraday Strategies",
                     type="primary",
                     key="wp_start_full_market_scan",
                     disabled=not capability_active("strategy.intraday", "segment.nse_cash"),
@@ -1214,9 +1214,8 @@ def render_markets():
                                     rows.append({
                                         "Symbol": signal.get("symbol", item.get("symbol", "—")),
                                         "Strategy": item.get("strategy_id", "—"),
-                                        "Base score": item.get("base_score"),
-                                        "Adaptive score": item.get("adaptive_score"),
-                                        "Regime suitability": item.get("regime_suitability"),
+                                        "Intraday score": item.get("base_score", signal.get("score")),
+
                                         "Direction": signal.get("direction", "—"),
                                     })
                                 st.subheader("Top intraday opportunities")
