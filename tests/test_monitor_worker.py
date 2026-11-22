@@ -183,3 +183,33 @@ def test_derivative_squareoff_never_closes_swing_positions(tmp_path, monkeypatch
     remaining = get_derivative_positions(db)
     assert len(remaining) == 1
     assert remaining[0]["holding_style"] == "SWING"
+
+
+
+def test_derivative_squareoff_buffer_is_validated(tmp_path):
+    import pytest
+
+    with pytest.raises(ValueError, match="1 to 30 minutes"):
+        run_monitoring_cycle(
+            db_path=tmp_path / "paper.db",
+            now=datetime(2026, 11, 16, 15, 26, tzinfo=IST),
+            derivative_squareoff_buffer_minutes=0,
+        )
+
+
+def test_market_calendar_exposes_timezone_aware_nfo_session_close():
+    import pandas as pd
+    from datetime import date, timezone
+    from data.market_calendar import MarketCalendarService
+
+    class FakeCalendar:
+        def schedule(self, *, start_date, end_date):
+            return pd.DataFrame({
+                "market_close": [pd.Timestamp("2026-11-16 10:00:00", tz="UTC")]
+            })
+
+    service = MarketCalendarService(lambda name: FakeCalendar())
+    close_at = service.session_close_at("NFO", date(2026, 11, 16))
+
+    assert close_at.tzinfo is not None
+    assert close_at.astimezone(timezone.utc).isoformat() == "2026-11-16T10:00:00+00:00"
