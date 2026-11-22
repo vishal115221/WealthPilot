@@ -27,8 +27,9 @@ class MarketAnalystResult:
 class MarketAnalyst:
     """Run deterministic analysis first; use Gemini vision only when requested."""
 
-    def __init__(self, vision_provider=None):
+    def __init__(self, vision_provider=None, capability_db_path=None):
         self.vision_provider = vision_provider
+        self.capability_db_path = capability_db_path
 
     def analyze(
         self,
@@ -55,7 +56,8 @@ class MarketAnalyst:
 
         visual_text = None
         if use_vision:
-            require_capability("ai.assistant")
+            capability_kwargs = {} if self.capability_db_path is None else {"db_path": self.capability_db_path}
+            require_capability("ai.assistant", **capability_kwargs)
         visual_status = "NOT_REQUESTED"
         if use_vision:
             if self.vision_provider is None:
