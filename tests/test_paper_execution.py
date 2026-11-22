@@ -3,7 +3,6 @@ import pytest
 
 import paper_trading.execution as execution_module
 from config.capabilities import set_capability_enabled, CapabilityDisabledError
-from config.capabilities import set_capability_enabled, CapabilityDisabledError
 
 from paper_trading.ledger import initialize_ledger, get_account
 from paper_trading.execution import (
