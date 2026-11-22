@@ -8,7 +8,9 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from paper_trading.ledger import DEFAULT_DB_PATH, _connect
-from paper_trading.derivative_ledger import (\n    _money_paise, get_derivative_kill_switch,\n)
+from paper_trading.derivative_ledger import (
+    _money_paise, get_derivative_kill_switch,
+)
 from paper_trading.instrument_models import PaperInstrument
 from config.capabilities import require_capabilities
 
