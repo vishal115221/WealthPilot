@@ -4,6 +4,9 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import pytest
 
+import data.zerodha_intraday as intraday_module
+from config.capabilities import set_capability_enabled, require_capabilities as real_require_capabilities, CapabilityDisabledError
+
 from data.zerodha_intraday import fetch_intraday_candles
 
 
@@ -92,3 +95,23 @@ def test_rejects_invalid_ohlc_from_provider():
     invalid[0]["high"] = 98
     with pytest.raises(ValueError, match="High"):
         fetch_intraday_candles(FakeKite(invalid), 408065)
+
+
+
+def test_disabled_india_market_blocks_direct_intraday_fetch(tmp_path, monkeypatch):
+    capability_db = tmp_path / "capabilities.db"
+    set_capability_enabled("market.india", False, db_path=capability_db)
+    client = FakeKite(sample_candles())
+    monkeypatch.setattr(
+        intraday_module, "require_capabilities",
+        lambda capability_ids, **kwargs: real_require_capabilities(
+            capability_ids, db_path=capability_db
+        ),
+    )
+
+    with pytest.raises(CapabilityDisabledError, match="disabled"):
+        fetch_intraday_candles(
+            client, 408065, capability_db_path=capability_db
+        )
+
+    assert client.request is None
