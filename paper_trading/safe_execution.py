@@ -219,6 +219,7 @@ def execute_approved_paper_order(
             connection=connection,
             stop_price=stop_price,
             strategy=strategy,
+            capability_db_path=capability_db_path,
         )
 
         execution_result["risk_check"] = risk_result
