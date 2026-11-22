@@ -296,7 +296,7 @@ def require_capability(capability_id, *, db_path=DEFAULT_DB_PATH, _stack=()):
         )
     if not capability["enabled"]:
         raise CapabilityDisabledError(
-            f"{capability['name']} is disabled in Settings."
+            f"{capability_id} ({capability['name']}) is disabled in Settings."
         )
     for dependency_id in _CAPABILITY_DEPENDENCIES.get(capability_id, ()):
         try:
