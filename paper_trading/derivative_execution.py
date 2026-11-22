@@ -156,6 +156,8 @@ def execute_derivative_paper_order(
             is_new_position = position is None
             if is_new_position and open_count >= safety["max_open_positions"]:
                 raise ValueError("Maximum concurrent derivative positions reached.")
+            if position is not None and position["holding_style"] != instrument.holding_style:
+                raise ValueError("Close the existing position before changing holding style.")
             if position is not None and position["strategy_version"] not in (None, strategy_version):
                 raise ValueError("Close the existing contract position before changing strategy version.")
             old_lots = int(position["lots"]) if position else 0
@@ -186,22 +188,23 @@ def execute_derivative_paper_order(
             new_qty = old_qty + quantity
             connection.execute("""
                 INSERT INTO paper_derivative_positions (
-                    contract_key, symbol, exchange, instrument_kind, strategy,
+                    contract_key, symbol, exchange, instrument_kind, strategy, holding_style,
                     underlying, expiry, strike, option_right, lot_size, lots,
                     quantity, average_price_paise, stop_price_paise,
                     margin_reserved_paise, strategy_version, execution_managed
-                ) VALUES (?, ?, 'NFO', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+                ) VALUES (?, ?, 'NFO', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
                 ON CONFLICT(contract_key) DO UPDATE SET
                     lots=excluded.lots, quantity=excluded.quantity,
                     average_price_paise=excluded.average_price_paise,
                     margin_reserved_paise=excluded.margin_reserved_paise,
                     strategy_version=excluded.strategy_version,
+                    holding_style=excluded.holding_style,
                     stop_price_paise=excluded.stop_price_paise,
                     execution_managed=1,
                     updated_at=CURRENT_TIMESTAMP
             """, (
                 instrument.contract_key, instrument.symbol, instrument.kind,
-                instrument.strategy, str(instrument.underlying).upper(),
+                instrument.strategy, instrument.holding_style, str(instrument.underlying).upper(),
                 instrument.expiry.isoformat(),
                 str(instrument.strike) if instrument.strike is not None else None,
                 instrument.option_right, instrument.lot_size, new_lots, new_qty,
