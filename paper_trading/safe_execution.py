@@ -6,6 +6,8 @@ This module never places real broker orders.
 """
 
 from decimal import Decimal
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 from paper_trading.ledger import (
     DEFAULT_DB_PATH,
@@ -326,6 +328,30 @@ def execute_approved_proposal_paper_order(
         raise ValueError("Proposal is not marked research-only; execution blocked.")
 
     strategy = horizon
+
+    # Prevent old scanner setups from being executed merely because the price
+    # happens to remain near the old reference. Intraday proposals expire after
+    # 20 minutes; daily swing research expires after 5 calendar days.
+    try:
+        proposal_as_of = datetime.fromisoformat(str(proposal["data_as_of"]))
+    except (KeyError, TypeError, ValueError):
+        raise ValueError("Proposal data timestamp is invalid; execution blocked.") from None
+    if proposal_as_of.tzinfo is None:
+        if horizon == "INTRADAY":
+            raise ValueError("Intraday proposal timestamp must include a timezone.")
+        proposal_as_of = proposal_as_of.replace(tzinfo=ZoneInfo("Asia/Kolkata"))
+    current_time = now or datetime.now(ZoneInfo("Asia/Kolkata"))
+    if not isinstance(current_time, datetime) or current_time.tzinfo is None:
+        raise ValueError("Execution time must include a timezone.")
+    proposal_age_seconds = (
+        current_time.astimezone(timezone.utc)
+        - proposal_as_of.astimezone(timezone.utc)
+    ).total_seconds()
+    maximum_age_seconds = 20 * 60 if horizon == "INTRADAY" else 5 * 24 * 60 * 60
+    if proposal_age_seconds < -300 or proposal_age_seconds > maximum_age_seconds:
+        raise RuntimeError(
+            f"{horizon} proposal data is stale or future-dated; create a fresh proposal."
+        )
 
     # If the ledger committed but the approval DB update was interrupted,
     # recover the exact prior order without requiring a second quote/risk pass
