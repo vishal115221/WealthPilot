@@ -4,6 +4,9 @@ These functions normalize research output only. They do not size positions,
 approve trades, or interact with a broker.
 """
 
+from types import MappingProxyType
+
+from config.capabilities import require_capability
 from scanner.strategy_contract import StrategySignal
 
 
@@ -162,3 +165,84 @@ def swing_result_to_signal(scan_result: dict, trade_setup: dict) -> StrategySign
         risk_flags=tuple(risk_flags),
         **prices,
     )
+
+
+# One explicit dispatch table keeps scanner-specific output formats behind a
+# single normalized interface. New strategies must be deliberately registered;
+# proposals and AI-generated metadata are never imported as executable code.
+STRATEGY_ADAPTERS = MappingProxyType({
+    "INTRADAY": {
+        "capability_id": "strategy.intraday",
+        "timeframe": "5m / 15m / 1d",
+        "universe": "NSE_EQUITY",
+        "adapter": intraday_result_to_signal,
+    },
+    "SWING": {
+        "capability_id": "strategy.swing",
+        "timeframe": "1d",
+        "universe": "NSE_EQUITY",
+        "adapter": swing_result_to_signal,
+    },
+})
+
+
+def list_strategy_adapters(*, db_path=None) -> list[dict]:
+    """Return registered deterministic adapters and their effective availability."""
+    from config.capabilities import CapabilityError, get_capability
+
+    result = []
+    for name, spec in STRATEGY_ADAPTERS.items():
+        capability = get_capability(spec["capability_id"], db_path=db_path) if db_path else get_capability(spec["capability_id"])
+        try:
+            if db_path:
+                require_capability(spec["capability_id"], db_path=db_path)
+            else:
+                require_capability(spec["capability_id"])
+            available, blocked_reason = True, None
+        except CapabilityError as exc:
+            available, blocked_reason = False, str(exc)
+        result.append({
+            "name": name,
+            "capability_id": spec["capability_id"],
+            "timeframe": spec["timeframe"],
+            "universe": spec["universe"],
+            "readiness": capability["readiness"],
+            "enabled": capability["enabled"],
+            "available": available,
+            "blocked_reason": blocked_reason,
+            "research_only": True,
+        })
+    return result
+
+
+def adapt_scan_result(
+    strategy: str,
+    scan_result: dict,
+    trade_setup: dict,
+    *,
+    db_path=None,
+) -> StrategySignal:
+    """Normalize one registered scanner result after enforcing its capability.
+
+    This is the shared entry point for downstream research and paper-preview
+    workflows. It only creates a research signal; risk review and explicit
+    paper-trade approval remain separate mandatory steps.
+    """
+    if not isinstance(strategy, str):
+        raise TypeError("strategy must be a string.")
+    key = strategy.strip().upper()
+    spec = STRATEGY_ADAPTERS.get(key)
+    if spec is None:
+        raise ValueError(f"Unsupported strategy adapter: {strategy}")
+
+    if db_path is None:
+        require_capability(spec["capability_id"])
+    else:
+        require_capability(spec["capability_id"], db_path=db_path)
+
+    signal = spec["adapter"](scan_result, trade_setup)
+    if signal.strategy != key:
+        raise ValueError("Strategy adapter returned a mismatched strategy signal.")
+    if signal.research_only is not True:
+        raise ValueError("Strategy adapters must return research-only signals.")
+    return signal
