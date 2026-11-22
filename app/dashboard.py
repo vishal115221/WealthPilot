@@ -3404,6 +3404,8 @@ def render_fno_scanner():
             "Underlying stop": item["underlying_stop"], "Underlying target": item["underlying_target"],
             "Future contract": (future.provider_symbol or future.symbol) if future else "Unavailable",
             "Future expiry": future.expiry.isoformat() if future and future.expiry else "—",
+            "Future entry": item.get("future_entry"), "Future stop": item.get("future_stop_loss"),
+            "Future target": item.get("future_target"), "Future quote": item.get("future_quote_status", "Not checked"),
             "Lot size": future.lot_size if future else None, "Reason": item["reason"], "Status": item["status"],
         })
         if item["status"] == "RESEARCH_CANDIDATE":
