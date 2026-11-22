@@ -12,6 +12,7 @@ from contextlib import nullcontext
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from paper_trading.ledger import DEFAULT_DB_PATH, _connect, _to_paise
+from config.capabilities import require_capability
 
 
 def _decimal(value, field_name):
@@ -75,6 +76,7 @@ def _execute_paper_order(
     connection=None,
     stop_price=None,
     strategy="UNATTRIBUTED",
+    capability_db_path=None,
 ):
     """Internal ledger primitive; application code must use safe execution.
 
@@ -98,9 +100,17 @@ def _execute_paper_order(
         fee_rate,
     )
 
+    capability_kwargs = {} if capability_db_path is None else {"db_path": capability_db_path}
+    require_capability("trading.paper", **capability_kwargs)
+    require_capability("segment.nse_cash", **capability_kwargs)
+
     strategy = str(strategy).strip().upper()
     if strategy not in {"INTRADAY", "SWING", "UNATTRIBUTED"}:
         raise ValueError("Strategy must be INTRADAY, SWING or UNATTRIBUTED.")
+    if strategy == "INTRADAY":
+        require_capability("strategy.intraday", **capability_kwargs)
+    elif strategy == "SWING":
+        require_capability("strategy.swing", **capability_kwargs)
 
     stop_price_paise = None
     if stop_price is not None:
