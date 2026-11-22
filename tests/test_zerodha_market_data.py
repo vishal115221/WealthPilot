@@ -184,3 +184,21 @@ def test_direct_nfo_history_requires_explicit_unready_segment(tmp_path):
 
     assert kite.instrument_calls == 0
     assert kite.historical_calls == []
+
+
+
+@pytest.mark.parametrize("method_name", ["get_quote", "get_ltp"])
+def test_direct_zerodha_quote_methods_respect_disabled_market(
+    tmp_path, method_name
+):
+    capability_db = tmp_path / "capabilities.db"
+    set_capability_enabled("market.india", False, db_path=capability_db)
+    kite = FakeKite()
+    provider = ZerodhaMarketDataProvider(kite)
+
+    with pytest.raises(CapabilityDisabledError, match="disabled"):
+        getattr(provider, method_name)(
+            ["RELIANCE"], capability_db_path=capability_db
+        )
+
+    assert kite.instrument_calls == 0
