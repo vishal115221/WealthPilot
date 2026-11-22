@@ -152,28 +152,25 @@ def test_registry_rejects_database_from_newer_schema(tmp_path):
 
 
 
-def test_opportunity_reports_depend_on_intraday_strategy(tmp_path):
+def test_opportunity_reports_are_independent_of_intraday_strategy(tmp_path):
     db = tmp_path / "capabilities.db"
     set_capability_enabled("strategy.intraday", False, db_path=db)
     rows = {item["id"]: item for item in list_capabilities(db)}
 
-    assert rows["ai.opportunity_reports"]["effective_enabled"] is False
-    assert "Intraday scanner" in rows["ai.opportunity_reports"]["effective_blocked_reason"]
-    with pytest.raises(CapabilityDisabledError, match="strategy.intraday"):
-        require_capability("ai.opportunity_reports", db_path=db)
+    assert rows["ai.opportunity_reports"]["effective_enabled"] is True
+    require_capability("ai.opportunity_reports", db_path=db)
 
 
 
-def test_transitive_dependency_blocks_opportunity_reports_when_market_is_disabled(tmp_path):
+def test_opportunity_reports_capability_is_independent_of_market_toggle(tmp_path):
     db = tmp_path / "capabilities.db"
     set_capability_enabled("market.india", False, db_path=db)
 
     rows = {item["id"]: item for item in list_capabilities(db)}
-    assert rows["ai.opportunity_reports"]["effective_enabled"] is False
-    assert "India market" in rows["ai.opportunity_reports"]["effective_blocked_reason"]
-
+    assert rows["ai.opportunity_reports"]["effective_enabled"] is True
+    require_capability("ai.opportunity_reports", db_path=db)
     with pytest.raises(CapabilityDisabledError, match="market.india"):
-        require_capability("ai.opportunity_reports", db_path=db)
+        require_capability("strategy.swing", db_path=db)
 
 
 def test_dependency_cycle_fails_closed(tmp_path, monkeypatch):
