@@ -51,6 +51,7 @@ def walk_forward_validate(
 ) -> dict:
     """Select score threshold in rolling training windows and test out of sample."""
     require_capability("research.backtesting")
+    require_capability("strategy.swing")
     frame = _validate_prices(prices, "prices")
     if not isinstance(horizon, int) or horizon <= 0:
         raise ValueError("horizon must be a positive integer.")
