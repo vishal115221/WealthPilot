@@ -75,9 +75,10 @@ def test_strategy_fingerprint_is_bound_to_version():
 def test_walk_forward_evidence_is_not_mislabelled_as_untouched_holdout():
     prices = _prices()
     version = _proposal_version()
+    walk_forward_result = _walk_forward()
     evidence = build_walk_forward_evidence(
         prices=prices,
-        walk_forward_result=_walk_forward(),
+        walk_forward_result=walk_forward_result,
         strategy_version_id=version,
         strategy_callable=walk_forward_validate,
         review_attestations={
@@ -94,7 +95,7 @@ def test_walk_forward_evidence_is_not_mislabelled_as_untouched_holdout():
     assert evidence["dataset_fingerprint"] == fingerprint_price_history(prices)
     assert evidence["strategy_version_id"] == version
     assert evidence["holdout_frozen_before_evaluation"] is True
-    assert evidence["trade_count"] == evidence["trade_count"]
+    assert evidence["trade_count"] == walk_forward_result["out_of_sample_summary"]["trades"]
     assert "not an untouched prospective holdout" in evidence["interpretation"]
 
 
