@@ -1,6 +1,11 @@
 import pytest
 
-from scanner.signal_adapters import intraday_result_to_signal
+from config.capabilities import set_capability_enabled, CapabilityDisabledError
+from scanner.signal_adapters import (
+    intraday_result_to_signal,
+    adapt_scan_result,
+    list_strategy_adapters,
+)
 
 
 def scan_result(**overrides):
@@ -100,3 +105,52 @@ def test_marks_resistance_as_risk_flag():
 def test_rejects_non_dictionary_inputs():
     with pytest.raises(TypeError):
         intraday_result_to_signal([], trade_setup())
+
+
+
+def test_unified_dispatcher_returns_registered_research_signal(tmp_path):
+    signal = adapt_scan_result(
+        "intraday", scan_result(), trade_setup(),
+        db_path=tmp_path / "capabilities.db",
+    )
+    assert signal.strategy == "INTRADAY"
+    assert signal.research_only is True
+
+
+def test_unified_dispatcher_rejects_disabled_strategy(tmp_path):
+    db = tmp_path / "capabilities.db"
+    set_capability_enabled("strategy.intraday", False, db_path=db)
+
+    with pytest.raises(CapabilityDisabledError, match="Intraday scanner"):
+        adapt_scan_result(
+            "INTRADAY", scan_result(), trade_setup(), db_path=db
+        )
+
+
+def test_unified_dispatcher_rejects_disabled_market_dependency(tmp_path):
+    db = tmp_path / "capabilities.db"
+    set_capability_enabled("market.india", False, db_path=db)
+
+    with pytest.raises(CapabilityDisabledError, match="market.india"):
+        adapt_scan_result(
+            "INTRADAY", scan_result(), trade_setup(), db_path=db
+        )
+
+
+def test_unified_dispatcher_rejects_unregistered_strategy(tmp_path):
+    with pytest.raises(ValueError, match="Unsupported strategy adapter"):
+        adapt_scan_result(
+            "AI_GENERATED", scan_result(), trade_setup(),
+            db_path=tmp_path / "capabilities.db",
+        )
+
+
+def test_strategy_catalogue_reports_effective_availability(tmp_path):
+    db = tmp_path / "capabilities.db"
+    set_capability_enabled("strategy.swing", False, db_path=db)
+    rows = {item["name"]: item for item in list_strategy_adapters(db_path=db)}
+
+    assert rows["INTRADAY"]["available"] is True
+    assert rows["SWING"]["available"] is False
+    assert rows["SWING"]["research_only"] is True
+    assert "disabled" in rows["SWING"]["blocked_reason"]
