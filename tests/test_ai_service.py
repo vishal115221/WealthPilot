@@ -207,3 +207,25 @@ def test_disabled_opportunity_reports_blocks_report_task(tmp_path):
 
     assert provider.calls == []
     assert budget.snapshot()["reserved_inr"] == 0
+
+
+
+def test_disabled_intraday_blocks_market_wide_ai_opportunity_report(tmp_path):
+    capability_db = tmp_path / "capabilities.db"
+    set_capability_enabled("strategy.intraday", False, db_path=capability_db)
+    budget = make_budget(tmp_path)
+    provider = FakeProvider()
+    service = AIResearchService(
+        budget, provider=provider, enabled=True,
+        capability_db_path=capability_db,
+    )
+
+    with pytest.raises(CapabilityDisabledError, match="strategy.intraday"):
+        service.analyze(
+            "COMPARE_RESEARCH_CANDIDATES", [], 5,
+            market_context={"market_wide_candidates": [{"symbol": "INFY"}]},
+        )
+
+    assert provider.calls == []
+    assert budget.snapshot()["reserved_inr"] == 0
+    assert budget.snapshot()["spent_inr"] == 0
