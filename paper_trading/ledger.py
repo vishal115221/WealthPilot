@@ -175,6 +175,17 @@ def initialize_ledger(
                 ADD COLUMN strategy TEXT NOT NULL DEFAULT 'UNATTRIBUTED'
             """)
 
+        # A unique proposal key links an approved proposal to exactly one
+        # simulated paper order. This table is additive and does not alter history.
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS paper_proposal_executions (
+                proposal_id TEXT PRIMARY KEY,
+                order_id INTEGER UNIQUE,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (order_id) REFERENCES paper_orders(id)
+            )
+        """)
+
         connection.execute("""
             CREATE TABLE IF NOT EXISTS paper_safety_controls (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
