@@ -20,6 +20,8 @@ def run_backtest(
     fee_rate: float = 0.001,
 ) -> dict:
     """Run a long-only, all-in/all-out swing research backtest."""
+    require_capability("research.backtesting")
+    require_capability("strategy.swing")
     require_capability("strategy.swing")
 
     if initial_capital <= 0:
