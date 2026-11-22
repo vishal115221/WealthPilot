@@ -127,6 +127,9 @@ def execute_derivative_paper_order(
         new_cash = cash
         new_reserved = reserved
 
+        if position is not None and not int(position["execution_managed"]):
+            raise ValueError("Snapshot-only derivative positions cannot be traded; open through paper execution.")
+
         if side == "BUY":
             if position is not None and position["strategy_version"] not in (None, strategy_version):
                 raise ValueError("Close the existing contract position before changing strategy version.")
@@ -156,13 +159,14 @@ def execute_derivative_paper_order(
                     contract_key, symbol, exchange, instrument_kind, strategy,
                     underlying, expiry, strike, option_right, lot_size, lots,
                     quantity, average_price_paise, stop_price_paise,
-                    margin_reserved_paise, strategy_version
-                ) VALUES (?, ?, 'NFO', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+                    margin_reserved_paise, strategy_version, execution_managed
+                ) VALUES (?, ?, 'NFO', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, 1)
                 ON CONFLICT(contract_key) DO UPDATE SET
                     lots=excluded.lots, quantity=excluded.quantity,
                     average_price_paise=excluded.average_price_paise,
                     margin_reserved_paise=excluded.margin_reserved_paise,
                     strategy_version=excluded.strategy_version,
+                    execution_managed=1,
                     updated_at=CURRENT_TIMESTAMP
             """, (
                 instrument.contract_key, instrument.symbol, instrument.kind,
