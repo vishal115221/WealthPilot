@@ -12,6 +12,7 @@ from scanner.strategy_research_engine import (
 )
 
 REGISTRY_PATH = Path(__file__).resolve().parents[1] / "data" / "strategy_research.jsonl"
+APPROVAL_DB_PATH = Path(__file__).resolve().parents[1] / "data" / "trade_approval.db"
 
 
 def render_strategy_lab() -> None:
@@ -28,7 +29,6 @@ def render_strategy_lab() -> None:
 
     records = load_registry(REGISTRY_PATH)
     st.subheader("Research proposal catalogue")
-    seed_versions = {proposal.to_record()["version_id"] for proposal in SEED_PROPOSALS}
     registered_versions = {item["version_id"] for item in records}
     pending_seeds = [
         proposal for proposal in SEED_PROPOSALS
@@ -128,7 +128,95 @@ def render_strategy_lab() -> None:
                     st.error(str(exc))
 
     st.divider()
-    st.subheader("Registered execution strategies")
+    st.subheader("Trade proposals — approval inbox")
+    st.caption(
+        "AI/scanner proposals require your decision. Approving records consent only; "
+        "it does not place an order. Any future paper execution must repeat fresh risk checks."
+    )
+    from trading_modes.trade_approval import (
+        decide_trade_proposal,
+        list_trade_proposals,
+    )
+    try:
+        pending = list_trade_proposals(state="PENDING", db_path=APPROVAL_DB_PATH)
+        if not pending:
+            st.info("No trade proposals are waiting for approval.")
+        for item in pending:
+            proposal = item["proposal"]
+            with st.container(border=True):
+                st.markdown(
+                    f"**{proposal['symbol']} · {proposal['strategy_id']} · "
+                    f"Score {proposal['score']}/100**"
+                )
+                left, right = st.columns(2)
+                left.metric("Entry reference", f"₹{proposal['entry']:,.2f}")
+                right.metric("Stop-loss reference", f"₹{proposal['stop_loss']:,.2f}")
+                left.metric("Target reference", f"₹{proposal['target']:,.2f}")
+                right.metric("Estimated max loss", f"₹{proposal['max_loss_inr']:,.2f}")
+                st.write("**Rationale**")
+                for reason in proposal.get("rationale", []):
+                    st.write(f"• {reason}")
+                if proposal.get("risk_flags"):
+                    st.warning("Risk flags: " + ", ".join(proposal["risk_flags"]))
+                st.caption(
+                    f"Data: {proposal['data_source']} · As of: {proposal['data_as_of']} · "
+                    f"Instrument: {proposal['instrument_type']}"
+                )
+                reviewer = st.text_input(
+                    "Your reviewer ID",
+                    key=f"wp_proposal_reviewer_{item['proposal_id']}",
+                )
+                reason = st.text_input(
+                    "Decision note (optional)",
+                    key=f"wp_proposal_reason_{item['proposal_id']}",
+                )
+                approve_col, reject_col = st.columns(2)
+                with approve_col:
+                    if st.button(
+                        "Approve proposal",
+                        type="primary",
+                        key=f"wp_proposal_approve_{item['proposal_id']}",
+                        disabled=not reviewer.strip(),
+                    ):
+                        decide_trade_proposal(
+                            item["proposal_id"], "APPROVE",
+                            decided_by=reviewer, reason=reason,
+                            db_path=APPROVAL_DB_PATH,
+                        )
+                        st.success("Approval recorded. No order was placed.")
+                        st.rerun()
+                with reject_col:
+                    if st.button(
+                        "Reject proposal",
+                        key=f"wp_proposal_reject_{item['proposal_id']}",
+                        disabled=not reviewer.strip(),
+                    ):
+                        decide_trade_proposal(
+                            item["proposal_id"], "REJECT",
+                            decided_by=reviewer, reason=reason,
+                            db_path=APPROVAL_DB_PATH,
+                        )
+                        st.info("Proposal rejected. No order was placed.")
+                        st.rerun()
+        with st.expander("Recently decided proposals"):
+            history = list_trade_proposals(state=None, limit=100, db_path=APPROVAL_DB_PATH)
+            decided = [item for item in history if item["state"] != "PENDING"]
+            if decided:
+                st.dataframe(pd.DataFrame([{
+                    "Symbol": item["proposal"]["symbol"],
+                    "Strategy": item["proposal"]["strategy_id"],
+                    "Decision": item["state"],
+                    "Decided by": item["decided_by"] or "—",
+                    "Decision note": item["decision_reason"] or "—",
+                    "Updated": item["updated_at"],
+                } for item in decided]), use_container_width=True, hide_index=True)
+            else:
+                st.caption("No decisions recorded yet.")
+    except Exception as exc:
+        st.error(f"Approval inbox could not be loaded: {exc}")
+
+    st.divider()
+    st.subheader("Registered strategy adapters")
     from scanner.signal_adapters import list_strategy_adapters
 
     adapters = list_strategy_adapters()
@@ -144,12 +232,12 @@ def render_strategy_lab() -> None:
             "Research only": "Yes",
         } for item in adapters]), use_container_width=True, hide_index=True)
     st.info(
-        "Only NSE cash Intraday and Swing are registered execution-facing research adapters. "
-        "Proposal records above are descriptive metadata and are never loaded as executable code. "
-        "Futures, options, BSE, MCX and US strategies remain unavailable until their data, "
-        "research, simulator and risk requirements are validated."
+        "Only NSE cash Intraday and Swing are currently registered scanner adapters. "
+        "Futures and options proposals require dedicated contract/chain data, strategy "
+        "simulation, margin/payoff modelling and instrument-specific risk controls. "
+        "Live trading remains disabled."
     )
     st.caption(
         "Change strategy availability in Settings. Disabling a strategy blocks its scanner "
-        "and research dispatch without disabling the other strategy. Live trading remains disabled."
+        "and research dispatch without disabling the other strategy."
     )
