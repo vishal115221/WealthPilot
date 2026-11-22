@@ -80,3 +80,23 @@ def test_stale_mark_is_rejected_and_existing_mark_is_preserved(tmp_path):
             now=NOW, db_path=db,
         )
     assert get_derivative_performance(db_path=db)["open_unrealized_pnl"] == 325
+
+
+
+def test_closed_option_fill_is_attributed_to_strategy_version(tmp_path):
+    db = tmp_path / "derivative.db"
+    initialize_derivative_ledger(500000, db)
+    execute_derivative_paper_order(
+        option(), side="BUY", lots=1, quote=quote(), now=NOW,
+        fee_rate=0, db_path=db, strategy_version="opt-v1",
+    )
+    execute_derivative_paper_order(
+        option(), side="SELL", lots=1,
+        quote={"bid": "110.00", "ask": "110.05", "timestamp": NOW.isoformat()},
+        now=NOW, fee_rate=0, db_path=db, strategy_version="opt-v1",
+    )
+    report = get_derivative_performance(db_path=db)
+    version = report["strategies"]["OPTIONS"]["opt-v1"]
+    assert version["closed_fills"] == 1
+    assert version["wins"] == 1
+    assert version["realized_pnl"] == 650
