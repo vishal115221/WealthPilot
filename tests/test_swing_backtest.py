@@ -1,6 +1,8 @@
 import pandas as pd
 import pytest
 
+from config.capabilities import set_capability_enabled, CapabilityDisabledError
+
 from scanner.swing_backtest import evaluate_swing_strategy_history
 
 
@@ -62,3 +64,14 @@ def test_swing_backtest_rejects_invalid_parameters(kwargs, message):
 def test_swing_backtest_rejects_missing_ohlc_columns():
     with pytest.raises(ValueError, match="missing columns"):
         evaluate_swing_strategy_history(_prices().drop(columns=["High"]))
+
+
+
+def test_backtesting_toggle_blocks_swing_backtest(tmp_path):
+    capability_db = tmp_path / "capabilities.db"
+    set_capability_enabled("research.backtesting", False, db_path=capability_db)
+
+    with pytest.raises(CapabilityDisabledError, match="disabled"):
+        evaluate_swing_strategy_history(
+            _prices(), holding_sessions=10,
+        )
