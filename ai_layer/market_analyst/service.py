@@ -8,6 +8,7 @@ import pandas as pd
 
 from ai_layer.market_analyst.candle_analyzer import analyze_ohlcv
 from ai_layer.market_analyst.chart_generator import generate_candlestick_chart
+from config.capabilities import require_capability
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,8 @@ class MarketAnalyst:
         )
 
         visual_text = None
+        if use_vision:
+            require_capability("ai.assistant")
         visual_status = "NOT_REQUESTED"
         if use_vision:
             if self.vision_provider is None:
