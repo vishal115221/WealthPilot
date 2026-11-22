@@ -23,6 +23,7 @@ def build_paper_trade_preview(
     round_trip_cost_bps=20.0,
     fee_rate=0.001,
     now=None,
+    strategy="SWING",
     capability_db_path=None,
 ):
     """Calculate a candidate quantity and run central risk checks; never places orders."""
@@ -45,6 +46,7 @@ def build_paper_trade_preview(
         "reason": None,
         "research_only": True,
         "trading_mode": "PAPER",
+        "strategy": str(strategy or "").strip().upper(),
     }
 
     def block(reason):
@@ -52,9 +54,16 @@ def build_paper_trade_preview(
         return result
 
     capability_kwargs = {} if capability_db_path is None else {"db_path": capability_db_path}
+    selected_strategy = str(strategy or "").strip().upper()
+    if selected_strategy not in {"INTRADAY", "SWING"}:
+        return block("Strategy must be INTRADAY or SWING.")
+    strategy_capability = (
+        "strategy.intraday" if selected_strategy == "INTRADAY"
+        else "strategy.swing"
+    )
     try:
         require_capabilities(
-            ("trading.paper", "segment.nse_cash", "strategy.swing"),
+            ("trading.paper", "segment.nse_cash", strategy_capability),
             **capability_kwargs,
         )
     except CapabilityError as exc:
