@@ -3352,15 +3352,28 @@ def render_settings():
                             or f'Readiness: {capability["readiness"]}'
                         ),
                     )
-                    if capability["ready"]:
+                    if capability["effective_enabled"]:
                         right.caption(
-                            f'Ready: {capability["readiness"]} · '
-                            + ("Enabled" if capability["enabled"] else "Disabled")
+                            f'Ready: {capability["readiness"]} · Active'
                         )
-                    else:
+                    elif capability["enabled"] and capability["effective_blocked_reason"]:
+                        right.warning(
+                            "Preference enabled but currently blocked · "
+                            + capability["effective_blocked_reason"]
+                        )
+                    elif not capability["ready"]:
                         right.warning(
                             f'Unavailable · {capability["blocked_reason"]}'
                         )
+                    else:
+                        right.caption(
+                            f'Ready: {capability["readiness"]} · Disabled by user'
+                        )
+                    if capability["dependencies"]:
+                        dependency_names = ", ".join(
+                            item["name"] for item in capability["dependencies"]
+                        )
+                        right.caption(f"Depends on: {dependency_names}")
         save_capabilities = st.form_submit_button(
             "Save capability settings", type="primary"
         )
