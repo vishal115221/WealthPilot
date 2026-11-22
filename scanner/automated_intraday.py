@@ -8,6 +8,7 @@ from __future__ import annotations
 import pandas as pd
 
 from data.providers.zerodha_provider import ZerodhaMarketDataProvider
+from config.capabilities import require_capability
 from scanner.multi_timeframe import (
     build_multi_timeframe_summary,
     classify_daily_trend,
@@ -95,6 +96,7 @@ def scan_intraday_symbol(
     intraday_fetcher=None,
 ) -> dict:
     """Scan one NSE equity; injected fetchers make the logic testable."""
+    require_capability("strategy.intraday")
     yahoo_symbol = normalize_nse_symbol(symbol)
     provider = None
     if daily_fetcher is None or intraday_fetcher is None:
