@@ -24,12 +24,11 @@ def evaluate_swing_strategy_history(
 ) -> dict:
     """Backtest the current swing eligibility rules and ATR-based exits.
 
-    require_capability("research.backtesting")
-    require_capability("strategy.swing")
     Target 1 is recorded as an interim milestone; Target 2 is the final profit
     exit. If neither stop nor Target 2 is reached, exit at the holding-period
     close. This is a research simulation, not a position-sized portfolio.
     """
+    require_capability("research.backtesting")
     require_capability("strategy.swing")
     if not isinstance(prices, pd.DataFrame):
         raise TypeError("prices must be a pandas DataFrame.")
