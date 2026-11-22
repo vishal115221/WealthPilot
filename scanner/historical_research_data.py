@@ -7,6 +7,8 @@ import math
 import pandas as pd
 
 from data.providers.base import validate_candles
+from data.providers.zerodha_provider import ZerodhaMarketDataProvider
+from config.capabilities import require_capabilities
 
 
 def load_historical_research_dataset(
@@ -18,12 +20,21 @@ def load_historical_research_dataset(
     interval: str = "1d",
     minimum_candles: int = 252,
     allow_partial_universe: bool = False,
+    capability_db_path=None,
 ) -> dict:
     """Fetch and validate real provider candles for a reproducible research run.
 
     This function performs data retrieval only. It does not run a strategy,
     place orders, or imply that provider data is exchange-authoritative.
     """
+    capability_kwargs = {} if capability_db_path is None else {"db_path": capability_db_path}
+    require_capabilities(
+        (
+            "market.india", "exchange.nse", "segment.nse_cash",
+            "research.backtesting", "strategy.swing",
+        ),
+        **capability_kwargs,
+    )
     if not hasattr(provider, "get_historical_candles"):
         raise TypeError("provider must implement get_historical_candles.")
     if not isinstance(symbols, (list, tuple)) or not symbols:
@@ -53,8 +64,11 @@ def load_historical_research_dataset(
     requested = cleaned + ([benchmark_symbol] if benchmark_symbol not in cleaned else [])
     for symbol in requested:
         try:
+            provider_kwargs = {}
+            if isinstance(provider, ZerodhaMarketDataProvider) and capability_db_path is not None:
+                provider_kwargs["capability_db_path"] = capability_db_path
             raw = provider.get_historical_candles(
-                symbol, period=period, interval=interval
+                symbol, period=period, interval=interval, **provider_kwargs
             )
             frame = validate_candles(raw)
             if len(frame) < minimum_candles:
