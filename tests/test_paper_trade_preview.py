@@ -133,3 +133,17 @@ def test_preview_rejects_unknown_strategy():
     result = preview(strategy="OPTIONS")
     assert result["preview_status"] == "BLOCKED"
     assert "INTRADAY or SWING" in result["reason"]
+
+
+
+@pytest.mark.parametrize("capability_id", ["trading.paper", "segment.nse_cash"])
+def test_preview_blocks_when_paper_or_cash_segment_is_disabled(
+    tmp_path, capability_id
+):
+    capability_db = tmp_path / "capabilities.db"
+    set_capability_enabled(capability_id, False, db_path=capability_db)
+
+    result = preview(strategy="INTRADAY", capability_db_path=capability_db)
+
+    assert result["preview_status"] == "BLOCKED"
+    assert "disabled" in result["reason"].lower()
