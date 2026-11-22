@@ -2,12 +2,22 @@ from datetime import date, datetime, timezone, timedelta
 
 import pytest
 
+from config.capabilities import CapabilityNotReadyError, require_capabilities as real_require_capabilities
 from paper_trading.derivative_execution import execute_derivative_paper_order
 from paper_trading.derivative_ledger import get_derivative_account, initialize_derivative_ledger, get_derivative_positions
 from paper_trading.instrument_models import PaperInstrument
 
 
 NOW = datetime(2026, 11, 23, 10, 0, tzinfo=timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def allow_engine_unit_tests(monkeypatch):
+    # Isolate accounting tests from the intentionally PLANNED F&O capabilities.
+    monkeypatch.setattr(
+        "paper_trading.derivative_execution.require_capabilities",
+        lambda *args, **kwargs: None,
+    )
 
 
 def future():
@@ -167,3 +177,31 @@ def test_orders_and_trades_are_audited(tmp_path):
         orders = connection.execute("SELECT COUNT(*) FROM paper_derivative_orders").fetchone()[0]
         trades = connection.execute("SELECT COUNT(*) FROM paper_derivative_trades").fetchone()[0]
     assert orders == trades == 1
+
+
+
+def test_real_fno_capability_gate_blocks_execution_before_any_fill(tmp_path, monkeypatch):
+    from paper_trading import derivative_execution
+    db = setup_db(tmp_path)
+    monkeypatch.setattr(
+        derivative_execution, "require_capabilities", real_require_capabilities
+    )
+    with pytest.raises(CapabilityNotReadyError, match="PAPER_READY"):
+        execute_derivative_paper_order(
+            option(), side="BUY", lots=1, quote=quote(), now=NOW,
+            db_path=db, capability_db_path=tmp_path / "capabilities.db",
+        )
+    assert get_derivative_account(db)["available_cash"] == 500000
+    assert get_derivative_positions(db) == []
+
+
+def test_futures_entry_fee_is_debited_in_addition_to_reserved_margin(tmp_path):
+    db = setup_db(tmp_path)
+    execute_derivative_paper_order(
+        future(), side="BUY", lots=1,
+        quote=quote("24999.95", "25000.00"), now=NOW,
+        futures_margin_per_lot=50000, fee_rate=0.001, db_path=db,
+    )
+    account = get_derivative_account(db)
+    assert account["reserved_margin"] == 50000
+    assert account["available_cash"] == 449983.75
