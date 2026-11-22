@@ -81,3 +81,121 @@ def test_full_scan_attempts_each_symbol_and_evaluates_all_registered_strategies(
     assert result["strategy_preferences_ignored"] is True
     assert result["research_only"] is True
     assert result["execution_performed"] is False
+
+
+def test_intraday_scan_fetches_and_evaluates_intraday_only(monkeypatch):
+    monkeypatch.setattr(
+        "config.capabilities.require_capability", lambda *args, **kwargs: None
+    )
+    monkeypatch.setattr(full_scan, "add_intraday_strategy_features", lambda frame: frame)
+    observed = {}
+
+    def scan(frames, **kwargs):
+        observed["horizon"] = kwargs["horizon"]
+        observed["strategy_ids"] = [
+            item["strategy_id"] for item in full_scan.list_strategies(kwargs["horizon"])
+        ]
+        return {"strategies_evaluated": len(frames) * len(observed["strategy_ids"]),
+                "candidates": [], "errors": []}
+
+    monkeypatch.setattr(full_scan, "scan_candle_batch", scan)
+    calls = []
+
+    def fetch(symbol, period, interval):
+        calls.append((period, interval))
+        assert (period, interval) == ("5d", "5m")
+        return _intraday_frame()
+
+    result = full_scan.run_full_nse_horizon_scan(
+        [_instrument("RELIANCE"), _instrument("TCS")],
+        horizon="INTRADAY", candle_fetcher=fetch,
+        benchmark_frame=_daily_frame(),
+    )
+
+    assert result["horizon"] == "INTRADAY"
+    assert result["strategies_available"] == observed["strategy_ids"]
+    assert len(result["strategies_available"]) == 4
+    assert all(item.startswith("intraday.") for item in result["strategies_available"])
+    assert observed["horizon"] == "INTRADAY"
+    assert calls == [("5d", "5m"), ("5d", "5m")]
+    assert result["strategies_evaluated"] == 8
+    assert result["market_regime"] is None
+
+
+def test_swing_scan_fetches_and_evaluates_swing_only(monkeypatch):
+    monkeypatch.setattr(
+        "config.capabilities.require_capability", lambda *args, **kwargs: None
+    )
+    monkeypatch.setattr(full_scan, "classify_market_regime", lambda frame: {
+        "regime": "TRENDING_BULLISH", "confidence": 0.8, "research_only": True,
+    })
+    monkeypatch.setattr(full_scan, "rank_adaptive_candidates", lambda candidates, regime, strategy_performance=None: candidates)
+    observed = {}
+
+    def scan(frames, **kwargs):
+        observed["horizon"] = kwargs["horizon"]
+        observed["strategy_ids"] = [
+            item["strategy_id"] for item in full_scan.list_strategies(kwargs["horizon"])
+        ]
+        return {"strategies_evaluated": len(frames) * len(observed["strategy_ids"]),
+                "candidates": [], "errors": []}
+
+    monkeypatch.setattr(full_scan, "scan_candle_batch", scan)
+    calls = []
+
+    def fetch(symbol, period, interval):
+        calls.append((period, interval))
+        assert (period, interval) == ("6mo", "1d")
+        return _daily_frame()
+
+    result = full_scan.run_full_nse_horizon_scan(
+        [_instrument("RELIANCE"), _instrument("TCS")],
+        horizon="SWING", candle_fetcher=fetch,
+        benchmark_frame=_daily_frame(),
+    )
+
+    assert result["horizon"] == "SWING"
+    assert len(result["strategies_available"]) == 8
+    assert all(item.startswith("swing.") for item in result["strategies_available"])
+    assert observed["horizon"] == "SWING"
+    assert calls == [("6mo", "1d"), ("6mo", "1d")]
+    assert result["strategies_evaluated"] == 16
+
+
+def test_horizon_scan_does_not_evaluate_symbols_with_missing_candles(monkeypatch):
+    monkeypatch.setattr(
+        "config.capabilities.require_capability", lambda *args, **kwargs: None
+    )
+    evaluated_frames = {}
+
+    def scan(frames, **kwargs):
+        evaluated_frames.update(frames)
+        return {"strategies_evaluated": 0, "candidates": [], "errors": []}
+
+    monkeypatch.setattr(full_scan, "scan_candle_batch", scan)
+
+    def fetch(symbol, period, interval):
+        if symbol == "BROKEN":
+            raise RuntimeError("temporary provider failure")
+        return _intraday_frame()
+
+    result = full_scan.run_full_nse_horizon_scan(
+        [_instrument("GOOD"), _instrument("BROKEN")],
+        horizon="INTRADAY", candle_fetcher=fetch,
+    )
+
+    assert set(evaluated_frames) == {"GOOD"}
+    assert result["symbols_fetched"] == 1
+    assert result["symbols_with_no_data"] == ["BROKEN"]
+    assert result["fetch_errors"][0]["symbol"] == "BROKEN"
+    assert result["status"] == "COMPLETED_WITH_DATA_ERRORS"
+
+
+def test_horizon_scan_rejects_unknown_horizon():
+    import pytest
+
+    with pytest.raises(ValueError, match="horizon must be INTRADAY or SWING"):
+        full_scan.run_full_nse_horizon_scan(
+            [_instrument("RELIANCE")], horizon="US_INTRADAY",
+            candle_fetcher=lambda *args: _intraday_frame(),
+        )
