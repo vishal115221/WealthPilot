@@ -7,6 +7,7 @@ import pandas as pd
 
 from data.providers.base import MarketDataProvider
 from data.providers.zerodha_provider import ZerodhaMarketDataProvider
+from config.capabilities import require_capabilities
 
 
 def fetch_history(
@@ -15,6 +16,7 @@ def fetch_history(
     interval: str = "1d",
     *,
     provider=None,
+    capability_db_path=None,
 ) -> pd.DataFrame:
     """Fetch candles from Zerodha by default.
 
@@ -24,6 +26,8 @@ def fetch_history(
     if not symbol or not symbol.strip():
         raise ValueError("A market symbol is required.")
 
+    capability_kwargs = {} if capability_db_path is None else {"db_path": capability_db_path}
+    require_capabilities(("market.india", "exchange.nse"), **capability_kwargs)
     selected_provider = provider if provider is not None else ZerodhaMarketDataProvider()
     clean_symbol = symbol.strip()
 
