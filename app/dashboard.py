@@ -1576,6 +1576,8 @@ def render_scanner():
 
             swing_rows = []
             swing_signals = []
+            swing_setup_by_symbol = {}
+            swing_scan_by_symbol = {}
             for item in results:
                 if item.get("signal") == "DATA_ERROR" or item.get("error"):
                     continue
@@ -1585,6 +1587,8 @@ def render_scanner():
                     )
                     signal = swing_result_to_signal(item, setup)
                     swing_signals.append(signal)
+                    swing_setup_by_symbol[signal.symbol] = setup
+                    swing_scan_by_symbol[signal.symbol] = item
                     status_labels = {
                         "ELIGIBLE_FOR_PAPER_RISK_REVIEW": "Eligible for risk review",
                         "NOT_ELIGIBLE_TREND": "Trend conditions not met",
@@ -1670,12 +1674,94 @@ def render_scanner():
                 })
                 if sources:
                     st.caption("Historical data source: " + " · ".join(sources))
+
+                if settings.operating_mode == "SEMI_AUTOMATED":
+                    st.subheader("Swing Paper risk preview and proposal")
+                    from paper_trading.trade_preview import build_paper_trade_preview
+
+                    swing_portfolio = get_paper_portfolio(PAPER_DB_PATH)
+                    swing_safety = get_paper_kill_switch(PAPER_DB_PATH)
+                    swing_preview_by_symbol = {}
+                    if swing_portfolio.get("available"):
+                        for signal in swing_signals:
+                            if signal.direction != "LONG":
+                                continue
+                            setup = swing_setup_by_symbol[signal.symbol]
+                            swing_preview_by_symbol[signal.symbol] = build_paper_trade_preview(
+                                setup,
+                                symbol=signal.symbol,
+                                account=swing_portfolio.get("account"),
+                                positions=swing_portfolio.get("positions", []),
+                                daily_pnl=swing_portfolio.get("daily_pnl"),
+                                safety=swing_safety,
+                                round_trip_cost_bps=swing_cost_bps,
+                                strategy="SWING",
+                            )
+                    else:
+                        st.info(
+                            "Initialize the Paper account before preparing swing proposals."
+                        )
+
+                    if swing_preview_by_symbol:
+                        swing_preview_rows = [
+                            {
+                                "symbol": symbol,
+                                "status": preview["preview_status"],
+                                "quantity": preview["quantity"],
+                                "entry": preview["entry_price"],
+                                "stop": preview["stop_loss"],
+                                "estimated_total_risk": preview["estimated_total_risk"],
+                                "reason": preview["reason"],
+                            }
+                            for symbol, preview in swing_preview_by_symbol.items()
+                        ]
+                        display_table(pd.DataFrame(swing_preview_rows))
+                        ready_swing_symbols = [
+                            symbol for symbol, preview in swing_preview_by_symbol.items()
+                            if preview["preview_status"] == "READY_FOR_EXPLICIT_PAPER_APPROVAL"
+                        ]
+                        if ready_swing_symbols:
+                            selected_swing_symbol = st.selectbox(
+                                "Swing candidate to propose",
+                                ready_swing_symbols,
+                                key="wp_swing_proposal_symbol",
+                            )
+                            if st.button(
+                                "Send swing candidate to Trade Approval Inbox",
+                                key="wp_create_swing_trade_proposal",
+                            ):
+                                try:
+                                    from trading_modes.proposal_factory import (
+                                        build_trade_proposal_from_preview,
+                                    )
+                                    from trading_modes.trade_approval import create_trade_proposal
+
+                                    proposal = build_trade_proposal_from_preview(
+                                        swing_scan_by_symbol[selected_swing_symbol],
+                                        swing_setup_by_symbol[selected_swing_symbol],
+                                        swing_preview_by_symbol[selected_swing_symbol],
+                                        strategy="SWING",
+                                    )
+                                    created = create_trade_proposal(proposal)
+                                    st.success(
+                                        f"Proposal {created['proposal_id'][:12]} saved as "
+                                        f"{created['state']}. No order has been placed."
+                                    )
+                                except Exception as exc:
+                                    st.error(f"Swing proposal could not be created: {exc}")
+                        else:
+                            st.info(
+                                "No swing candidate currently passes the central Paper risk preview. "
+                                "Refresh Paper daily P&L and review the displayed block reasons."
+                            )
+
                 st.caption(
                     "Diagnostics show the exact configured eligibility reason and the "
                     "indicator values used: RSI(14), MACD histogram, closing price, SMA20 "
                     "and SMA50. LONG means the daily scanner and deterministic setup checks "
-                    "passed. It is not an order instruction. Quantity sizing and paper order "
-                    "approval are not enabled for swing signals yet."
+                    "passed. It is not an order instruction. In SEMI_AUTOMATED mode, an eligible "
+                    "candidate must also pass the central Paper risk preview before a proposal "
+                    "can be created."
                 )
             else:
                 st.info(
@@ -1925,7 +2011,6 @@ def render_scanner():
                             ),
                         ):
                             try:
-                                from scanner.signal_adapters import intraday_result_to_signal
                                 from trading_modes.proposal_factory import (
                                     build_trade_proposal_from_preview,
                                 )
