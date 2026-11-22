@@ -477,7 +477,7 @@ with st.sidebar:
     st.caption("NAVIGATION")
     pages = [
         "Dashboard", "Markets & Opportunities", "Stock Scanner", "F&O Scanner", "Portfolio",
-        "Orders & Trades", "AI Assistant", "AI Strategies", "Risk Management",
+        "Orders & Trades", "Trade Approval Inbox", "AI Assistant", "AI Strategies", "Risk Management",
         "Backtesting & Analytics", "Settings",
     ]
     selected_page = st.radio(
@@ -2748,6 +2748,157 @@ def render_portfolio():
     )
 
 
+
+
+def render_trade_approval_inbox():
+    from trading_modes.trade_approval import (
+        decide_trade_proposal,
+        list_trade_proposals,
+    )
+
+    page_header(
+        "Trade Approval Inbox",
+        "Review research proposals separately from execution. Approval alone never places a paper order.",
+    )
+    st.metric("Active operating mode", settings.operating_mode)
+    if settings.operating_mode != "SEMI_AUTOMATED":
+        st.warning(
+            "Proposal approval and execution are available only in SEMI_AUTOMATED mode. "
+            "Changing the PAPER/LIVE portfolio view does not change this setting."
+        )
+
+    state_filter = st.selectbox(
+        "Proposal status",
+        ["PENDING", "APPROVED", "REJECTED", "EXPIRED", "ALL"],
+        index=0,
+        key="wp_trade_approval_state_filter",
+    )
+    proposals = list_trade_proposals(
+        state=None if state_filter == "ALL" else state_filter,
+        limit=200,
+    )
+    if not proposals:
+        st.info(
+            "No proposals are available in this inbox. The approval and execution "
+            "workflow is ready for persisted proposals, but scanner-to-proposal "
+            "generation has not yet been connected."
+        )
+        return
+
+    for item in proposals:
+        proposal_id = item["proposal_id"]
+        proposal = item["proposal"]
+        label = (
+            f'{proposal.get("symbol", "Unknown")} · '
+            f'{proposal.get("horizon", "Unknown")} · '
+            f'{item["state"]} · {proposal_id[:10]}'
+        )
+        with st.expander(label):
+            st.write({
+                "Proposal ID": proposal_id,
+                "Market": proposal.get("market"),
+                "Instrument": proposal.get("instrument_type"),
+                "Direction": proposal.get("direction"),
+                "Strategy": proposal.get("strategy_id"),
+                "Score": proposal.get("score"),
+                "Entry": proposal.get("entry"),
+                "Stop-loss": proposal.get("stop_loss"),
+                "Target": proposal.get("target"),
+                "Quantity": proposal.get("quantity"),
+                "Estimated max loss (proposal)": proposal.get("max_loss_inr"),
+                "Data source": proposal.get("data_source"),
+                "Data as of": proposal.get("data_as_of"),
+                "Approval state": item["state"],
+                "Execution status": item.get("execution_status", "NOT_EXECUTED"),
+                "Paper order ID": item.get("execution_order_id"),
+                "Approved by": item.get("decided_by"),
+                "Decision reason": item.get("decision_reason"),
+            })
+            st.caption("Research rationale")
+            for reason in proposal.get("rationale", []):
+                st.write(f"• {reason}")
+            if proposal.get("risk_flags"):
+                st.warning("Risk flags: " + "; ".join(proposal["risk_flags"]))
+
+            if item["state"] == "PENDING":
+                approve_col, reject_col = st.columns(2)
+                with approve_col:
+                    if st.button(
+                        "Approve proposal",
+                        key=f"wp_approve_{proposal_id}",
+                        disabled=settings.operating_mode != "SEMI_AUTOMATED",
+                    ):
+                        try:
+                            decide_trade_proposal(
+                                proposal_id,
+                                "APPROVE",
+                                decided_by="dashboard_user",
+                                reason="Explicitly approved in Trade Approval Inbox.",
+                            )
+                            st.success("Proposal approved. No order has been placed.")
+                            st.rerun()
+                        except Exception as exc:
+                            st.error(f"Approval failed: {exc}")
+                with reject_col:
+                    if st.button(
+                        "Reject proposal",
+                        key=f"wp_reject_{proposal_id}",
+                        disabled=settings.operating_mode != "SEMI_AUTOMATED",
+                    ):
+                        try:
+                            decide_trade_proposal(
+                                proposal_id,
+                                "REJECT",
+                                decided_by="dashboard_user",
+                                reason="Rejected in Trade Approval Inbox.",
+                            )
+                            st.info("Proposal rejected. No order was placed.")
+                            st.rerun()
+                        except Exception as exc:
+                            st.error(f"Rejection failed: {exc}")
+
+            elif (
+                item["state"] == "APPROVED"
+                and item.get("execution_status", "NOT_EXECUTED") != "EXECUTED"
+            ):
+                st.warning(
+                    "Approval is recorded, but no order exists yet. Execution will "
+                    "recheck fresh quotes, account state, risk limits and the kill switch."
+                )
+                if st.button(
+                    "Execute approved Paper BUY",
+                    type="primary",
+                    key=f"wp_execute_proposal_{proposal_id}",
+                    disabled=settings.operating_mode != "SEMI_AUTOMATED",
+                ):
+                    try:
+                        from brokers.zerodha.client import get_authenticated_client
+                        from paper_trading.safe_execution import (
+                            execute_approved_proposal_paper_order,
+                        )
+
+                        with st.spinner("Revalidating proposal and Paper risk controls..."):
+                            result = execute_approved_proposal_paper_order(
+                                proposal_id,
+                                get_authenticated_client(),
+                                db_path=PAPER_DB_PATH,
+                            )
+                        st.success(
+                            f"Paper BUY filled: {result['quantity']} {result['symbol']} "
+                            f"at ₹{result['execution_price']:.2f}. "
+                            f"Paper order #{result['order_id']}."
+                        )
+                        st.rerun()
+                    except Exception as exc:
+                        st.error(f"Paper execution was not completed: {exc}")
+            elif item["state"] == "APPROVED":
+                st.success(
+                    f"Already executed in Paper ledger. Order #{item.get('execution_order_id')}."
+                )
+            else:
+                st.caption("This proposal is terminal and cannot be changed.")
+
+
 def render_orders():
     if selected_mode == "PAPER":
         page_header(
@@ -3695,6 +3846,7 @@ routes = {
     "F&O Scanner": render_fno_scanner,
     "Portfolio": render_portfolio,
     "Orders & Trades": render_orders,
+    "Trade Approval Inbox": render_trade_approval_inbox,
     "AI Assistant": render_ai_assistant,
     "AI Strategies": render_strategy_catalog,
     "Risk Management": render_risk_management,
