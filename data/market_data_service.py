@@ -22,11 +22,15 @@ def get_historical_candles(
         raise ValueError("A market symbol is required.")
 
     capability_kwargs = {} if capability_db_path is None else {"db_path": capability_db_path}
-    require_capabilities(("market.india", "exchange.nse"), **capability_kwargs)
+    require_capabilities(("market.india", "exchange.nse", "segment.nse_cash"), **capability_kwargs)
     selected_provider = provider if provider is not None else ZerodhaMarketDataProvider()
+    provider_kwargs = {}
+    if isinstance(selected_provider, ZerodhaMarketDataProvider) and capability_db_path is not None:
+        provider_kwargs["capability_db_path"] = capability_db_path
     frame = selected_provider.get_historical_candles(
         symbol=symbol.strip(),
         period=period,
         interval=interval,
+        **provider_kwargs,
     )
     return validate_candles(frame)
