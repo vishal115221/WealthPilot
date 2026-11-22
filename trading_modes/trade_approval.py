@@ -156,12 +156,14 @@ def create_trade_proposal(proposal: TradeProposal, db_path=DEFAULT_DB_PATH) -> d
     initialize_approval_store(db_path)
     with sqlite3.connect(db_path, timeout=10) as conn:
         conn.execute("PRAGMA busy_timeout=10000")
-        conn.execute(
+        cursor = conn.execute(
             "INSERT OR IGNORE INTO trade_proposals VALUES (?, ?, 'PENDING', ?, ?, NULL, NULL)",
             (proposal_id, canonical, now, now),
         )
         row = conn.execute("SELECT state, created_at FROM trade_proposals WHERE proposal_id=?", (proposal_id,)).fetchone()
-        if row[0] == "PENDING":
+        # Queue exactly one pending event for a newly inserted proposal. Re-scans
+        # of an identical still-pending signal must not spam the inbox.
+        if cursor.rowcount == 1:
             conn.execute(
                 "INSERT INTO proposal_notifications(proposal_id,event_type,payload_json,created_at) VALUES(?,?,?,?)",
                 (proposal_id, "TRADE_PROPOSAL_PENDING", json.dumps({
