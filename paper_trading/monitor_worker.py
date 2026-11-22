@@ -126,8 +126,11 @@ def _kite_derivative_exit_quotes(client, positions):
 def _run_derivative_squareoff_cycle(
     *, db_path, now, client=None,
     session_close_provider=None, quote_fetcher=None,
+    buffer_minutes=DERIVATIVE_SQUAREOFF_BUFFER_MINUTES,
 ):
     """Attempt intraday derivative exits during the final five scheduled minutes."""
+    if isinstance(buffer_minutes, bool) or not isinstance(buffer_minutes, int) or not 1 <= buffer_minutes <= 30:
+        raise ValueError("Derivative square-off buffer must be an integer from 1 to 30 minutes.")
     positions = _derivative_positions_if_initialized(db_path)
     intraday = [
         row for row in positions
@@ -161,7 +164,7 @@ def _run_derivative_squareoff_cycle(
     if close_at.tzinfo is None:
         raise ValueError("Market calendar session close must be timezone-aware.")
     close_at = close_at.astimezone(IST)
-    squareoff_at = close_at - timedelta(minutes=DERIVATIVE_SQUAREOFF_BUFFER_MINUTES)
+    squareoff_at = close_at - timedelta(minutes=buffer_minutes)
     if now < squareoff_at:
         return {
             "status": "NOT_DUE",
@@ -205,7 +208,7 @@ def _run_derivative_squareoff_cycle(
     return result
 
 
-def run_monitoring_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None, atr_builder=None, derivative_session_close_provider=None, derivative_quote_fetcher=None):
+def run_monitoring_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None, atr_builder=None, derivative_session_close_provider=None, derivative_quote_fetcher=None, derivative_squareoff_buffer_minutes=DERIVATIVE_SQUAREOFF_BUFFER_MINUTES):
     """Run one fail-closed monitoring cycle; injectable client/time for tests."""
     current = datetime.now(IST) if now is None else now
     if current.tzinfo is None:
@@ -218,6 +221,7 @@ def run_monitoring_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None, atr_
         client=client,
         session_close_provider=derivative_session_close_provider,
         quote_fetcher=derivative_quote_fetcher,
+        buffer_minutes=derivative_squareoff_buffer_minutes,
     )
     if derivative_result["status"] not in {"IDLE", "NOT_DUE", "NO_SESSION"}:
         _audit("WORKER_HEARTBEAT", "DERIVATIVE_SQUAREOFF_" + derivative_result["status"], db_path, {
