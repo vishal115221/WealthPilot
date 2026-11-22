@@ -215,14 +215,24 @@ def run_monitoring_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None, atr_
         current = current.replace(tzinfo=IST)
     current = current.astimezone(IST)
 
-    derivative_result = _run_derivative_squareoff_cycle(
-        db_path=db_path,
-        now=current,
-        client=client,
-        session_close_provider=derivative_session_close_provider,
-        quote_fetcher=derivative_quote_fetcher,
-        buffer_minutes=derivative_squareoff_buffer_minutes,
-    )
+    try:
+        derivative_result = _run_derivative_squareoff_cycle(
+            db_path=db_path,
+            now=current,
+            client=client,
+            session_close_provider=derivative_session_close_provider,
+            quote_fetcher=derivative_quote_fetcher,
+            buffer_minutes=derivative_squareoff_buffer_minutes,
+        )
+    except Exception as exc:
+        # Derivative calendar/data failures must not suppress the independent
+        # cash-equity monitoring path. No exit is attempted without validation.
+        derivative_result = {
+            "status": "ERROR",
+            "closed": [],
+            "failed": [{"reason": f"{type(exc).__name__}: {str(exc)[:250]}"}],
+            "positions": 0,
+        }
     if derivative_result["status"] not in {"IDLE", "NOT_DUE", "NO_SESSION"}:
         _audit("WORKER_HEARTBEAT", "DERIVATIVE_SQUAREOFF_" + derivative_result["status"], db_path, {
             "positions": derivative_result.get("positions", 0),
