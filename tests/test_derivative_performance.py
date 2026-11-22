@@ -35,7 +35,7 @@ def test_mark_to_market_updates_open_option_and_performance(tmp_path):
     db = tmp_path / "derivative.db"
     initialize_derivative_ledger(500000, db)
     execute_derivative_paper_order(
-        option(), side="BUY", lots=1, quote=quote(), now=NOW,
+        option(), side="BUY", lots=1, quote=quote(), now=NOW, stop_price=90,
         fee_rate=0, db_path=db, strategy_version="opt-v1",
     )
     marked = mark_derivative_position(
@@ -53,7 +53,7 @@ def test_unmarked_positions_are_not_falsely_reported_as_zero_pnl(tmp_path):
     db = tmp_path / "derivative.db"
     initialize_derivative_ledger(500000, db)
     execute_derivative_paper_order(
-        option(), side="BUY", lots=1, quote=quote(), now=NOW,
+        option(), side="BUY", lots=1, quote=quote(), now=NOW, stop_price=90,
         fee_rate=0, db_path=db, strategy_version="opt-v1",
     )
     report = get_derivative_performance(db_path=db)
@@ -66,7 +66,7 @@ def test_stale_mark_is_rejected_and_existing_mark_is_preserved(tmp_path):
     db = tmp_path / "derivative.db"
     initialize_derivative_ledger(500000, db)
     execute_derivative_paper_order(
-        option(), side="BUY", lots=1, quote=quote(), now=NOW,
+        option(), side="BUY", lots=1, quote=quote(), now=NOW, stop_price=90,
         fee_rate=0, db_path=db,
     )
     mark_derivative_position(
@@ -87,7 +87,7 @@ def test_closed_option_fill_is_attributed_to_strategy_version(tmp_path):
     db = tmp_path / "derivative.db"
     initialize_derivative_ledger(500000, db)
     execute_derivative_paper_order(
-        option(), side="BUY", lots=1, quote=quote(), now=NOW,
+        option(), side="BUY", lots=1, quote=quote(), now=NOW, stop_price=90,
         fee_rate=0, db_path=db, strategy_version="opt-v1",
     )
     execute_derivative_paper_order(
