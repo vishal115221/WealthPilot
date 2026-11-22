@@ -2,6 +2,9 @@ from types import SimpleNamespace
 
 import pytest
 
+import scanner.market_wide as market_wide_module
+from config.capabilities import set_capability_enabled, require_capability as real_require_capability, CapabilityDisabledError
+
 from scanner.market_wide import (
     QUOTE_BATCH_SIZE,
     run_market_wide_intraday_scan,
@@ -109,3 +112,23 @@ def test_market_wide_scan_deep_analyses_only_quote_shortlist(monkeypatch):
     assert result["status"] == "COMPLETED"
     assert result["analysis_results"][0]["quote_last_price"] == 1000
     assert result["analysis_results"][0]["data_source"] == "Zerodha Kite quotes + historical candles"
+
+
+
+def test_disabled_intraday_blocks_market_wide_scan_before_provider_use(tmp_path, monkeypatch):
+    capability_db = tmp_path / "capabilities.db"
+    set_capability_enabled("strategy.intraday", False, db_path=capability_db)
+    provider = FakeQuotes({})
+    monkeypatch.setattr(
+        market_wide_module, "require_capability",
+        lambda capability_id: real_require_capability(
+            capability_id, db_path=capability_db
+        ),
+    )
+
+    with pytest.raises(CapabilityDisabledError, match="disabled"):
+        run_market_wide_intraday_scan(
+            [_instrument("RELIANCE")], quote_provider=provider
+        )
+
+    assert provider.calls == []
