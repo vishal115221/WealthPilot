@@ -268,3 +268,54 @@ def test_retry_recovers_if_approval_status_update_was_interrupted(
     assert list_trade_proposals(state="APPROVED", db_path=approval_db)[0][
         "execution_status"
     ] == "EXECUTED"
+
+def test_stale_intraday_proposal_is_blocked_before_quote_or_order(execution_stores):
+    paper_db, approval_db, capability_db = execution_stores
+    proposal_id = approved_proposal(
+        approval_db,
+        horizon="INTRADAY",
+        strategy_id="intraday.multi_timeframe",
+        data_as_of="2026-11-13T08:50:00+05:30",
+    )
+    quotes = CountingQuoteClient()
+
+    with pytest.raises(RuntimeError, match="proposal data is stale"):
+        safe_execution.execute_approved_proposal_paper_order(
+            proposal_id,
+            quotes,
+            db_path=paper_db,
+            approval_db_path=approval_db,
+            capability_db_path=capability_db,
+            now=TEST_NOW,
+        )
+
+    assert quotes.calls == 0
+    assert get_paper_orders(paper_db) == []
+    assert list_trade_proposals(state="APPROVED", db_path=approval_db)[0][
+        "execution_status"
+    ] == "NOT_EXECUTED"
+
+
+def test_executed_approval_without_matching_ledger_order_fails_closed(
+    execution_stores
+):
+    paper_db, approval_db, capability_db = execution_stores
+    proposal_id = approved_proposal(approval_db)
+    from trading_modes.trade_approval import mark_trade_proposal_executed
+
+    mark_trade_proposal_executed(proposal_id, 999, db_path=approval_db)
+    quotes = CountingQuoteClient()
+
+    with pytest.raises(RuntimeError, match="no matching paper ledger order"):
+        safe_execution.execute_approved_proposal_paper_order(
+            proposal_id,
+            quotes,
+            db_path=paper_db,
+            approval_db_path=approval_db,
+            capability_db_path=capability_db,
+            now=TEST_NOW,
+        )
+
+    assert quotes.calls == 0
+    assert get_paper_orders(paper_db) == []
+
