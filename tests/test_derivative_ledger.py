@@ -107,3 +107,45 @@ def test_lot_count_must_be_positive_integer(tmp_path):
     initialize_derivative_ledger(25000, db)
     with pytest.raises(ValueError, match="positive integer"):
         record_derivative_position(future(), lots=1.25, average_price=25000, db_path=db)
+
+
+def test_snapshot_cannot_change_existing_holding_style(tmp_path):
+    db = tmp_path / "paper.db"
+    initialize_derivative_ledger(25000, db)
+    record_derivative_position(future(), lots=1, average_price=25000, db_path=db)
+
+    intraday_future = PaperInstrument(
+        "NIFTY26DEC", "NFO", "FUTURE", "FUTURES",
+        lot_size=65, underlying="NIFTY", expiry=date(2026, 12, 31),
+        holding_style="INTRADAY",
+    )
+    with pytest.raises(ValueError, match="holding style"):
+        record_derivative_position(
+            intraday_future, lots=2, average_price=25100, db_path=db
+        )
+
+    position = get_derivative_positions(db)[0]
+    assert position["holding_style"] == "SWING"
+    assert position["lots"] == 1
+
+
+def test_snapshot_cannot_overwrite_execution_managed_position(tmp_path):
+    db = tmp_path / "paper.db"
+    initialize_derivative_ledger(25000, db)
+    record_derivative_position(future(), lots=1, average_price=25000, db_path=db)
+    with sqlite3.connect(db) as connection:
+        connection.execute("""
+            UPDATE paper_derivative_positions
+            SET execution_managed=1
+            WHERE contract_key=?
+        """, (future().contract_key,))
+
+    with pytest.raises(ValueError, match="Execution-managed"):
+        record_derivative_position(
+            future(), lots=2, average_price=25100, db_path=db
+        )
+
+    position = get_derivative_positions(db)[0]
+    assert position["lots"] == 1
+    assert position["average_price_paise"] == 2500000
+    assert position["execution_managed"] == 1
