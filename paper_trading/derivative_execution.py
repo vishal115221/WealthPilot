@@ -182,8 +182,7 @@ def execute_derivative_paper_order(
                     contract_key, symbol, exchange, instrument_kind, strategy,
                     underlying, expiry, strike, option_right, lot_size, lots,
                     quantity, average_price_paise, stop_price_paise,
-                    margin_reserved_paise, strategy_version, execution_managed,
-                    stop_price_paise
+                    margin_reserved_paise, strategy_version, execution_managed
                 ) VALUES (?, ?, 'NFO', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
                 ON CONFLICT(contract_key) DO UPDATE SET
                     lots=excluded.lots, quantity=excluded.quantity,
@@ -199,7 +198,7 @@ def execute_derivative_paper_order(
                 instrument.expiry.isoformat(),
                 str(instrument.strike) if instrument.strike is not None else None,
                 instrument.option_right, instrument.lot_size, new_lots, new_qty,
-                new_avg, new_margin, strategy_version, _paise(stop),
+                new_avg, _paise(stop), new_margin, strategy_version,
             ))
         else:
             if position is None:
