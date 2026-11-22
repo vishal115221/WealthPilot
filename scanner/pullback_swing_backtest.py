@@ -3,6 +3,7 @@
 Signals use completed daily candles only. A bullish reclaim after touching
 the 20-EMA enters at the next session open. Research only; no broker orders.
 """
+from config.capabilities import require_capability
 from __future__ import annotations
 
 import math
@@ -20,6 +21,8 @@ def evaluate_pullback_swing_history(
     entry_start=None,
 ) -> dict:
     """Backtest a trend-filtered 20-EMA pullback with 2R target and 1.5 ATR stop."""
+    require_capability("research.backtesting")
+    require_capability("strategy.swing")
     if not isinstance(prices, pd.DataFrame):
         raise TypeError("prices must be a pandas DataFrame.")
     required = {"Open", "High", "Low", "Close", "Volume"}
