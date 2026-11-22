@@ -3,6 +3,7 @@ import pytest
 
 import paper_trading.execution as execution_module
 from config.capabilities import set_capability_enabled, CapabilityDisabledError
+from config.capabilities import set_capability_enabled, CapabilityDisabledError
 
 from paper_trading.ledger import initialize_ledger, get_account
 from paper_trading.execution import (
@@ -316,3 +317,47 @@ def test_disabled_paper_blocks_new_buy_but_allows_risk_reducing_sell(paper_db, t
     )
     assert result["status"] == "FILLED"
     assert get_paper_positions(paper_db)[0]["quantity"] == 3
+
+
+
+@pytest.mark.parametrize(
+    "strategy, capability_id",
+    [
+        ("INTRADAY", "strategy.intraday"),
+        ("SWING", "strategy.swing"),
+    ],
+)
+def test_disabled_strategy_blocks_direct_paper_buy(
+    paper_db, tmp_path, strategy, capability_id
+):
+    capability_db = tmp_path / "capabilities.db"
+    set_capability_enabled(capability_id, False, db_path=capability_db)
+
+    with pytest.raises(CapabilityDisabledError, match="disabled"):
+        _execute_paper_order(
+            "INFY", "NSE", "BUY", 1, 100,
+            fee_rate=0,
+            db_path=paper_db,
+            strategy=strategy,
+            capability_db_path=capability_db,
+        )
+
+    assert get_account(paper_db)["available_cash"] == 50_000
+    assert get_paper_positions(paper_db) == []
+    assert get_paper_orders(paper_db) == []
+
+
+def test_disabled_nse_cash_segment_blocks_direct_paper_buy(paper_db, tmp_path):
+    capability_db = tmp_path / "capabilities.db"
+    set_capability_enabled("segment.nse_cash", False, db_path=capability_db)
+
+    with pytest.raises(CapabilityDisabledError, match="disabled"):
+        _execute_paper_order(
+            "INFY", "NSE", "BUY", 1, 100,
+            fee_rate=0,
+            db_path=paper_db,
+            capability_db_path=capability_db,
+        )
+
+    assert get_account(paper_db)["available_cash"] == 50_000
+    assert get_paper_positions(paper_db) == []
