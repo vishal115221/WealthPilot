@@ -716,7 +716,19 @@ def render_markets():
                     "Status": item["status"],
                     "Details": item["message"],
                     "Valid candles": item.get("valid_candles"),
+                    "Returned rows": item.get("returned_rows"),
+                    "Token": item.get("instrument_token"),
+                    "Requested range": (
+                        f"{item.get('requested_from')} → {item.get('requested_to')}"
+                        if item.get("requested_from") else None
+                    ),
+                    "LTP": item.get("last_price", item.get("raw_last_price")),
+                    "Volume": item.get("volume", item.get("raw_volume")),
+                    "OI": item.get("open_interest", item.get("raw_open_interest")),
+                    "Bid": item.get("bid"),
+                    "Ask": item.get("ask"),
                     "Spread %": item.get("spread_pct"),
+                    "Quote timestamp": item.get("quote_timestamp"),
                 }
                 for item in diagnostic["checks"]
             ]))
