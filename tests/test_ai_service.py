@@ -186,3 +186,24 @@ def test_disabled_ai_capability_blocks_provider_call_and_budget_reservation(tmp_
     assert provider.calls == []
     assert budget.snapshot()["reserved_inr"] == 0
     assert budget.snapshot()["spent_inr"] == 0
+
+
+
+def test_disabled_opportunity_reports_blocks_report_task(tmp_path):
+    capability_db = tmp_path / "capabilities.db"
+    set_capability_enabled("ai.opportunity_reports", False, db_path=capability_db)
+    budget = make_budget(tmp_path)
+    provider = FakeProvider()
+    service = AIResearchService(
+        budget, provider=provider, enabled=True,
+        capability_db_path=capability_db,
+    )
+
+    with pytest.raises(CapabilityDisabledError, match="disabled"):
+        service.analyze(
+            "COMPARE_RESEARCH_CANDIDATES", [], 5,
+            market_context={"market_wide_candidates": []},
+        )
+
+    assert provider.calls == []
+    assert budget.snapshot()["reserved_inr"] == 0
