@@ -1,5 +1,5 @@
-﻿"""Market-data provider implementations."""
+"""Market-data provider interfaces and implementations."""
 from data.providers.base import MarketDataProvider
-from data.providers.yfinance_provider import YFinanceProvider
+from data.providers.zerodha_provider import ZerodhaMarketDataProvider
 
-__all__ = ["MarketDataProvider", "YFinanceProvider"]
+__all__ = ["MarketDataProvider", "ZerodhaMarketDataProvider"]
