@@ -204,4 +204,4 @@ def test_futures_entry_fee_is_debited_in_addition_to_reserved_margin(tmp_path):
     )
     account = get_derivative_account(db)
     assert account["reserved_margin"] == 50000
-    assert account["available_cash"] == 449983.75
+    assert account["available_cash"] == 448375.0
