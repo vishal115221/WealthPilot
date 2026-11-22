@@ -6,6 +6,8 @@ from trading_modes.trade_approval import (
     decide_trade_proposal,
     list_pending_notifications,
     list_trade_proposals,
+    get_approved_trade_proposal,
+    mark_trade_proposal_executed,
 )
 
 
@@ -98,3 +100,77 @@ def test_rejected_proposal_can_be_recreated_without_new_pending_notification(tmp
     recreated = create_trade_proposal(proposal(), db)
     assert recreated["state"] == "REJECTED"
     assert len(list_pending_notifications(db_path=db)) == 2
+
+def test_approved_proposal_can_be_loaded_without_execution(tmp_path):
+    db = tmp_path / "approvals.db"
+    created = create_trade_proposal(proposal(), db)
+    decide_trade_proposal(
+        created["proposal_id"], "APPROVE", decided_by="user", db_path=db
+    )
+
+    result = get_approved_trade_proposal(created["proposal_id"], db_path=db)
+    assert result["state"] == "APPROVED"
+    assert result["proposal"]["symbol"] == "INFY"
+    assert result["execution_status"] == "NOT_EXECUTED"
+
+
+def test_pending_proposal_cannot_be_loaded_for_execution(tmp_path):
+    db = tmp_path / "approvals.db"
+    created = create_trade_proposal(proposal(), db)
+
+    with pytest.raises(RuntimeError, match="must be APPROVED"):
+        get_approved_trade_proposal(created["proposal_id"], db_path=db)
+
+
+def test_approved_proposal_payload_hash_is_verified(tmp_path):
+    import sqlite3
+
+    db = tmp_path / "approvals.db"
+    created = create_trade_proposal(proposal(), db)
+    decide_trade_proposal(
+        created["proposal_id"], "APPROVE", decided_by="user", db_path=db
+    )
+    with sqlite3.connect(db) as connection:
+        connection.execute(
+            "UPDATE trade_proposals SET payload_json=? WHERE proposal_id=?",
+            ('{"symbol":"TAMPERED"}', created["proposal_id"]),
+        )
+
+    with pytest.raises(RuntimeError, match="integrity check failed"):
+        get_approved_trade_proposal(created["proposal_id"], db_path=db)
+
+
+def test_mark_proposal_executed_is_idempotent_for_same_order(tmp_path):
+    db = tmp_path / "approvals.db"
+    created = create_trade_proposal(proposal(), db)
+    decide_trade_proposal(
+        created["proposal_id"], "APPROVE", decided_by="user", db_path=db
+    )
+
+    first = mark_trade_proposal_executed(
+        created["proposal_id"], 42, db_path=db
+    )
+    second = mark_trade_proposal_executed(
+        created["proposal_id"], 42, db_path=db
+    )
+
+    assert first["execution_status"] == "EXECUTED"
+    assert second["order_id"] == 42
+    assert list_trade_proposals(state="APPROVED", db_path=db)[0][
+        "execution_order_id"
+    ] == 42
+
+
+def test_mark_proposal_executed_rejects_different_order_id(tmp_path):
+    db = tmp_path / "approvals.db"
+    created = create_trade_proposal(proposal(), db)
+    decide_trade_proposal(
+        created["proposal_id"], "APPROVE", decided_by="user", db_path=db
+    )
+    mark_trade_proposal_executed(created["proposal_id"], 42, db_path=db)
+
+    with pytest.raises(RuntimeError, match="different paper order"):
+        mark_trade_proposal_executed(
+            created["proposal_id"], 43, db_path=db
+        )
+
