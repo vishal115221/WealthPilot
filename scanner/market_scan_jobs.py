@@ -89,10 +89,10 @@ def create_market_scan_job(*, db_path=DB_PATH):
     return job_id
 
 
-def run_market_scan_job(job_id, instruments, *, db_path=DB_PATH,
+def run_market_scan_job(job_id, instruments, *, horizon="INTRADAY", db_path=DB_PATH,
                         candle_fetcher=None, benchmark_frame=None,
                         strategy_performance=None, capability_db_path=None):
-    """Submit a full NSE scan to the single-worker queue and return its job ID."""
+    """Submit one horizon-specific NSE scan to the single-worker queue."""
     initialize_jobs(db_path)
     with _connect(db_path) as conn:
         row = conn.execute(
@@ -108,7 +108,7 @@ def run_market_scan_job(job_id, instruments, *, db_path=DB_PATH,
         def worker():
             try:
                 _update(job_id, db_path, status="RUNNING")
-                from scanner.full_market_scan import run_full_nse_multi_strategy_scan
+                from scanner.full_market_scan import run_full_nse_horizon_scan
 
                 def progress(event):
                     _update(
@@ -118,8 +118,9 @@ def run_market_scan_job(job_id, instruments, *, db_path=DB_PATH,
                         current_symbol=event["symbol"],
                     )
 
-                result = run_full_nse_multi_strategy_scan(
+                result = run_full_nse_horizon_scan(
                     instruments,
+                    horizon=horizon,
                     candle_fetcher=candle_fetcher,
                     benchmark_frame=benchmark_frame,
                     strategy_performance=strategy_performance,
