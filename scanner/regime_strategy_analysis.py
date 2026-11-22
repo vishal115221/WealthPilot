@@ -4,8 +4,8 @@ Regimes are classified using completed candles available on each trade's
 signal date. This is descriptive trade-ledger analysis, not a portfolio
 simulation or a strategy-selection rule.
 """
-from config.capabilities import require_capability
 from __future__ import annotations
+from config.capabilities import require_capability
 
 import math
 import pandas as pd
