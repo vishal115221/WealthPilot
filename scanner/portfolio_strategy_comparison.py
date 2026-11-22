@@ -3,6 +3,7 @@
 Consumes completed portfolio simulations; it does not execute trades. Candidate
 and baseline must use identical simulation assumptions and daily valuation dates.
 """
+from config.capabilities import require_capability
 from __future__ import annotations
 
 import math
@@ -66,6 +67,7 @@ def evaluate_portfolio_strategy_comparison(
     benchmark: pd.DataFrame,
 ) -> dict:
     """Compare daily portfolio equity curves under exactly matched assumptions."""
+    require_capability("research.backtesting")
     candidate_cfg = _normalise_config(candidate_config, "candidate")
     baseline_cfg = _normalise_config(baseline_config, "baseline")
     if candidate_cfg != baseline_cfg:
