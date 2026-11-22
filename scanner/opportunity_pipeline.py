@@ -110,6 +110,7 @@ def analyze_opportunities(scan_result: dict, *, ai_service, estimated_cost_inr: 
             "symbol": item["signal"].symbol,
             "strategy_id": item["strategy_id"],
             "strategy_name": item["strategy_name"],
+            "horizon": item["signal"].strategy,
             "score": item["signal"].score,
             "entry_reference": item["signal"].entry_price,
             "stop_loss_reference": item["signal"].stop_loss,
