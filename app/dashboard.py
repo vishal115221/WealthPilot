@@ -594,8 +594,8 @@ def render_markets():
         "Markets & Opportunities",
         "Explore supported instruments, then apply a trading style. Catalogue data is separate from live prices.",
     )
-    tab_catalogue, tab_intraday, tab_market_analyst, tab_history = st.tabs([
-        "Instrument Explorer", "Intraday Research", "AI Market Analyst", "Historical Chart"
+    tab_catalogue, tab_intraday, tab_swing, tab_market_analyst, tab_history = st.tabs([
+        "Instrument Explorer", "Intraday Research", "Swing Research", "AI Market Analyst", "Historical Chart"
     ])
 
     with tab_catalogue:
@@ -1135,9 +1135,8 @@ def render_markets():
         with market_wide_tab:
             st.subheader("Market-wide NSE cash-equity discovery")
             st.caption(
-                "Evaluates every active NSE cash equity in your Zerodha instrument master "
-                "against all registered swing and intraday strategies. No top-25 pre-filter. "
-                "Runs in a background worker; historical Zerodha candles only. Research only."
+                "Evaluates every active NSE cash equity using intraday candles and intraday strategies only. "
+                "No swing strategies or daily candles are used in this section. Research only."
             )
             market_store = InstrumentStore()
             active_nse_equities = market_store.list_instruments(
@@ -1153,9 +1152,8 @@ def render_markets():
                 )
             else:
                 st.info(
-                    "This scanner evaluates the complete stored NSE cash-equity universe. "
-                    "All registered strategies are evaluated; market regime affects ranking, "
-                    "not whether a strategy runs. It does not place orders."
+                    "This scanner evaluates the complete stored NSE cash-equity universe using only intraday strategies. "
+                    "It does not evaluate swing setups or place orders."
                 )
                 from scanner.market_scan_jobs import (
                     create_market_scan_job, get_market_scan_job, run_market_scan_job,
@@ -1165,14 +1163,11 @@ def render_markets():
                     "Scan Entire NSE — All Strategies",
                     type="primary",
                     key="wp_start_full_market_scan",
-                    disabled=not (
-                        capability_active("strategy.intraday", "segment.nse_cash")
-                        and capability_active("strategy.swing", "segment.nse_cash")
-                    ),
+                    disabled=not capability_active("strategy.intraday", "segment.nse_cash"),
                 ):
                     try:
                         job_id = create_market_scan_job()
-                        run_market_scan_job(job_id, active_nse_equities)
+                        run_market_scan_job(job_id, active_nse_equities, horizon="INTRADAY")
                         st.session_state["wp_full_market_scan_job_id"] = job_id
                         st.session_state.pop("wp_full_market_scan_result", None)
                         active_job_id = job_id
@@ -1205,14 +1200,10 @@ def render_markets():
                             )
                             summary = st.columns(4)
                             summary[0].metric("NSE universe", f"{result.get('universe_count', 0):,}")
-                            summary[1].metric("Daily data", f"{result.get('symbols_daily_fetched', 0):,}")
-                            summary[2].metric("Intraday data", f"{result.get('symbols_intraday_fetched', 0):,}")
+                            summary[1].metric("Intraday data", f"{result.get('symbols_fetched', 0):,}")
+                            summary[2].metric("Strategies", len(result.get("strategies_available", [])))
                             summary[3].metric("Strategy evaluations", f"{result.get('strategies_evaluated', 0):,}")
-                            regime = result.get("market_regime") or {}
-                            st.write(
-                                f"**Market regime:** {regime.get('regime', 'UNCLASSIFIED')} · "
-                                f"{regime.get('reason', 'No regime explanation available')}"
-                            )
+                            st.write("**Scan type:** Intraday only · 5-minute historical candles")
                             candidates = result.get("candidates") or []
                             if candidates:
                                 rows = []
@@ -1228,7 +1219,7 @@ def render_markets():
                                         "Regime suitability": item.get("regime_suitability"),
                                         "Direction": signal.get("direction", "—"),
                                     })
-                                st.subheader("Top multi-strategy opportunities")
+                                st.subheader("Top intraday opportunities")
                                 display_table(pd.DataFrame(rows))
                             else:
                                 st.warning("No qualifying long candidates were found. No trade is preferable to a weak setup.")
@@ -1244,6 +1235,84 @@ def render_markets():
                             )
                     except Exception as exc:
                         st.error(f"Could not read scan job status: {exc}")
+
+    with tab_swing:
+        st.subheader("Market-wide NSE swing discovery")
+        st.caption(
+            "Evaluates every active NSE cash equity using daily candles and swing strategies only. "
+            "Intraday strategies and intraday candles are excluded. Research only."
+        )
+        swing_instruments = InstrumentStore().list_instruments(
+            market="INDIA", exchange="NSE", segment="CASH",
+            instrument_type="SPOT", asset_class="EQUITY", active_only=True,
+        )
+        st.metric("Active NSE cash equities in catalogue", f"{len(swing_instruments):,}")
+        if not swing_instruments:
+            st.info("Refresh the NSE cash catalogue in Instrument Explorer first.")
+        else:
+            st.info("This section evaluates swing setups only. It does not place orders.")
+            from scanner.market_scan_jobs import (
+                create_market_scan_job, get_market_scan_job, run_market_scan_job,
+            )
+            swing_job_id = st.session_state.get("wp_full_swing_scan_job_id")
+            if st.button(
+                "Scan Entire NSE — Swing Strategies",
+                type="primary", key="wp_start_full_swing_scan",
+                disabled=not capability_active("strategy.swing", "segment.nse_cash"),
+            ):
+                try:
+                    new_job_id = create_market_scan_job()
+                    run_market_scan_job(new_job_id, swing_instruments, horizon="SWING")
+                    st.session_state["wp_full_swing_scan_job_id"] = new_job_id
+                    swing_job_id = new_job_id
+                    st.success("Full NSE swing scan queued.")
+                except Exception as exc:
+                    st.error(f"Could not queue swing scan: {exc}")
+            if swing_job_id:
+                try:
+                    job = get_market_scan_job(swing_job_id)
+                    st.caption(f"Scan job: {swing_job_id[:10]} · Started: {job.get('created_at', '—')}")
+                    if job["status"] in ("QUEUED", "RUNNING"):
+                        done = int(job.get("progress_completed") or 0)
+                        total = int(job.get("progress_total") or len(swing_instruments))
+                        st.info(f"{job['status']} · Processed {done:,} of {total:,} stocks · Current: {job.get('current_symbol') or 'Starting'}")
+                        st.progress(min(1.0, done / total) if total else 0.0)
+                        if st.button("Refresh swing scan progress", key="wp_refresh_swing_scan"):
+                            st.rerun()
+                    elif job["status"] == "FAILED":
+                        st.error(f"Swing scan failed: {job.get('error') or 'Unknown error'}")
+                    elif job["status"] == "COMPLETED":
+                        result = job.get("result") or {}
+                        st.success(f"Swing scan completed: {result.get('universe_count', 0):,} stocks attempted; {result.get('candidate_count', 0):,} candidates found.")
+                        m = st.columns(4)
+                        m[0].metric("NSE universe", f"{result.get('universe_count', 0):,}")
+                        m[1].metric("Daily data", f"{result.get('symbols_fetched', 0):,}")
+                        m[2].metric("Swing strategies", len(result.get("strategies_available", [])))
+                        m[3].metric("Strategy evaluations", f"{result.get('strategies_evaluated', 0):,}")
+                        candidates = result.get("candidates") or []
+                        if candidates:
+                            rows = []
+                            for item in candidates[:50]:
+                                signal = item.get("signal") or {}
+                                if not isinstance(signal, dict):
+                                    signal = vars(signal) if hasattr(signal, "__dict__") else {}
+                                rows.append({
+                                    "Symbol": signal.get("symbol", "—"),
+                                    "Strategy": item.get("strategy_id", "—"),
+                                    "Base score": item.get("base_score", signal.get("score")),
+                                    "Adaptive score": item.get("adaptive_score"),
+                                    "Direction": signal.get("direction", "—"),
+                                })
+                            st.subheader("Top swing opportunities")
+                            display_table(pd.DataFrame(rows))
+                        else:
+                            st.warning("No qualifying long swing candidates were found.")
+                        if result.get("fetch_errors"):
+                            st.warning(f"{len(result['fetch_errors']):,} daily-data requests failed; coverage is incomplete.")
+                            display_table(pd.DataFrame(result["fetch_errors"][:50]))
+                        st.caption("Daily historical research only. No orders were placed.")
+                except Exception as exc:
+                    st.error(f"Could not read swing scan job status: {exc}")
 
     with tab_market_analyst:
         st.subheader("AI Market Analyst")
