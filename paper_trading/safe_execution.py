@@ -17,7 +17,7 @@ from paper_trading.execution import (
 from paper_trading.daily_pnl_tracker import update_daily_pnl
 from data.zerodha_quote_service import fetch_paper_position_quotes
 from risk_manager.engine import evaluate_paper_trade
-from config.capabilities import require_capability, require_capabilities
+from config.capabilities import require_capability
 
 
 def execute_approved_paper_order(
