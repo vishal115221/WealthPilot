@@ -15,7 +15,7 @@ import streamlit as st
 
 from backtesting.engine import run_backtest
 from config.settings import settings
-from config.capabilities import list_capabilities, set_capability_enabled
+from config.capabilities import list_capabilities, set_capability_enabled, require_capabilities
 from ai_layer.budget import (
     DEFAULT_DB_PATH as PROJECT_BUDGET_DB_PATH,
     ProjectBudget,
@@ -1952,6 +1952,7 @@ def render_analytics():
             key="wp_run_strategy_backtest",
         ):
             try:
+                require_capabilities(("research.backtesting", "strategy.swing"))
                 with st.spinner("Running moving-average/RSI historical simulation..."):
                     strategy_prices = fetch_history(
                         strategy_symbol.strip(), period=strategy_period, interval="1d"
@@ -2026,6 +2027,7 @@ def render_analytics():
             key="wp_run_swing_backtest",
         ):
             try:
+                require_capabilities(("research.backtesting", "strategy.swing"))
                 from scanner.swing_backtest import evaluate_swing_strategy_history
 
                 with st.spinner(
@@ -2182,6 +2184,7 @@ def render_analytics():
                 st.warning("Use no more than 30 symbols per run to keep data requests manageable.")
             else:
                 try:
+                    require_capabilities(("research.backtesting", "strategy.swing"))
                     from scanner.swing_portfolio_backtest import evaluate_swing_portfolio
 
                     histories = {}
@@ -2292,6 +2295,7 @@ def render_analytics():
         )
         if st.button("Evaluate scanner history", type="primary", key="wp_evaluate_scanner"):
             try:
+                require_capabilities(("research.backtesting", "strategy.swing"))
                 with st.spinner("Evaluating historical signals and Nifty 50..."):
                     prices = fetch_history(
                         symbol.strip(), period=period, interval="1d"
@@ -2390,6 +2394,7 @@ def render_analytics():
             key="wp_run_walk_forward",
         ):
             try:
+                require_capabilities(("research.backtesting", "strategy.swing"))
                 from scanner.walk_forward import walk_forward_validate
 
                 with st.spinner("Running rolling training and unseen test windows..."):
