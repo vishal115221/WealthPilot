@@ -158,18 +158,27 @@ class ZerodhaMarketDataProvider:
         return self._instrument_cache[exchange].copy()
 
     def resolve_instrument_token(
-        self, symbol: str, *, exchange: str = "NSE"
+        self, symbol: str, *, exchange: str = "NSE",
+        capability_db_path=None, segment_id: str | None = None,
     ) -> int:
-        trading_symbol = _exchange_symbol(symbol, exchange).split(":", 1)[1]
-        instruments = self.get_instruments(exchange)
+        effective_exchange = (
+            str(symbol).split(":", 1)[0]
+            if ":" in str(symbol) else exchange
+        )
+        _require_exchange_capability(
+            effective_exchange, segment_id=segment_id,
+            capability_db_path=capability_db_path,
+        )
+        trading_symbol = _exchange_symbol(symbol, effective_exchange).split(":", 1)[1]
+        instruments = self.get_instruments(effective_exchange)
         matches = instruments.loc[
             instruments["tradingsymbol"].astype(str).str.upper() == trading_symbol
         ]
         if matches.empty:
-            raise LookupError(f"Instrument not found: {exchange.upper()}:{trading_symbol}")
+            raise LookupError(f"Instrument not found: {effective_exchange.upper()}:{trading_symbol}")
         if len(matches) > 1:
             raise LookupError(
-                f"Multiple instruments match {exchange.upper()}:{trading_symbol}; "
+                f"Multiple instruments match {effective_exchange.upper()}:{trading_symbol}; "
                 "resolve the exact contract instead."
             )
         return int(matches.iloc[0]["instrument_token"])
@@ -227,7 +236,12 @@ class ZerodhaMarketDataProvider:
             to_date = _as_ist_datetime(to_date, end=True)
         if from_date > to_date:
             raise ValueError("from_date must be on or before to_date.")
-        token = self.resolve_instrument_token(symbol, exchange=exchange)
+        token = self.resolve_instrument_token(
+            symbol,
+            exchange=effective_exchange,
+            capability_db_path=capability_db_path,
+            segment_id=segment_id,
+        )
         kite_interval = KITE_INTERVALS[interval]
         max_chunk_days = {
             "minute": 25,
