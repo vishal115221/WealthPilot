@@ -2,6 +2,11 @@ import pandas as pd
 import pytest
 
 from scanner.evaluation import evaluate_scanner_history
+import scanner.evaluation as evaluation_module
+from config.capabilities import (
+    set_capability_enabled, require_capability as real_require_capability,
+    CapabilityDisabledError,
+)
 
 
 def _prices(rows=180, start=100.0, daily_return=0.002):
@@ -103,3 +108,16 @@ def test_empty_trade_summary_has_consistent_metric_fields():
     assert result["gross_profit_pct_sum"] == 0.0
     assert result["gross_loss_pct_sum"] == 0.0
     assert result["trade_sequence_drawdown_pct"] is None
+
+
+
+def test_backtesting_capability_blocks_scanner_evaluation(tmp_path, monkeypatch):
+    capability_db = tmp_path / "capabilities.db"
+    set_capability_enabled("research.backtesting", False, db_path=capability_db)
+    monkeypatch.setattr(
+        evaluation_module, "require_capability",
+        lambda capability_id: real_require_capability(capability_id, db_path=capability_db),
+    )
+
+    with pytest.raises(CapabilityDisabledError, match="disabled"):
+        evaluate_scanner_history(_prices(), horizons=(5,))
