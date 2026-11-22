@@ -5,6 +5,7 @@ from scanner.signal_adapters import (
     intraday_result_to_signal,
     adapt_scan_result,
     list_strategy_adapters,
+    swing_result_to_signal,
 )
 
 
@@ -154,3 +155,31 @@ def test_strategy_catalogue_reports_effective_availability(tmp_path):
     assert rows["SWING"]["available"] is False
     assert rows["SWING"]["research_only"] is True
     assert "disabled" in rows["SWING"]["blocked_reason"]
+
+
+
+def test_unified_dispatcher_supports_swing_contract(tmp_path):
+    scan = {
+        "symbol": "RELIANCE.NS",
+        "date": "2026-11-13",
+        "score": 85,
+        "score_coverage": "100%",
+        "signal": "BULLISH_SETUP",
+        "risk_flags": "NONE",
+        "data_source": "Zerodha historical candles",
+    }
+    setup = {
+        "setup_status": "ELIGIBLE_FOR_PAPER_RISK_REVIEW",
+        "setup_reason": "Deterministic swing checks passed.",
+        "entry_reference": 100.0,
+        "stop_loss": 96.5,
+        "target_1": 105.25,
+        "target_2": 108.75,
+        "research_only": True,
+    }
+    signal = adapt_scan_result(
+        "SWING", scan, setup, db_path=tmp_path / "capabilities.db"
+    )
+    assert signal.strategy == "SWING"
+    assert signal.direction == "LONG"
+    assert signal.research_only is True
