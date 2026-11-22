@@ -2,6 +2,7 @@
 import pytest
 
 import paper_trading.execution as execution_module
+from config.capabilities import set_capability_enabled, CapabilityDisabledError
 
 from paper_trading.ledger import initialize_ledger, get_account
 from paper_trading.execution import (
@@ -290,3 +291,28 @@ def test_stop_loss_can_be_configured_for_existing_legacy_position(paper_db):
     )
     assert set_position_stop_loss("INFY", "NSE", 95, paper_db) is True
     assert get_paper_positions(paper_db)[0]["stop_price"] == 95
+
+
+
+def test_disabled_paper_blocks_new_buy_but_allows_risk_reducing_sell(paper_db, tmp_path):
+    capability_db = tmp_path / "capabilities.db"
+    _execute_paper_order(
+        "INFY", "NSE", "BUY", 5, 100,
+        fee_rate=0, db_path=paper_db,
+        capability_db_path=capability_db,
+    )
+    set_capability_enabled("trading.paper", False, db_path=capability_db)
+
+    with pytest.raises(CapabilityDisabledError, match="disabled"):
+        _execute_paper_order(
+            "TCS", "NSE", "BUY", 1, 100,
+            db_path=paper_db, capability_db_path=capability_db,
+        )
+
+    result = _execute_paper_order(
+        "INFY", "NSE", "SELL", 2, 110,
+        fee_rate=0, db_path=paper_db,
+        capability_db_path=capability_db,
+    )
+    assert result["status"] == "FILLED"
+    assert get_paper_positions(paper_db)[0]["quantity"] == 3
