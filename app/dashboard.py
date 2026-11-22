@@ -2771,10 +2771,14 @@ def render_ai_assistant():
         "Chat naturally about everyday questions, Python, trading concepts and "
         "WealthPilot. The assistant is research-only and cannot place or approve orders."
     )
+    ai_available = capability_active("ai.assistant")
+    if not ai_available:
+        st.info("AI Assistant is disabled or unavailable. Enable it in Settings after its readiness requirements are met.")
     enabled = st.checkbox(
         "Enable AI for this session",
         value=False,
         key="wp_local_ai_enabled",
+        disabled=not ai_available,
         help="No request is sent until you enable this checkbox and submit a question.",
     )
     import os
@@ -2807,8 +2811,9 @@ def render_ai_assistant():
             "Include latest Stock Scanner results in AI context",
             value=False,
             key="wp_ai_include_scanner_context",
+            disabled=not capability_active("strategy.swing"),
             help="Sends a bounded summary of the latest daily historical scanner output to the selected AI provider.",
-        )
+        ) and capability_active("strategy.swing")
         st.caption(
             f"{len(scanner_results)} stored scanner rows available. "
             "Only successful rows and selected technical fields are shared; "
@@ -2824,8 +2829,9 @@ def render_ai_assistant():
             "Include latest automated intraday scan in AI context",
             value=False,
             key="wp_ai_include_intraday_context",
+            disabled=not capability_active("strategy.intraday"),
             help="Shares a bounded summary of the existing 5m/15m/daily historical scanner output.",
-        )
+        ) and capability_active("strategy.intraday")
         st.caption(
             f"{len(intraday_results)} stored intraday scan rows available. "
             "Stale data and timeframe conflicts remain explicitly visible."
@@ -2838,7 +2844,7 @@ def render_ai_assistant():
 
     question = st.chat_input(
         "Message WealthPilot... Ask anything.",
-        disabled=not enabled or not capability_active("ai.assistant"),
+        disabled=not enabled or not ai_available,
     )
     if question:
         history.append({"role": "user", "content": question})
