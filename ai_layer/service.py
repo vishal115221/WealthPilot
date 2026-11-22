@@ -69,11 +69,18 @@ class AIResearchService:
         if normalized_task == "COMPARE_RESEARCH_CANDIDATES":
             require_capability("ai.opportunity_reports", **capability_kwargs)
             signal_horizons = {
-                getattr(signal, "strategy", None)
+                (signal.get("strategy") if isinstance(signal, dict)
+                 else getattr(signal, "strategy", None))
                 for signal in signals
             }
-            if not signal_horizons and isinstance(market_context, dict) and "market_wide_candidates" in market_context:
-                signal_horizons.add("INTRADAY")
+            signal_horizons.discard(None)
+            if not signal_horizons and isinstance(market_context, dict):
+                strategy_candidates = market_context.get("strategy_candidates", [])
+                for candidate in strategy_candidates:
+                    if isinstance(candidate, dict) and candidate.get("horizon"):
+                        signal_horizons.add(candidate["horizon"])
+                if not signal_horizons and "market_wide_candidates" in market_context:
+                    signal_horizons.add("INTRADAY")
             for horizon in sorted(signal_horizons):
                 capability_id = {
                     "SWING": "strategy.swing",
