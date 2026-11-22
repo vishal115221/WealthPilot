@@ -1,6 +1,9 @@
 import pytest
 
-from ai_layer.scanner_context import build_scanner_research_context
+from ai_layer.scanner_context import (
+    build_intraday_research_context,
+    build_scanner_research_context,
+)
 
 
 def test_builds_bounded_historical_research_context():
@@ -12,7 +15,7 @@ def test_builds_bounded_historical_research_context():
                 "close": 1500.25,
                 "score": 72,
                 "signal": "BULLISH_SETUP",
-                "data_source": "Yahoo Finance historical (third-party)",
+                "data_source": "Zerodha Kite historical candles",
                 "error": None,
                 "api_key": "must-not-leak",
             },
@@ -27,10 +30,17 @@ def test_builds_bounded_historical_research_context():
     assert context["excluded_error_count"] == 1
     assert context["candidates"][0]["symbol"] == "RELIANCE.NS"
     assert context["candidates"][0]["score"] == 72
+    assert context["data_sources"] == ["Zerodha Kite historical candles"]
     assert "api_key" not in context["candidates"][0]
     assert context["research_only"] is True
     assert context["execution_authority"] is False
     assert context["risk_override_authority"] is False
+
+
+def test_empty_scanner_context_defaults_to_zerodha_source():
+    context = build_scanner_research_context([], scanned_at="2026-11-20T10:00:00+05:30")
+    assert context["data_sources"] == ["Zerodha Kite historical candles"]
+    assert "historical candle" in context["data_freshness_note"]
 
 
 def test_rejects_invalid_input_and_candidate_limit():
@@ -67,8 +77,6 @@ def test_caps_candidates_and_does_not_treat_scanner_classification_as_trade_dire
 
 
 def test_intraday_context_marks_data_non_live_and_filters_errors():
-    from ai_layer.scanner_context import build_intraday_research_context
-
     context = build_intraday_research_context([
         {
             "symbol": "RELIANCE.NS",
@@ -93,12 +101,18 @@ def test_intraday_context_marks_data_non_live_and_filters_errors():
     assert candidate["intraday_age_minutes"] == 45
     assert candidate["data_status"] == "STALE_DURING_MARKET_HOURS"
     assert "api_key" not in candidate
+    assert context["data_source"] == "Zerodha Kite historical candles"
+    assert "historical Zerodha data" in context["data_freshness_note"]
     assert context["research_only"] is True
 
 
-def test_intraday_context_validates_input():
-    from ai_layer.scanner_context import build_intraday_research_context
+def test_empty_intraday_context_uses_zerodha_source():
+    context = build_intraday_research_context([], scanned_at="2026-11-20T12:00:00+05:30")
+    assert context["data_source"] == "Zerodha Kite historical candles"
+    assert context["candidate_count"] == 0
 
+
+def test_intraday_context_validates_input():
     with pytest.raises(TypeError):
         build_intraday_research_context({})
     with pytest.raises(ValueError):
