@@ -78,6 +78,18 @@ Each strategy is a plug-in with a common contract:
 
 Swing, intraday, futures, and options must not be implemented as one generic signal. Futures need expiry, rollover, basis, lot/tick, margin, and contract-risk handling. Options need chain/contract data, expiry, strike selection, Greeks/IV where available, liquidity checks, payoff diagrams, margin, max-loss calculation, and expiry/assignment handling. Options selling must be limited to defined-risk strategies unless a separately validated bounded-risk model explicitly supports otherwise.
 
+## 5A. Implemented normalized strategy dispatch
+
+The current NSE cash research strategies now have a shared, capability-governed dispatch entry point in `scanner.signal_adapters`:
+
+- `INTRADAY` maps automated intraday scan output plus deterministic setup review into the common `StrategySignal` contract.
+- `SWING` maps daily scanner output plus deterministic swing setup review into the same contract.
+- `adapt_scan_result` is the common dispatcher. It checks the strategy capability and all transitive market, exchange, and segment dependencies before adapting a result.
+- `list_strategy_adapters` exposes registered strategies, supported timeframe/universe, readiness, enabled state, and effective block reason for UI/API use.
+- The dispatch table is explicitly registered. Unknown strategies are rejected. AI-generated proposal metadata is never executable code and cannot register itself as an adapter.
+
+This normalizes existing scanner outputs; it does not yet replace the individual scanner implementations with one generic scanner. Signals remain research-only. Risk sizing, preview, explicit user approval, paper ledger submission, and kill-switch checks remain separate downstream gates. Only NSE cash intraday and swing are registered today.
+
 ## 6. Shared portfolio, risk, and execution services
 
 - Use a central portfolio allocator and risk engine across enabled strategies and asset classes.
