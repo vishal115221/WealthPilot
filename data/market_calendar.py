@@ -117,6 +117,31 @@ class MarketCalendarService:
         return not schedule.empty
 
 
+    def session_close_at(self, exchange: str, trading_date: date | str):
+        """Return the official scheduled close as a timezone-aware datetime.
+
+        Returns None when the exchange has no regular session on the date.
+        Special-session hours require an explicit exchange-notice override and
+        are intentionally not guessed by this offline calendar service.
+        """
+        day = _as_date(trading_date)
+        calendar = self._calendar(exchange)
+        try:
+            schedule = calendar.schedule(
+                start_date=day.isoformat(),
+                end_date=day.isoformat(),
+            )
+        except Exception as exc:
+            raise MarketCalendarUnavailable(
+                f"Could not resolve the {exchange} session close for {day}."
+            ) from exc
+        if schedule.empty:
+            return None
+        close_value = schedule.iloc[0]["market_close"]
+        return close_value.to_pydatetime() if hasattr(close_value, "to_pydatetime") else close_value
+
+
+
 default_market_calendar = MarketCalendarService()
 
 
