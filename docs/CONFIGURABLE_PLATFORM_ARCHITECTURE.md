@@ -140,3 +140,8 @@ Every delivery gate requires unit, integration, failure-mode, and regression tes
 At the current baseline, WealthPilot has Zerodha-first Indian market-data paths, NSE cash-equity research, an NSE/NFO instrument catalogue, intraday and swing research/backtesting components, and a paper-trading foundation. The existing risk engine explicitly documents a narrower long-only NSE cash-equity scope. The current settings hard-code PAPER mode and reject live enablement. The dashboard's LIVE portfolio selector is read-only.
 
 Therefore, futures/options execution, US/BSE/MCX coverage, and live order execution must not be described as ready merely because the target architecture includes them. Their readiness must be earned through the delivery gates above.
+
+
+### Paper trading disable semantics
+
+Disabling the Paper trading capability blocks new simulated BUY exposure at both the safe execution wrapper and the internal ledger execution boundary. It does not block risk-reducing SELL actions that reduce or close an existing position; this prevents a settings change from trapping open paper positions.
