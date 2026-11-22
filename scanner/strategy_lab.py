@@ -27,11 +27,11 @@ def evaluate_strategy_experiment(
 
     A trade is included in a period only when both its entry and exit dates
     fall inside that period. Boundary-crossing trades are excluded to avoid
-    require_capability("research.backtesting")
     assigning outcomes to a period whose information horizon overlaps another.
     Drawdown is calculated on the compounded sequence of trade returns, not a
     daily portfolio equity curve.
     """
+    require_capability("research.backtesting")
     if not isinstance(minimum_trades_per_oos_period, int) or minimum_trades_per_oos_period < 1:
         raise ValueError("minimum_trades_per_oos_period must be a positive integer.")
     if not math.isfinite(float(maximum_drawdown_pct)) or maximum_drawdown_pct <= 0:
