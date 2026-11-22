@@ -164,7 +164,7 @@ The persistent capability registry now records an explicit schema version. Exist
 
 ### Paper preview enforcement
 
-The Swing scanner's Paper risk preview requires Paper trading, NSE cash, and Swing capabilities. A disabled capability returns a blocked preview with the reason rather than showing a misleading approval-ready state. This is separate from position monitoring and risk-reducing exits, which must remain available for existing positions.
+A Paper risk preview requires Paper trading, NSE cash, and the capability for the strategy that produced the setup. A disabled capability returns a blocked preview with the reason rather than showing a misleading approval-ready state. This is separate from position monitoring and risk-reducing exits, which must remain available for existing positions.
 
 
 ### Transitive dependency and provider-boundary enforcement
