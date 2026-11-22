@@ -3,8 +3,8 @@
 This evaluates what the market did AFTER each regime observation. It does not
 simulate a trading strategy, assume fills, or represent investable returns.
 """
-from config.capabilities import require_capability
 from __future__ import annotations
+from config.capabilities import require_capability
 
 import math
 import pandas as pd
