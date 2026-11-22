@@ -34,6 +34,12 @@ def _market_session_open(now):
 
 
 def _audit(event_type, reason, db_path, details=None):
+    with _connect(db_path) as connection:
+        audit_table = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='paper_risk_audit'"
+        ).fetchone()
+    if audit_table is None:
+        return
     record_paper_risk_event(
         event_type, "SYSTEM", "NSE", "WORKER", reason,
         details=details or {}, db_path=db_path,
@@ -214,7 +220,7 @@ def run_monitoring_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None, atr_
         quote_fetcher=derivative_quote_fetcher,
     )
     if derivative_result["status"] not in {"IDLE", "NOT_DUE", "NO_SESSION"}:
-        _audit("DERIVATIVE_SQUAREOFF", derivative_result["status"], db_path, {
+        _audit("WORKER_HEARTBEAT", "DERIVATIVE_SQUAREOFF_" + derivative_result["status"], db_path, {
             "positions": derivative_result.get("positions", 0),
             "closed": len(derivative_result.get("closed", [])),
             "failed": len(derivative_result.get("failed", [])),
