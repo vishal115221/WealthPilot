@@ -130,7 +130,7 @@ def scan_fno_universe(store: InstrumentStore, *, horizon="INTRADAY",
     if not underlyings:
         raise ValueError("No active stock F&O contracts. Refresh the Zerodha NFO instrument master first.")
     cfg = HORIZONS[horizon]
-    results, errors, option_jobs = [], [], []
+    results, errors, option_jobs, future_jobs = [], [], [], []
     for i, underlying in enumerate(underlyings, 1):
         try:
             frame = candle_fetcher(underlying, "NSE", "segment.nse_cash", cfg["period"], cfg["interval"])
@@ -155,6 +155,37 @@ def scan_fno_universe(store: InstrumentStore, *, horizon="INTRADAY",
             errors.append({"underlying": underlying, "error": str(exc)})
         if progress_callback:
             progress_callback({"completed": i, "total": len(underlyings), "underlying": underlying})
+
+    for offset in range(0, len(future_jobs), 100):
+        batch = future_jobs[offset:offset + 100]
+        symbols = [f"NFO:{x.provider_symbol or x.symbol}" for _, x, _ in batch]
+        try:
+            quotes = quote_fetcher(symbols, "segment.nfo_futures")
+        except Exception as exc:
+            for row, _, _ in batch:
+                row["future_quote_status"] = f"UNAVAILABLE: {exc}"
+            continue
+        for row, contract, underlying_atr in batch:
+            symbol = f"NFO:{contract.provider_symbol or contract.symbol}"
+            last, volume, oi, bid, ask, spread = _quote_metrics(quotes.get(symbol) or {})
+            if last is None or volume <= 0 or oi <= 0 or spread is None or spread > MAX_OPTION_SPREAD_PCT:
+                row["future_quote_status"] = "MISSING_OR_ILLIQUID_QUOTE"
+                continue
+            distance = 1.5 * underlying_atr
+            stop = last - distance if row["direction"] == "BULLISH" else last + distance
+            target = last + 2 * distance if row["direction"] == "BULLISH" else last - 2 * distance
+            if stop <= 0 or (row["direction"] == "BEARISH" and target <= 0):
+                row["future_quote_status"] = "INVALID_RISK_LEVELS"
+                continue
+            row.update({
+                "future_quote_status": "QUOTED",
+                "future_entry": round(last, 2),
+                "future_stop_loss": round(stop, 2),
+                "future_target": round(target, 2),
+                "future_bid": bid, "future_ask": ask,
+                "future_spread_pct": round(spread, 3),
+                "future_volume": int(volume), "future_open_interest": int(oi),
+            })
 
     for offset in range(0, len(option_jobs), 100):
         batch = option_jobs[offset:offset + 100]
