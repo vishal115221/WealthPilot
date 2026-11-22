@@ -1872,6 +1872,10 @@ def render_scanner():
                     preview_rows = []
                     preview_by_symbol = {}
                     setup_by_symbol = {}
+                    scan_result_by_symbol = {
+                        str(item.get("symbol", "")).strip().upper(): item
+                        for item in automated_results
+                    }
                     for candidate_symbol, candidate_setup in eligible_candidates:
                         preview = build_paper_trade_preview(
                             candidate_setup,
@@ -1905,6 +1909,48 @@ def render_scanner():
                         "A READY preview is not an order approval. Risk estimates assume the "
                         "stop executes as planned; gaps, slippage and actual fees can increase losses."
                     )
+
+                    if settings.operating_mode == "SEMI_AUTOMATED":
+                        st.subheader("Create semi-automated approval proposal")
+                        st.caption(
+                            "This saves the selected eligible scanner candidate to the Trade "
+                            "Approval Inbox. It does not approve or execute an order."
+                        )
+                        if st.button(
+                            "Send candidate to Trade Approval Inbox",
+                            key="wp_create_intraday_trade_proposal",
+                            disabled=(
+                                selected_preview["preview_status"]
+                                != "READY_FOR_EXPLICIT_PAPER_APPROVAL"
+                            ),
+                        ):
+                            try:
+                                from scanner.signal_adapters import intraday_result_to_signal
+                                from trading_modes.proposal_factory import (
+                                    build_trade_proposal_from_preview,
+                                )
+                                from trading_modes.trade_approval import create_trade_proposal
+
+                                scan_result = scan_result_by_symbol.get(
+                                    str(selected_candidate).strip().upper()
+                                )
+                                if scan_result is None:
+                                    raise ValueError(
+                                        "The original scanner result is unavailable. Run the scan again."
+                                    )
+                                proposal = build_trade_proposal_from_preview(
+                                    scan_result,
+                                    setup_by_symbol[selected_candidate],
+                                    selected_preview,
+                                    strategy="INTRADAY",
+                                )
+                                created = create_trade_proposal(proposal)
+                                st.success(
+                                    f"Proposal {created['proposal_id'][:12]} saved as "
+                                    f"{created['state']}. No order has been placed."
+                                )
+                            except Exception as exc:
+                                st.error(f"Proposal could not be created: {exc}")
 
                     st.subheader("Manual Paper order confirmation")
                     st.caption(f"Active operating mode: {settings.operating_mode}")
