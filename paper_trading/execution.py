@@ -101,16 +101,18 @@ def _execute_paper_order(
     )
 
     capability_kwargs = {} if capability_db_path is None else {"db_path": capability_db_path}
-    require_capability("trading.paper", **capability_kwargs)
-    require_capability("segment.nse_cash", **capability_kwargs)
-
     strategy = str(strategy).strip().upper()
     if strategy not in {"INTRADAY", "SWING", "UNATTRIBUTED"}:
         raise ValueError("Strategy must be INTRADAY, SWING or UNATTRIBUTED.")
-    if strategy == "INTRADAY":
-        require_capability("strategy.intraday", **capability_kwargs)
-    elif strategy == "SWING":
-        require_capability("strategy.swing", **capability_kwargs)
+    # Disabling Paper blocks new exposure, but must never prevent a risk-reducing
+    # SELL that closes or reduces an existing position.
+    if side == "BUY":
+        require_capability("trading.paper", **capability_kwargs)
+        require_capability("segment.nse_cash", **capability_kwargs)
+        if strategy == "INTRADAY":
+            require_capability("strategy.intraday", **capability_kwargs)
+        elif strategy == "SWING":
+            require_capability("strategy.swing", **capability_kwargs)
 
     stop_price_paise = None
     if stop_price is not None:
