@@ -105,19 +105,54 @@ def list_capabilities(db_path=DEFAULT_DB_PATH):
             for row in connection.execute("SELECT * FROM capability_preferences")
         }
     result = []
+    metadata_by_id = {item["id"]: item for item in CAPABILITIES}
     for item in CAPABILITIES:
         row = rows[item["id"]]
         readiness = item["readiness"]
         required = _REQUIRED_READINESS[item["id"]]
         ready = READY_STATES[readiness] >= READY_STATES[required]
+        dependency_ids = _CAPABILITY_DEPENDENCIES.get(item["id"], ())
+        dependency_states = []
+        for dependency_id in dependency_ids:
+            dependency = metadata_by_id[dependency_id]
+            dependency_row = rows[dependency_id]
+            dependency_ready = (
+                READY_STATES[dependency["readiness"]]
+                >= READY_STATES[_REQUIRED_READINESS[dependency_id]]
+            )
+            dependency_states.append({
+                "id": dependency_id,
+                "name": dependency["name"],
+                "enabled": bool(dependency_row["enabled"]),
+                "ready": dependency_ready,
+            })
+        dependency_block = next(
+            (
+                f"Requires {dependency['name']} to be enabled."
+                if not dependency["enabled"]
+                else f"Requires {dependency['name']} to be ready."
+                for dependency in dependency_states
+                if not dependency["enabled"] or not dependency["ready"]
+            ),
+            None,
+        )
+        own_block = None if ready else (
+            f"Implementation readiness is {readiness}; requires {required}."
+        )
+        enabled = bool(row["enabled"])
+        effective_enabled = enabled and ready and dependency_block is None
         result.append({
             **item,
-            "enabled": bool(row["enabled"]),
+            "enabled": enabled,
+            "effective_enabled": effective_enabled,
             "ready": ready,
             "required_readiness": required,
+            "dependency_ids": list(dependency_ids),
+            "dependencies": dependency_states,
             "updated_at": row["updated_at"],
-            "blocked_reason": None if ready else (
-                f"Implementation readiness is {readiness}; requires {required}."
+            "blocked_reason": own_block,
+            "effective_blocked_reason": own_block or (
+                dependency_block if enabled else None
             ),
         })
     return result
@@ -185,6 +220,7 @@ _CAPABILITY_DEPENDENCIES = {
     "strategy.swing": ("market.india", "exchange.nse", "segment.nse_cash"),
     "strategy.futures": ("market.india", "exchange.nse", "segment.nfo_futures"),
     "strategy.options": ("market.india", "exchange.nse", "segment.nfo_options"),
+    "ai.opportunity_reports": ("ai.assistant",),
 }
 
 
