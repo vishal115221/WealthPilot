@@ -10,6 +10,7 @@ _ALLOWED_FIELDS = (
     "signal", "risk_flags", "components", "data_source",
 )
 _MAX_CANDIDATES = 30
+_ZERODHA_HISTORICAL_SOURCE = "Zerodha Kite historical candles"
 
 
 def _safe_value(value):
@@ -78,13 +79,13 @@ def build_scanner_research_context(results, *, scanned_at=None, max_candidates=2
     return {
         "context_type": "HISTORICAL_SCANNER_RESEARCH",
         "scanned_at": timestamp,
-        "data_sources": sources or ["Yahoo Finance historical (third-party)"],
+        "data_sources": sources or [_ZERODHA_HISTORICAL_SOURCE],
         "candidate_count": len(candidates),
         "excluded_error_count": errors_excluded,
         "candidates": candidates,
         "data_freshness_note": (
-            "Scanner values describe the latest available historical candle at scan time; "
-            "they are not guaranteed live prices."
+            "Scanner values describe the latest available Zerodha historical candle "
+            "at scan time; they are not guaranteed live prices."
         ),
         "research_only": True,
         "execution_authority": False,
@@ -142,12 +143,12 @@ def build_intraday_research_context(results, *, scanned_at=None, max_candidates=
     return {
         "context_type": "INTRADAY_HISTORICAL_RESEARCH",
         "scanned_at": timestamp,
-        "data_source": "Yahoo Finance historical (third-party)",
+        "data_source": _ZERODHA_HISTORICAL_SOURCE,
         "candidate_count": len(candidates),
         "excluded_error_count": errors_excluded,
         "candidates": candidates,
         "data_freshness_note": (
-            "Intraday candles are historical third-party data, not a live market feed. "
+            "Intraday candles are historical Zerodha data, not a live market feed. "
             "Use each candle timestamp and age/status; stale or conflicting timeframes "
             "must be treated as uncertainty, not as a trade trigger."
         ),
