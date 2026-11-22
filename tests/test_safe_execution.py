@@ -391,15 +391,16 @@ def test_cash_entry_requires_explicit_user_action(paper_db):
     assert get_account(paper_db)["available_cash"] == 50_000
 
 
-def test_semi_automated_mode_blocks_manual_cash_entry_even_after_confirmation(
-    paper_db, monkeypatch
+@pytest.mark.parametrize("mode", ["SEMI_AUTOMATED", "FULLY_AUTOMATED"])
+def test_non_manual_modes_block_manual_cash_entry_even_after_confirmation(
+    paper_db, monkeypatch, mode
 ):
     from types import SimpleNamespace
     import paper_trading.safe_execution as safe_execution
 
     monkeypatch.setattr(
         safe_execution, "settings",
-        SimpleNamespace(operating_mode="SEMI_AUTOMATED"),
+        SimpleNamespace(operating_mode=mode),
     )
 
     class CountingQuoteClient(FakeKiteClient):
@@ -411,7 +412,7 @@ def test_semi_automated_mode_blocks_manual_cash_entry_even_after_confirmation(
             return super().quote(instruments)
 
     quote_client = CountingQuoteClient()
-    with pytest.raises(RuntimeError, match="SEMI_AUTOMATED"):
+    with pytest.raises(RuntimeError, match=mode):
         safe_execution.execute_approved_paper_order(
             symbol="INFY",
             exchange="NSE",
