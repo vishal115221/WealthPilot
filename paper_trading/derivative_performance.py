@@ -264,6 +264,15 @@ def update_derivative_daily_pnl_from_marks(
     if now.date().isoformat() != day:
         raise ValueError("now and trading_day must refer to the same local calendar date.")
     with _connect(db_path) as connection:
+        # A new derivative ledger may not have captured its first baseline yet.
+        # Create the table so callers receive the explicit fail-closed error below.
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS paper_derivative_daily_baselines (
+                trading_day TEXT PRIMARY KEY,
+                opening_equity_paise INTEGER NOT NULL,
+                captured_at TEXT NOT NULL
+            )
+        """)
         baseline = connection.execute("""
             SELECT opening_equity_paise FROM paper_derivative_daily_baselines
             WHERE trading_day=?
