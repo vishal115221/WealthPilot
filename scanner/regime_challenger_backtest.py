@@ -4,8 +4,8 @@ Both evaluators are deterministic, use completed daily candles, enter at the
 next session open, and are research-only. They accept a market-regime map
 created from benchmark candles available on or before each signal date.
 """
-from config.capabilities import require_capability
 from __future__ import annotations
+from config.capabilities import require_capability
 
 import math
 import pandas as pd
