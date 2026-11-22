@@ -185,7 +185,7 @@ def execute_derivative_paper_order(
                     underlying, expiry, strike, option_right, lot_size, lots,
                     quantity, average_price_paise, stop_price_paise,
                     margin_reserved_paise, strategy_version, execution_managed
-                ) VALUES (?, ?, 'NFO', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+                ) VALUES (?, ?, 'NFO', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
                 ON CONFLICT(contract_key) DO UPDATE SET
                     lots=excluded.lots, quantity=excluded.quantity,
                     average_price_paise=excluded.average_price_paise,
