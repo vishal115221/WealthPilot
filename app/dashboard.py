@@ -15,6 +15,7 @@ import streamlit as st
 
 from backtesting.engine import run_backtest
 from config.settings import settings
+from config.capabilities import list_capabilities, set_capability_enabled
 from ai_layer.budget import (
     DEFAULT_DB_PATH as PROJECT_BUDGET_DB_PATH,
     ProjectBudget,
@@ -3324,6 +3325,73 @@ def render_settings():
                         st.error(str(exc))
     except Exception as exc:
         st.error(f"Project budget could not be loaded: {exc}")
+
+    st.subheader("Market, strategy and feature controls")
+    st.caption(
+        "Enable or disable capabilities independently. A control is available "
+        "only after its implementation and safety requirements reach the required readiness."
+    )
+    capabilities = list_capabilities()
+    capability_groups = {}
+    for capability in capabilities:
+        capability_groups.setdefault(capability["group"], []).append(capability)
+
+    with st.form("wp_capability_preferences"):
+        pending_capabilities = {}
+        for group_name, group_items in capability_groups.items():
+            with st.expander(group_name, expanded=group_name in ("Markets", "Strategies", "Trading")):
+                for capability in group_items:
+                    left, right = st.columns([2, 3])
+                    pending_capabilities[capability["id"]] = left.checkbox(
+                        capability["name"],
+                        value=capability["enabled"],
+                        key=f'wp_capability_{capability["id"]}',
+                        disabled=not capability["ready"],
+                        help=(
+                            capability["blocked_reason"]
+                            or f'Readiness: {capability["readiness"]}'
+                        ),
+                    )
+                    if capability["ready"]:
+                        right.caption(
+                            f'Ready: {capability["readiness"]} · '
+                            + ("Enabled" if capability["enabled"] else "Disabled")
+                        )
+                    else:
+                        right.warning(
+                            f'Unavailable · {capability["blocked_reason"]}'
+                        )
+        save_capabilities = st.form_submit_button(
+            "Save capability settings", type="primary"
+        )
+
+    if save_capabilities:
+        changed = []
+        rejected = []
+        for capability_id, enabled in pending_capabilities.items():
+            current = next(
+                item for item in capabilities if item["id"] == capability_id
+            )
+            if enabled == current["enabled"]:
+                continue
+            try:
+                set_capability_enabled(capability_id, enabled)
+                changed.append(current["name"])
+            except (ValueError, RuntimeError, KeyError) as exc:
+                rejected.append(f"{current['name']}: {exc}")
+        if changed:
+            st.success("Updated: " + ", ".join(changed))
+        if rejected:
+            st.error("Some settings were not changed: " + "; ".join(rejected))
+        if not changed and not rejected:
+            st.info("No capability settings changed.")
+        st.rerun()
+
+    st.info(
+        "Live trading, futures/options execution, BSE, MCX and US markets are "
+        "currently unavailable in this build. Their controls will unlock only "
+        "after the required adapters, data, risk models, paper validation and tests are complete."
+    )
 
     st.subheader("Trading safety")
     a, b, c = st.columns(3)
