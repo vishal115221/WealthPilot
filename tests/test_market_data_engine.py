@@ -1,6 +1,7 @@
-﻿import pandas as pd
+import pandas as pd
 import pytest
 
+import data.market_data_service as market_data_service
 from data.market_data_service import get_historical_candles
 from data.providers.base import validate_candles
 
@@ -20,7 +21,7 @@ class FakeProvider:
 
 
 def test_service_returns_standard_candles():
-    result = get_historical_candles(FakeProvider(), "RELIANCE")
+    result = get_historical_candles("RELIANCE", provider=FakeProvider())
     assert list(result.columns) == [
         "Open", "High", "Low", "Close", "Volume"
     ]
@@ -28,9 +29,27 @@ def test_service_returns_standard_candles():
     assert result.index.name == "Date"
 
 
+def test_service_defaults_to_zerodha(monkeypatch):
+    calls = {}
+
+    class FakeZerodhaProvider(FakeProvider):
+        name = "zerodha_kite"
+
+        def __init__(self):
+            calls["initialized"] = True
+
+    monkeypatch.setattr(
+        market_data_service, "ZerodhaMarketDataProvider", FakeZerodhaProvider
+    )
+    result = get_historical_candles("RELIANCE")
+
+    assert calls["initialized"] is True
+    assert len(result) == 2
+
+
 def test_service_rejects_blank_symbol():
     with pytest.raises(ValueError):
-        get_historical_candles(FakeProvider(), "  ")
+        get_historical_candles("  ", provider=FakeProvider())
 
 
 def test_validation_rejects_invalid_candle():
