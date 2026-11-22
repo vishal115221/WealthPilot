@@ -26,6 +26,7 @@ def run_historical_swing_baseline(
     This is an actual deterministic strategy evaluation, not an AI-created
     challenger. It does not send orders or approve strategies for deployment.
     """
+    require_capability("research.backtesting")
     require_capability("strategy.swing")
     dataset = load_historical_research_dataset(
         provider,
