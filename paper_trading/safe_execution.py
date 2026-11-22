@@ -335,6 +335,14 @@ def execute_approved_proposal_paper_order(
         db_path=db_path,
     )
     if prior_execution is not None:
+        if (
+            approved["execution_status"] == "EXECUTED"
+            and approved["execution_order_id"] != int(prior_execution["order_id"])
+        ):
+            raise RuntimeError(
+                "Approval record and paper ledger reference different orders; "
+                "manual reconciliation is required."
+            )
         status = mark_trade_proposal_executed(
             proposal_id,
             int(prior_execution["order_id"]),
@@ -343,6 +351,11 @@ def execute_approved_proposal_paper_order(
         prior_execution["proposal_id"] = proposal_id
         prior_execution["proposal_execution_status"] = status["execution_status"]
         return prior_execution
+    if approved["execution_status"] == "EXECUTED":
+        raise RuntimeError(
+            "Approval is marked executed but no matching paper ledger order exists; "
+            "manual reconciliation is required. No new order was created."
+        )
 
     execution = _execute_cash_paper_order(
         symbol=proposal["symbol"],
