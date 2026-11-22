@@ -3,6 +3,7 @@ from datetime import date
 import pytest
 
 from ai_layer.budget import ProjectBudget, ProjectBudgetExceededError
+from config.capabilities import set_capability_enabled, CapabilityDisabledError
 from ai_layer.service import (
     AIProviderNotConfiguredError,
     AIResearchService,
@@ -166,3 +167,22 @@ def test_service_uses_streaming_provider_when_callback_is_supplied(tmp_path):
     )
     assert received == ["partial ", "answer"]
     assert result.brief.summary.startswith("Signal is positive")
+
+
+
+def test_disabled_ai_capability_blocks_provider_call_and_budget_reservation(tmp_path):
+    capability_db = tmp_path / "capabilities.db"
+    set_capability_enabled("ai.assistant", False, db_path=capability_db)
+    budget = make_budget(tmp_path)
+    provider = FakeProvider()
+    service = AIResearchService(
+        budget, provider=provider, enabled=True,
+        capability_db_path=capability_db,
+    )
+
+    with pytest.raises(CapabilityDisabledError, match="disabled"):
+        service.analyze("EXPLAIN_SIGNAL", [signal()], 5)
+
+    assert provider.calls == []
+    assert budget.snapshot()["reserved_inr"] == 0
+    assert budget.snapshot()["spent_inr"] == 0
