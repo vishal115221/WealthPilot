@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 import pytest
 
 from paper_trading.trade_preview import build_paper_trade_preview
+from config.capabilities import set_capability_enabled
 
 
 NOW = datetime(2026, 11, 16, 5, 0, tzinfo=timezone.utc)  # 10:30 IST
@@ -88,3 +89,15 @@ def test_blocks_when_max_concurrent_positions_reached():
 def test_blocks_missing_account_or_invalid_inputs():
     assert preview(account=None)["preview_status"] == "BLOCKED"
     assert preview(setup={**SETUP, "stop_loss": 100})["preview_status"] == "BLOCKED"
+
+
+
+@pytest.mark.parametrize("capability_id", ["trading.paper", "strategy.swing"])
+def test_preview_blocks_when_required_capability_is_disabled(tmp_path, capability_id):
+    capability_db = tmp_path / "capabilities.db"
+    set_capability_enabled(capability_id, False, db_path=capability_db)
+
+    result = preview(capability_db_path=capability_db)
+
+    assert result["preview_status"] == "BLOCKED"
+    assert "disabled" in result["reason"].lower()
