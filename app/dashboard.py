@@ -698,8 +698,13 @@ def render_markets():
         diagnostic = st.session_state.get("wp_nfo_data_diagnostic")
         if diagnostic:
             summary = diagnostic["summary"]
-            status_label = "PASS" if diagnostic["status"] == "PASS" else "FAIL"
+            status_label = diagnostic["status"]
             st.subheader(f"NFO data diagnostics · {status_label}")
+            st.caption(
+                f"Expired active catalogue rows: {summary.get('expired_active_contracts', 0):,} · "
+                f"Approximate NSE regular session: "
+                f"{'Yes' if summary.get('approximate_nse_session') else 'No'}"
+            )
             d1, d2, d3, d4 = st.columns(4)
             d1.metric("Checks passed", summary["passed"])
             d2.metric("Warnings", summary["warnings"])
