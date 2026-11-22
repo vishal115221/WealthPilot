@@ -4,8 +4,8 @@ Thresholds are selected only from completed training-window trades, then frozen
 for the immediately following unseen test window. This is a research study,
 not a live signal or portfolio simulator.
 """
-from config.capabilities import require_capability
 from __future__ import annotations
+from config.capabilities import require_capability
 
 import math
 import pandas as pd
