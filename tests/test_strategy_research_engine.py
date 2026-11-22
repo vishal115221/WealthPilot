@@ -27,6 +27,10 @@ def _proposal():
 def _promotion_evidence(**changes):
     evidence = {
         "holdout_type": "UNTOUCHED_OUT_OF_SAMPLE",
+        "dataset_fingerprint": "a" * 64,
+        "strategy_code_fingerprint": "b" * 64,
+        "holdout_start": "2025-01-01",
+        "holdout_end": "2025-12-31",
         "holdout_frozen_before_evaluation": True,
         "data_quality_passed": True,
         "no_lookahead_review_passed": True,
