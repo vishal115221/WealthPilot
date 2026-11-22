@@ -10,6 +10,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from paper_trading.ledger import DEFAULT_DB_PATH, _connect
 from paper_trading.derivative_ledger import _money_paise
 from paper_trading.instrument_models import PaperInstrument
+from config.capabilities import require_capabilities
 
 
 def _decimal(value, name):
@@ -54,7 +55,7 @@ def execute_derivative_paper_order(
     instrument: PaperInstrument, *, side, lots, quote, now,
     fee_rate=0.001, futures_margin_per_lot=None,
     max_quote_age_seconds=10, max_spread_fraction=0.02,
-    strategy_version=None, db_path=DEFAULT_DB_PATH,
+    strategy_version=None, db_path=DEFAULT_DB_PATH, capability_db_path=None,
 ):
     """Execute a simulated long-only NFO trade in one SQLite transaction.
 
@@ -63,6 +64,10 @@ def execute_derivative_paper_order(
     """
     if not isinstance(instrument, PaperInstrument) or instrument.kind == "CASH":
         raise ValueError("A validated NFO futures/options instrument is required.")
+    capability_kwargs = {} if capability_db_path is None else {"db_path": capability_db_path}
+    strategy_capability = "strategy.futures" if instrument.kind == "FUTURE" else "strategy.options"
+    segment_capability = "segment.nfo_futures" if instrument.kind == "FUTURE" else "segment.nfo_options"
+    require_capabilities(("trading.paper", segment_capability, strategy_capability), **capability_kwargs)
     side = str(side).strip().upper()
     if side not in {"BUY", "SELL"}:
         raise ValueError("side must be BUY or SELL.")
@@ -137,7 +142,7 @@ def execute_derivative_paper_order(
                 margin = margin_per_lot_paise * lots
                 if margin > cash:
                     raise ValueError("Insufficient derivative paper cash for estimated futures margin.")
-                new_cash -= margin
+                new_cash -= margin + fee_paise
                 new_reserved += margin
                 new_margin = (int(position["margin_reserved_paise"]) if position else 0) + margin
                 # Entry fees are included in cost per unit for net realized P&L.
