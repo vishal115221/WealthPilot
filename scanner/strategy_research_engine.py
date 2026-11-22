@@ -6,7 +6,7 @@ Only explicitly registered deterministic evaluators may produce backtests.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import json
 import math
 from pathlib import Path
@@ -54,11 +54,11 @@ def assess_promotion_evidence(evidence: dict) -> dict:
         if not isinstance(value, str) or len(value) != 64 or any(ch not in "0123456789abcdef" for ch in value.lower()):
             failures.append(f"{fingerprint} must be a 64-character hexadecimal SHA-256 fingerprint.")
     try:
-        holdout_start = datetime.fromisoformat(str(evidence.get("holdout_start", "")))
-        holdout_end = datetime.fromisoformat(str(evidence.get("holdout_end", "")))
+        holdout_start = date.fromisoformat(str(evidence.get("holdout_start", "")))
+        holdout_end = date.fromisoformat(str(evidence.get("holdout_end", "")))
         if holdout_start >= holdout_end:
             failures.append("holdout_start must be earlier than holdout_end.")
-    except ValueError:
+    except (TypeError, ValueError):
         failures.append("Valid ISO holdout_start and holdout_end dates are required.")
     for flag in REQUIRED_PROMOTION_FLAGS:
         if evidence.get(flag) is not True:
