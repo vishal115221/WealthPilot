@@ -203,3 +203,14 @@ The Strategy Research Engine derives eligibility from structured evidence, not a
 Default conservative gates require at least 30 completed out-of-sample trades, positive net expectancy, profit factor of at least 1.2, and maximum drawdown no worse than -10%. Missing, malformed, non-finite, or failing evidence leaves the proposal in BACKTESTED and records the failed checks. Thresholds are policy defaults for review eligibility, not a prediction or guarantee of future performance.
 
 Passing these checks changes the lifecycle only to PAPER_REVIEW_REQUIRED. A human decision is still required before SHADOW_PAPER. That label is an approval record only; it does not start a paper worker, create orders, or enable live trading. Historical retrospective splits are not an untouched holdout and cannot satisfy this gate. Evidence flags and fingerprints are attestations supplied by the research workflow; they must be backed by reproducible artifacts and independent review before any real paper rollout.
+
+
+### Reproducible walk-forward evidence adapter
+
+`scanner.experiment_evidence` now provides:
+- A SHA-256 fingerprint over the supplied historical DataFrame's ordered values, index, columns and dtypes.
+- A strategy fingerprint bound to the immutable proposal version and the inspected Python callable source.
+- A standardized evidence record populated from actual rolling walk-forward fold output and its out-of-sample summary.
+- A report wrapper that keeps research-only, execution-not-performed and live-disabled fields explicit.
+
+The adapter deliberately labels this output `WALK_FORWARD_OUT_OF_SAMPLE`, not `UNTOUCHED_OUT_OF_SAMPLE`. It therefore cannot pass the current promotion gate, even if its metrics are attractive. Human review attestations default to false and must not be inferred from profitability. The fingerprints identify the supplied DataFrame and callable source; they do not by themselves prove provider provenance, freeze timing, full transitive dependency identity, or independent audit completion. A prospective holdout workflow and reproducible artifact storage remain required before paper-review eligibility can be granted.
