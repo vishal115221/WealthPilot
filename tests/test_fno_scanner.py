@@ -62,7 +62,7 @@ def test_flat_market_is_not_forced_into_a_trade():
     assert signal["underlying_stop"] is None
 
 
-def test_full_fno_scan_selects_liquid_atm_option_and_calculates_premium_risk(tmp_path):
+def test_full_fno_scan_selects_liquid_atm_option_and_calculates_premium_risk(tmp_path, monkeypatch):
     store = InstrumentStore(tmp_path / "instruments.db")
     option = make_contract(
         "OPTION", strike=110, option_type=OptionType.CALL,
