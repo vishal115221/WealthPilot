@@ -205,3 +205,20 @@ def test_futures_entry_fee_is_debited_in_addition_to_reserved_margin(tmp_path):
     account = get_derivative_account(db)
     assert account["reserved_margin"] == 50000
     assert account["available_cash"] == 448375.0
+
+
+
+def test_snapshot_only_position_cannot_be_closed_or_merged(tmp_path):
+    from paper_trading.derivative_ledger import record_derivative_position
+    db = setup_db(tmp_path)
+    record_derivative_position(
+        option(), lots=1, average_price=100, db_path=db
+    )
+    with pytest.raises(ValueError, match="Snapshot-only"):
+        execute_derivative_paper_order(
+            option(), side="SELL", lots=1, quote=quote(), now=NOW, db_path=db,
+        )
+    with pytest.raises(ValueError, match="Snapshot-only"):
+        execute_derivative_paper_order(
+            option(), side="BUY", lots=1, quote=quote(), now=NOW, db_path=db,
+        )
