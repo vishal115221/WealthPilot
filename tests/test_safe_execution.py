@@ -8,6 +8,7 @@ from paper_trading.ledger import initialize_ledger, get_account, _connect
 from paper_trading.execution import get_paper_positions
 from paper_trading.daily_pnl_tracker import capture_opening_baseline
 from paper_trading.safe_execution import execute_approved_paper_order
+from config.capabilities import set_capability_enabled, CapabilityDisabledError
 
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -56,6 +57,7 @@ def execute_order(
     quantity=10,
     entry_price=100,
     stop_price=95,
+    capability_db_path=None,
 ):
     """Common helper using the fake quote client."""
 
@@ -69,6 +71,7 @@ def execute_order(
         fee_rate=0,
         db_path=db_path,
         now=TEST_NOW,
+        capability_db_path=capability_db_path,
     )
 
 
@@ -316,3 +319,15 @@ def test_legacy_position_without_stop_blocks_add_until_configured(paper_db):
     set_position_stop_loss("INFY", "NSE", 95, paper_db)
     result = execute_order(paper_db, quantity=1)
     assert result["status"] == "FILLED"
+
+
+
+def test_disabled_paper_capability_blocks_order_before_quote_or_ledger_change(paper_db, tmp_path):
+    capability_db = tmp_path / "capabilities.db"
+    set_capability_enabled("trading.paper", False, db_path=capability_db)
+
+    with pytest.raises(CapabilityDisabledError, match="disabled"):
+        execute_order(paper_db, quantity=1, capability_db_path=capability_db)
+
+    assert get_paper_positions(paper_db) == []
+    assert get_account(paper_db)["available_cash"] == 50_000
