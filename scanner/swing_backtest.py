@@ -11,6 +11,7 @@ import pandas as pd
 
 from scanner.scanner import score_latest_candle
 from scanner.swing_trade_setup import build_swing_trade_setup
+from config.capabilities import require_capability
 
 
 def evaluate_swing_strategy_history(
@@ -27,6 +28,7 @@ def evaluate_swing_strategy_history(
     exit. If neither stop nor Target 2 is reached, exit at the holding-period
     close. This is a research simulation, not a position-sized portfolio.
     """
+    require_capability("strategy.swing")
     if not isinstance(prices, pd.DataFrame):
         raise TypeError("prices must be a pandas DataFrame.")
     required = {"Open", "High", "Low", "Close"}
