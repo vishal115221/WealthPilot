@@ -376,7 +376,6 @@ def test_cash_entry_requires_explicit_user_action(paper_db):
 
     with pytest.raises(OperatingModeError, match="explicit user action"):
         execute_approved_paper_order(
-            explicit_user_action=True,
             symbol="INFY",
             exchange="NSE",
             quantity=1,
