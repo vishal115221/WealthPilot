@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from math import isfinite
 
+from config.capabilities import require_capability
 from scanner.automated_intraday import scan_intraday_universe
 
 
@@ -33,6 +34,8 @@ def screen_nse_cash_universe(instruments, *, quote_provider, max_candidates=MAX_
     Returns a liquidity/movement-ranked shortlist and coverage diagnostics.
     The instrument list must come from the refreshed Zerodha instrument master.
     """
+    require_capability("strategy.intraday")
+    require_capability("segment.nse_cash")
     if isinstance(max_candidates, bool) or not isinstance(max_candidates, int):
         raise ValueError("max_candidates must be an integer.")
     if not 1 <= max_candidates <= MAX_DEEP_ANALYSIS:
