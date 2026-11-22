@@ -75,6 +75,7 @@ def execute_order(
         now=TEST_NOW,
         capability_db_path=capability_db_path,
         strategy=strategy,
+        explicit_user_action=True,
     )
 
 
@@ -186,6 +187,7 @@ def test_missing_opening_baseline_rejects_order(tmp_path):
 def test_daily_pnl_cannot_be_overridden_by_caller(paper_db):
     with pytest.raises(TypeError, match="daily_pnl"):
         execute_approved_paper_order(
+            explicit_user_action=True,
             symbol="INFY",
             exchange="NSE",
             quantity=1,
@@ -364,3 +366,62 @@ def test_disabled_intraday_strategy_blocks_safe_buy_before_quote_request(
     assert quote_client.calls == 0
     assert get_paper_positions(paper_db) == []
     assert get_account(paper_db)["available_cash"] == 50_000
+
+def test_cash_entry_requires_explicit_user_action(paper_db):
+    from trading_modes.operating_policy import OperatingModeError
+
+    with pytest.raises(OperatingModeError, match="explicit user action"):
+        execute_approved_paper_order(
+            symbol="INFY",
+            exchange="NSE",
+            quantity=1,
+            entry_price=100,
+            stop_price=95,
+            quote_client=FakeKiteClient(),
+            fee_rate=0,
+            db_path=paper_db,
+            now=TEST_NOW,
+        )
+
+    assert get_paper_positions(paper_db) == []
+    assert get_account(paper_db)["available_cash"] == 50_000
+
+
+def test_semi_automated_mode_blocks_manual_cash_entry_even_after_confirmation(
+    paper_db, monkeypatch
+):
+    from types import SimpleNamespace
+    import paper_trading.safe_execution as safe_execution
+
+    monkeypatch.setattr(
+        safe_execution, "settings",
+        SimpleNamespace(operating_mode="SEMI_AUTOMATED"),
+    )
+
+    class CountingQuoteClient(FakeKiteClient):
+        def __init__(self):
+            self.calls = 0
+
+        def quote(self, instruments):
+            self.calls += 1
+            return super().quote(instruments)
+
+    quote_client = CountingQuoteClient()
+    with pytest.raises(RuntimeError, match="SEMI_AUTOMATED"):
+        safe_execution.execute_approved_paper_order(
+            symbol="INFY",
+            exchange="NSE",
+            quantity=1,
+            entry_price=100,
+            stop_price=95,
+            quote_client=quote_client,
+            fee_rate=0,
+            db_path=paper_db,
+            now=TEST_NOW,
+            explicit_user_action=True,
+        )
+
+    assert quote_client.calls == 0
+    assert get_paper_positions(paper_db) == []
+    assert get_account(paper_db)["available_cash"] == 50_000
+
