@@ -222,3 +222,61 @@ def test_snapshot_only_position_cannot_be_closed_or_merged(tmp_path):
         execute_derivative_paper_order(
             option(), side="BUY", lots=1, quote=quote(), now=NOW, stop_price=90, db_path=db,
         )
+
+
+
+def test_derivative_kill_switch_blocks_buys_but_allows_risk_reducing_sell(tmp_path):
+    from paper_trading.derivative_ledger import set_derivative_kill_switch
+    db = setup_db(tmp_path)
+    execute_derivative_paper_order(
+        option(), side="BUY", lots=1, quote=quote(), now=NOW,
+        stop_price=90, fee_rate=0, db_path=db,
+    )
+    set_derivative_kill_switch(True, "daily loss limit", db)
+    with pytest.raises(ValueError, match="entries are halted"):
+        execute_derivative_paper_order(
+            option(), side="BUY", lots=1, quote=quote(), now=NOW,
+            stop_price=90, fee_rate=0, db_path=db,
+        )
+    close = execute_derivative_paper_order(
+        option(), side="SELL", lots=1,
+        quote=quote("101.00", "101.05"), now=NOW,
+        fee_rate=0, db_path=db,
+    )
+    assert close["status"] == "FILLED"
+    assert get_derivative_positions(db) == []
+
+
+def test_derivative_entry_requires_stop_and_enforces_risk_cap(tmp_path):
+    db = setup_db(tmp_path)
+    with pytest.raises(ValueError, match="protective stop"):
+        execute_derivative_paper_order(
+            option(), side="BUY", lots=1, quote=quote(), now=NOW, db_path=db,
+        )
+    with pytest.raises(ValueError, match="risk limit"):
+        execute_derivative_paper_order(
+            option(), side="BUY", lots=1, quote=quote(), now=NOW,
+            stop_price=1, fee_rate=0, db_path=db,
+        )
+    assert get_derivative_account(db)["available_cash"] == 500000
+    assert get_derivative_positions(db) == []
+
+
+def test_derivative_concurrent_position_cap_is_enforced(tmp_path):
+    from paper_trading.derivative_ledger import configure_derivative_risk_limits
+    db = setup_db(tmp_path)
+    configure_derivative_risk_limits(max_open_positions=1, db_path=db)
+    execute_derivative_paper_order(
+        option(), side="BUY", lots=1, quote=quote(), now=NOW,
+        stop_price=90, fee_rate=0, db_path=db,
+    )
+    second = PaperInstrument(
+        "NIFTY26DEC25000PE", "NFO", "OPTION", "OPTIONS",
+        lot_size=65, underlying="NIFTY", expiry=date(2026, 12, 31),
+        strike=25000, option_right="PUT",
+    )
+    with pytest.raises(ValueError, match="Maximum concurrent"):
+        execute_derivative_paper_order(
+            second, side="BUY", lots=1, quote=quote(), now=NOW,
+            stop_price=90, fee_rate=0, db_path=db,
+        )
