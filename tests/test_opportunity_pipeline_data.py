@@ -8,9 +8,13 @@ from scanner.opportunity_pipeline import (
 
 
 def test_intraday_features_use_session_vwap_and_prior_session_levels():
-    index = pd.date_range(
-        "2026-11-19 09:15", periods=120, freq="5min", tz="Asia/Kolkata"
+    first_day = pd.date_range(
+        "2026-11-19 09:15", periods=60, freq="5min", tz="Asia/Kolkata"
     )
+    second_day = pd.date_range(
+        "2026-11-20 09:15", periods=60, freq="5min", tz="Asia/Kolkata"
+    )
+    index = first_day.append(second_day)
     close = np.linspace(100, 112, len(index))
     frame = pd.DataFrame({
         "Open": close - 0.2,
@@ -21,7 +25,7 @@ def test_intraday_features_use_session_vwap_and_prior_session_levels():
     }, index=index)
     enriched = add_intraday_strategy_features(frame)
     assert enriched["VWAP"].notna().all()
-    second_session = enriched.loc["2026-11-19 13:25":]
+    second_session = enriched.loc["2026-11-20"]
     assert second_session["PriorDayHigh"].iloc[0] == enriched.iloc[:60]["High"].max()
     assert second_session["PriorDayLow"].iloc[0] == enriched.iloc[:60]["Low"].min()
 
