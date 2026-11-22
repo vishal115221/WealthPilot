@@ -4,6 +4,7 @@ Regimes are classified using completed candles available on each trade's
 signal date. This is descriptive trade-ledger analysis, not a portfolio
 simulation or a strategy-selection rule.
 """
+from config.capabilities import require_capability
 from __future__ import annotations
 
 import math
@@ -70,6 +71,7 @@ def analyse_strategy_performance_by_regime(
 
     strategy_trades maps strategy names to trade DataFrames. Each DataFrame
     must contain signal_date, net_return_pct and exit_reason. Classification
+    require_capability("research.backtesting")
     never sees candles later than the signal date.
     """
     if not isinstance(strategy_trades, dict) or not strategy_trades:
