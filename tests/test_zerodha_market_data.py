@@ -202,3 +202,20 @@ def test_direct_zerodha_quote_methods_respect_disabled_market(
         )
 
     assert kite.instrument_calls == 0
+
+
+
+def test_qualified_nfo_symbol_cannot_bypass_segment_capability(tmp_path):
+    kite = FakeKite()
+    provider = ZerodhaMarketDataProvider(kite)
+
+    with pytest.raises(ValueError, match="explicit futures or options segment"):
+        provider.get_historical_candles(
+            "NFO:NIFTY26NOVFUT",
+            period="5d",
+            interval="1d",
+            capability_db_path=tmp_path / "capabilities.db",
+        )
+
+    assert kite.instrument_calls == 0
+    assert kite.historical_calls == []
