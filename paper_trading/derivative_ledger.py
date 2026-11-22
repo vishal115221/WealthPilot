@@ -144,6 +144,20 @@ def record_derivative_position(
         if not strategy_version or len(strategy_version) > 100:
             raise ValueError("strategy_version must contain 1 to 100 characters.")
     with _connect(db_path) as connection:
+        existing = connection.execute("""
+            SELECT holding_style, execution_managed
+            FROM paper_derivative_positions
+            WHERE contract_key=?
+        """, (instrument.contract_key,)).fetchone()
+        if existing is not None:
+            if int(existing["execution_managed"]):
+                raise ValueError(
+                    "Execution-managed derivative positions must be updated through paper execution."
+                )
+            if existing["holding_style"] != instrument.holding_style:
+                raise ValueError(
+                    "Close and recreate the snapshot before changing holding style."
+                )
         connection.execute("""
             INSERT INTO paper_derivative_positions (
                 contract_key, symbol, exchange, instrument_kind, strategy, holding_style,
@@ -158,7 +172,6 @@ def record_derivative_position(
                 stop_price_paise = excluded.stop_price_paise,
                 margin_reserved_paise = excluded.margin_reserved_paise,
                 strategy_version = excluded.strategy_version,
-                holding_style = excluded.holding_style,
                 updated_at = CURRENT_TIMESTAMP
         """, (
             instrument.contract_key, instrument.symbol, instrument.exchange,
