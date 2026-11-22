@@ -2,6 +2,12 @@ import pandas as pd
 import pytest
 
 from scanner.historical_research_data import load_historical_research_dataset
+import scanner.historical_research_data as research_data_module
+from config.capabilities import (
+    set_capability_enabled,
+    require_capabilities as real_require_capabilities,
+    CapabilityDisabledError,
+)
 
 
 class FakeProvider:
@@ -76,3 +82,24 @@ def test_loader_rejects_insufficient_history():
 def test_loader_validates_symbol_universe(symbols):
     with pytest.raises(ValueError):
         load_historical_research_dataset(FakeProvider(), symbols)
+
+
+
+def test_disabled_swing_blocks_historical_research_before_provider_calls(
+    tmp_path, monkeypatch
+):
+    capability_db = tmp_path / "capabilities.db"
+    set_capability_enabled("strategy.swing", False, db_path=capability_db)
+    provider = FakeProvider()
+    monkeypatch.setattr(
+        research_data_module,
+        "require_capabilities",
+        lambda capability_ids, **kwargs: real_require_capabilities(
+            capability_ids, db_path=capability_db
+        ),
+    )
+
+    with pytest.raises(CapabilityDisabledError, match="disabled"):
+        load_historical_research_dataset(provider, ["RELIANCE"])
+
+    assert provider.calls == []
