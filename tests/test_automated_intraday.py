@@ -1,6 +1,9 @@
 import pandas as pd
 import pytest
 
+import scanner.automated_intraday as intraday_module
+from config.capabilities import set_capability_enabled, require_capability as real_require_capability, CapabilityDisabledError
+
 from scanner.automated_intraday import (
     MAX_SCAN_SYMBOLS,
     normalize_nse_symbol,
@@ -152,3 +155,30 @@ def test_default_intraday_scanner_uses_zerodha_for_daily_and_intraday(monkeypatc
         ("RELIANCE.NS", "6mo", "1d", "NSE"),
         ("RELIANCE.NS", "5d", "5m", "NSE"),
     ]
+
+
+
+def test_disabled_intraday_capability_blocks_symbol_scan_before_data_fetch(tmp_path, monkeypatch):
+    capability_db = tmp_path / "capabilities.db"
+    set_capability_enabled("strategy.intraday", False, db_path=capability_db)
+    fetch_calls = []
+
+    monkeypatch.setattr(
+        intraday_module, "require_capability",
+        lambda capability_id: real_require_capability(
+            capability_id, db_path=capability_db
+        ),
+    )
+
+    def fetcher(*args, **kwargs):
+        fetch_calls.append((args, kwargs))
+        return _daily_frame()
+
+    with pytest.raises(CapabilityDisabledError, match="disabled"):
+        scan_intraday_symbol(
+            "RELIANCE",
+            daily_fetcher=fetcher,
+            intraday_fetcher=fetcher,
+        )
+
+    assert fetch_calls == []
