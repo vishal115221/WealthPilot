@@ -1135,9 +1135,9 @@ def render_markets():
         with market_wide_tab:
             st.subheader("Market-wide NSE cash-equity discovery")
             st.caption(
-                "Scans the active NSE cash-equity universe from your Zerodha instrument master. "
-                "Batched Zerodha quote snapshots screen the universe; only the strongest "
-                "25 candidates receive deeper daily/15m/5m candle analysis. Research only."
+                "Evaluates every active NSE cash equity in your Zerodha instrument master "
+                "against all registered swing and intraday strategies. No top-25 pre-filter. "
+                "Runs in a background worker; historical Zerodha candles only. Research only."
             )
             market_store = InstrumentStore()
             active_nse_equities = market_store.list_instruments(
@@ -1153,187 +1153,97 @@ def render_markets():
                 )
             else:
                 st.info(
-                    "This is a separate scanner from your manually selected watchlist. "
-                    "It does not change your existing scanner settings or place orders."
+                    "This scanner evaluates the complete stored NSE cash-equity universe. "
+                    "All registered strategies are evaluated; market regime affects ranking, "
+                    "not whether a strategy runs. It does not place orders."
                 )
-                max_deep = st.slider(
-                    "Number of candidates for deeper candle analysis",
-                    min_value=5, max_value=25, value=20, step=5,
-                    key="wp_market_wide_deep_limit",
+                from scanner.market_scan_jobs import (
+                    create_market_scan_job, get_market_scan_job, run_market_scan_job,
                 )
+                active_job_id = st.session_state.get("wp_full_market_scan_job_id")
                 if st.button(
-                    "Discover best NSE opportunities",
+                    "Scan Entire NSE — All Strategies",
                     type="primary",
-                    key="wp_run_market_wide_scan",
-                    disabled=not capability_active("strategy.intraday", "segment.nse_cash"),
+                    key="wp_start_full_market_scan",
+                    disabled=not (
+                        capability_active("strategy.intraday", "segment.nse_cash")
+                        and capability_active("strategy.swing", "segment.nse_cash")
+                    ),
                 ):
                     try:
-                        from scanner.market_wide import run_market_wide_intraday_scan
-                        with st.spinner(
-                            f"Screening {catalogue_count:,} NSE cash equities with batched "
-                            "Zerodha quotes, then analysing the strongest candidates..."
-                        ):
-                            discovery = run_market_wide_intraday_scan(
-                                active_nse_equities, max_candidates=max_deep
-                            )
-                        st.session_state["wp_market_wide_discovery"] = discovery
-                        st.session_state["wp_market_wide_scanned_at"] = pd.Timestamp.now(
-                            tz="Asia/Kolkata"
-                        ).isoformat()
+                        job_id = create_market_scan_job()
+                        run_market_scan_job(job_id, active_nse_equities)
+                        st.session_state["wp_full_market_scan_job_id"] = job_id
+                        st.session_state.pop("wp_full_market_scan_result", None)
+                        active_job_id = job_id
+                        st.success("Full NSE scan queued.")
                     except Exception as exc:
-                        st.error(f"Market-wide Zerodha scan failed: {exc}")
+                        st.error(f"Could not queue full NSE scan: {exc}")
 
-                discovery = st.session_state.get("wp_market_wide_discovery")
-                if discovery:
-                    metrics = st.columns(4)
-                    metrics[0].metric("Universe", f"{discovery.get('universe_count', 0):,}")
-                    metrics[1].metric("Valid quote snapshots", f"{discovery.get('quotes_valid_count', 0):,}")
-                    metrics[2].metric("Deep-analysis shortlist", f"{discovery.get('shortlist_count', 0):,}")
-                    results = discovery.get("analysis_results", [])
-                    metrics[3].metric("Candle analyses", f"{len([r for r in results if r.get('overall') != 'DATA_ERROR']):,}")
-
-                    if discovery.get("quote_error_batches"):
-                        st.warning(
-                            f"{len(discovery['quote_error_batches'])} quote batch(es) failed. "
-                            "Coverage is incomplete; inspect errors before relying on the ranking."
-                        )
-                        display_table(pd.DataFrame(discovery["quote_error_batches"]))
-
-                    if results:
-                        result_frame = pd.DataFrame(results)
-                        display_columns = [
-                            "symbol", "rank_score", "score_direction", "overall",
-                            "daily_trend", "15m_signal", "5m_signal",
-                            "relative_volume", "quote_change_pct", "quote_last_price",
-                            "intraday_age_minutes", "data_status", "intraday_as_of_ist",
-                            "error",
-                        ]
-                        result_frame = result_frame[
-                            [column for column in display_columns if column in result_frame.columns]
-                        ]
-                        st.subheader("Best opportunities — ranked research shortlist")
-                        display_table(result_frame)
-                        st.caption(
-                            "Ranking is based on deterministic timeframe alignment and relative "
-                            "volume, with Zerodha quote movement shown as additional context. "
-                            "It is not a probability, guarantee or order instruction."
-                        )
-
-                        st.subheader("AI Opportunity Report")
-                        st.caption(
-                            "Compare the strongest five scanner candidates. The AI explains supplied "
-                            "evidence, counter-evidence, invalidation conditions and missing data. "
-                            "It cannot approve trades or override the deterministic risk engine."
-                        )
-                        vision_report_consent = st.checkbox(
-                            "I consent to sending the top-five scanner evidence to Google Gemini. "
-                            "Otherwise use local Ollama only.",
-                            value=False,
-                            key="wp_market_wide_ai_consent",
-                        )
-                        if st.button(
-                            "Generate AI Opportunity Report — Top 5",
-                            type="primary",
-                            key="wp_market_wide_ai_report",
-                            disabled=not capability_active("ai.opportunity_reports"),
-                        ):
-                            try:
-                                top_five = result_frame.head(5).where(
-                                    pd.notna(result_frame.head(5)), None
-                                ).to_dict(orient="records")
-                                budget = ProjectBudget(
-                                    monthly_budget_inr=settings.project_monthly_budget_inr,
-                                    category_budgets_inr={
-                                        "AI": settings.ai_monthly_budget_inr,
-                                        "MARKET_DATA": 1000,
-                                        "HOSTING": 500,
-                                        "MISC": 500,
-                                    },
-                                    db_path=PROJECT_BUDGET_DB_PATH,
-                                )
-                                provider = (
-                                    HybridProvider(
-                                        gemini=GeminiProvider(model=settings.gemini_model)
-                                    )
-                                    if vision_report_consent else OllamaProvider()
-                                )
-                                report_service = AIResearchService(
-                                    budget, provider=provider, enabled=True,
-                                    max_output_tokens=900,
-                                )
-                                report_question = (
-                                    "Prepare an evidence-led opportunity research report for these "
-                                    "five market-wide NSE scanner candidates. For each stock, explain "
-                                    "the observed daily/15m/5m alignment, relative volume, quote move "
-                                    "and rank. Identify supporting evidence, counter-evidence, what "
-                                    "would invalidate the current setup, and what information is "
-                                    "missing. Compare the candidates and state which has the strongest "
-                                    "research evidence, without presenting it as a guaranteed winner. "
-                                    "Do not invent prices, news, candle timestamps, spread, order-book "
-                                    "depth or indicators not supplied. Do not provide an order instruction, "
-                                    "quantity, entry approval or change to risk controls. Clearly say "
-                                    "that this is research only and that a READY paper preview plus "
-                                    "explicit user approval is still required."
-                                )
-                                with st.spinner("Generating evidence-led opportunity report..."):
-                                    report = report_service.analyze(
-                                        "COMPARE_RESEARCH_CANDIDATES",
-                                        [],
-                                        estimated_cost_inr=0,
-                                        market_context={
-                                            "user_question": report_question,
-                                            "market_wide_candidates": top_five,
-                                            "quote_source": discovery.get("quote_source"),
-                                            "candle_source": "Zerodha Kite historical candles",
-                                            "scan_status": discovery.get("status"),
-                                            "coverage": {
-                                                "universe": discovery.get("universe_count"),
-                                                "valid_quotes": discovery.get("quotes_valid_count"),
-                                                "deep_analysis": discovery.get("shortlist_count"),
-                                                "quote_error_batches": len(discovery.get("quote_error_batches", [])),
-                                            },
-                                            "execution_authority": False,
-                                            "risk_override_authority": False,
-                                        },
-                                    )
-                                st.session_state["wp_market_wide_ai_report"] = {
-                                    "summary": report.brief.summary,
-                                    "risks": list(report.brief.risks),
-                                    "uncertainties": list(report.brief.uncertainties),
-                                }
-                                st.session_state["wp_market_wide_ai_report_provider"] = (
-                                    "Gemini with local Ollama fallback"
-                                    if vision_report_consent else "Local Ollama"
-                                )
-                            except Exception as exc:
-                                st.error(f"Could not generate opportunity report: {exc}")
-
-                        saved_report = st.session_state.get("wp_market_wide_ai_report")
-                        if saved_report:
-                            st.markdown("#### Research interpretation")
-                            st.markdown(saved_report["summary"])
-                            if saved_report["risks"]:
-                                st.markdown("**Risks / cautions**")
-                                for item in saved_report["risks"]:
-                                    st.markdown(f"- {item}")
-                            if saved_report["uncertainties"]:
-                                st.markdown("**Uncertainties / missing evidence**")
-                                for item in saved_report["uncertainties"]:
-                                    st.markdown(f"- {item}")
-                            st.caption(
-                                f"Provider: {st.session_state.get('wp_market_wide_ai_report_provider', 'AI')} · "
-                                "Research only; not a trade instruction."
+                if active_job_id:
+                    try:
+                        job = get_market_scan_job(active_job_id)
+                        st.caption(f"Scan job: {active_job_id[:10]} · Started: {job.get('created_at', '—')}")
+                        if job["status"] in ("QUEUED", "RUNNING"):
+                            completed = int(job.get("progress_completed") or 0)
+                            total = int(job.get("progress_total") or catalogue_count)
+                            st.info(
+                                f"{job['status']} · Processed {completed:,} of {total:,} stocks · "
+                                f"Current: {job.get('current_symbol') or 'Starting'}"
                             )
-                    elif discovery.get("status") == "NO_VALID_QUOTES":
-                        st.warning(
-                            "No valid Zerodha quote snapshots were received. No candle analysis "
-                            "was attempted; check login/session, catalogue and API response."
-                        )
-                    st.caption(
-                        f"Quote source: {discovery.get('quote_source', 'Zerodha Kite')} · "
-                        f"Deep candle source: Zerodha Kite historical candles · "
-                        f"Research only: {discovery.get('research_only', True)}"
-                    )
+                            st.progress(min(1.0, completed / total) if total else 0.0)
+                            if st.button("Refresh scan progress", key="wp_refresh_full_scan"):
+                                st.rerun()
+                        elif job["status"] == "FAILED":
+                            st.error(f"Full NSE scan failed: {job.get('error') or 'Unknown error'}")
+                        elif job["status"] == "COMPLETED":
+                            result = job.get("result") or {}
+                            st.session_state["wp_full_market_scan_result"] = result
+                            st.success(
+                                f"Scan completed: {result.get('universe_count', 0):,} stocks attempted; "
+                                f"{result.get('candidate_count', 0):,} candidates found."
+                            )
+                            summary = st.columns(4)
+                            summary[0].metric("NSE universe", f"{result.get('universe_count', 0):,}")
+                            summary[1].metric("Daily data", f"{result.get('symbols_daily_fetched', 0):,}")
+                            summary[2].metric("Intraday data", f"{result.get('symbols_intraday_fetched', 0):,}")
+                            summary[3].metric("Strategy evaluations", f"{result.get('strategies_evaluated', 0):,}")
+                            regime = result.get("market_regime") or {}
+                            st.write(
+                                f"**Market regime:** {regime.get('regime', 'UNCLASSIFIED')} · "
+                                f"{regime.get('reason', 'No regime explanation available')}"
+                            )
+                            candidates = result.get("candidates") or []
+                            if candidates:
+                                rows = []
+                                for item in candidates[:50]:
+                                    signal = item.get("signal") or {}
+                                    if not isinstance(signal, dict):
+                                        signal = vars(signal) if hasattr(signal, "__dict__") else {}
+                                    rows.append({
+                                        "Symbol": signal.get("symbol", item.get("symbol", "—")),
+                                        "Strategy": item.get("strategy_id", "—"),
+                                        "Base score": item.get("base_score"),
+                                        "Adaptive score": item.get("adaptive_score"),
+                                        "Regime suitability": item.get("regime_suitability"),
+                                        "Direction": signal.get("direction", "—"),
+                                    })
+                                st.subheader("Top multi-strategy opportunities")
+                                display_table(pd.DataFrame(rows))
+                            else:
+                                st.warning("No qualifying long candidates were found. No trade is preferable to a weak setup.")
+                            if result.get("fetch_errors"):
+                                st.warning(
+                                    f"{len(result['fetch_errors']):,} symbol/horizon data requests failed. "
+                                    "Coverage is incomplete; inspect the failure sample."
+                                )
+                                display_table(pd.DataFrame(result["fetch_errors"][:50]))
+                            st.caption(
+                                f"Source: {result.get('data_source')} · Scope: {result.get('universe_scope')} · "
+                                "Historical research only. No orders were placed."
+                            )
+                    except Exception as exc:
+                        st.error(f"Could not read scan job status: {exc}")
 
     with tab_market_analyst:
         st.subheader("AI Market Analyst")
