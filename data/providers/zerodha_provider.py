@@ -116,12 +116,17 @@ class ZerodhaMarketDataProvider:
         self, symbols: list[str], *, exchange: str = "NSE",
         capability_db_path=None, segment_id: str | None = None,
     ) -> dict:
-        _require_exchange_capability(
-            exchange, segment_id=segment_id,
-            capability_db_path=capability_db_path,
-        )
         if not symbols:
             raise ValueError("Provide at least one trading symbol.")
+        for symbol in symbols:
+            effective_exchange = (
+                str(symbol).split(":", 1)[0]
+                if ":" in str(symbol) else exchange
+            )
+            _require_exchange_capability(
+                effective_exchange, segment_id=segment_id,
+                capability_db_path=capability_db_path,
+            )
         instruments = [_exchange_symbol(symbol, exchange) for symbol in symbols]
         return self.kite.quote(instruments)
 
@@ -129,12 +134,17 @@ class ZerodhaMarketDataProvider:
         self, symbols: list[str], *, exchange: str = "NSE",
         capability_db_path=None, segment_id: str | None = None,
     ) -> dict:
-        _require_exchange_capability(
-            exchange, segment_id=segment_id,
-            capability_db_path=capability_db_path,
-        )
         if not symbols:
             raise ValueError("Provide at least one trading symbol.")
+        for symbol in symbols:
+            effective_exchange = (
+                str(symbol).split(":", 1)[0]
+                if ":" in str(symbol) else exchange
+            )
+            _require_exchange_capability(
+                effective_exchange, segment_id=segment_id,
+                capability_db_path=capability_db_path,
+            )
         instruments = [_exchange_symbol(symbol, exchange) for symbol in symbols]
         return self.kite.ltp(instruments)
 
@@ -182,8 +192,12 @@ class ZerodhaMarketDataProvider:
         Period support makes this provider compatible with Strategy Lab's
         provider interface. Kite timestamps are exchange-local (Asia/Kolkata).
         """
+        effective_exchange = (
+            str(symbol).split(":", 1)[0]
+            if ":" in str(symbol) else exchange
+        )
         _require_exchange_capability(
-            exchange, segment_id=segment_id,
+            effective_exchange, segment_id=segment_id,
             capability_db_path=capability_db_path,
         )
 
