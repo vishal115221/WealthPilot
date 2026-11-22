@@ -1,0 +1,82 @@
+import pytest
+
+from trading_modes.trade_approval import (
+    TradeProposal,
+    create_trade_proposal,
+    decide_trade_proposal,
+    list_pending_notifications,
+    list_trade_proposals,
+)
+
+
+def proposal(**overrides):
+    values = {
+        "symbol": "INFY",
+        "strategy_id": "swing.breakout",
+        "market": "NSE",
+        "instrument_type": "CASH",
+        "horizon": "SWING",
+        "direction": "LONG",
+        "score": 82,
+        "entry": 1500.0,
+        "stop_loss": 1460.0,
+        "target": 1580.0,
+        "quantity": 2,
+        "max_loss_inr": 80.0,
+        "data_source": "Zerodha Kite historical candles",
+        "data_as_of": "2026-11-20T10:00:00+05:30",
+        "rationale": ("Daily breakout confirmation", "Relative volume above baseline"),
+        "risk_flags": (),
+    }
+    values.update(overrides)
+    return TradeProposal(**values)
+
+
+def test_create_proposal_queues_notification_and_is_pending(tmp_path):
+    db = tmp_path / "approvals.db"
+    created = create_trade_proposal(proposal(), db)
+    assert created["state"] == "PENDING"
+    assert created["execution_performed"] is False
+    rows = list_trade_proposals(db_path=db)
+    assert rows[0]["proposal"]["symbol"] == "INFY"
+    notifications = list_pending_notifications(db_path=db)
+    assert notifications[0]["event_type"] == "TRADE_PROPOSAL_PENDING"
+
+
+def test_approval_records_consent_but_never_executes(tmp_path):
+    db = tmp_path / "approvals.db"
+    created = create_trade_proposal(proposal(), db)
+    result = decide_trade_proposal(
+        created["proposal_id"], "APPROVE", decided_by="user", reason="Reviewed",
+        db_path=db,
+    )
+    assert result["state"] == "APPROVED"
+    assert result["execution_performed"] is False
+    assert list_trade_proposals(state="PENDING", db_path=db) == []
+    assert list_trade_proposals(state="APPROVED", db_path=db)[0]["decided_by"] == "user"
+
+
+def test_reject_proposal_is_terminal(tmp_path):
+    db = tmp_path / "approvals.db"
+    created = create_trade_proposal(proposal(), db)
+    result = decide_trade_proposal(
+        created["proposal_id"], "REJECT", decided_by="user", db_path=db,
+    )
+    assert result["state"] == "REJECTED"
+    with pytest.raises(RuntimeError):
+        decide_trade_proposal(created["proposal_id"], "APPROVE", decided_by="user", db_path=db)
+
+
+def test_options_require_contract_and_legs(tmp_path):
+    with pytest.raises(ValueError, match="contract metadata"):
+        create_trade_proposal(proposal(instrument_type="OPTION"), tmp_path / "approvals.db")
+
+
+def test_non_zerodha_source_is_rejected():
+    with pytest.raises(ValueError, match="Zerodha"):
+        proposal(data_source="Yahoo Finance").to_record()
+
+
+def test_invalid_market_is_rejected():
+    with pytest.raises(ValueError, match="NSE"):
+        proposal(market="NASDAQ").to_record()
