@@ -1,6 +1,8 @@
 import pandas as pd
 import pytest
 
+from config.capabilities import set_capability_enabled, CapabilityDisabledError
+
 import data.market_data_service as market_data_service
 from data.market_data_service import get_historical_candles
 from data.providers.base import validate_candles
@@ -60,3 +62,23 @@ def test_validation_rejects_invalid_candle():
 
     with pytest.raises(ValueError):
         validate_candles(frame)
+
+
+
+def test_market_data_service_blocks_disabled_nse_before_provider_call(tmp_path):
+    capability_db = tmp_path / "capabilities.db"
+    set_capability_enabled("exchange.nse", False, db_path=capability_db)
+    calls = []
+
+    class CountingProvider(FakeProvider):
+        def get_historical_candles(self, *args, **kwargs):
+            calls.append((args, kwargs))
+            return super().get_historical_candles(*args, **kwargs)
+
+    with pytest.raises(CapabilityDisabledError, match="disabled"):
+        get_historical_candles(
+            "INFY", provider=CountingProvider(),
+            capability_db_path=capability_db,
+        )
+
+    assert calls == []
