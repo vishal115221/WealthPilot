@@ -8,6 +8,7 @@ from data.providers.zerodha_provider import (
     _exchange_symbol,
 )
 from brokers.zerodha.market_stream import create_market_stream
+from config.capabilities import set_capability_enabled, CapabilityDisabledError
 
 
 class FakeKite:
@@ -147,3 +148,39 @@ def test_zerodha_provider_caches_instrument_master():
     assert provider.resolve_instrument_token("RELIANCE") == 12345
     assert provider.resolve_instrument_token("RELIANCE.NS") == 12345
     assert kite.instrument_calls == 1
+
+
+
+@pytest.mark.parametrize("capability_id", ["market.india", "exchange.nse", "segment.nse_cash"])
+def test_direct_zerodha_history_respects_disabled_market_capabilities(
+    tmp_path, capability_id
+):
+    capability_db = tmp_path / "capabilities.db"
+    set_capability_enabled(capability_id, False, db_path=capability_db)
+    kite = FakeKite()
+
+    with pytest.raises(CapabilityDisabledError, match="disabled"):
+        ZerodhaMarketDataProvider(kite).get_historical_candles(
+            "RELIANCE",
+            period="5d",
+            interval="1d",
+            capability_db_path=capability_db,
+        )
+
+    assert kite.instrument_calls == 0
+    assert kite.historical_calls == []
+
+
+def test_direct_nfo_history_requires_explicit_unready_segment(tmp_path):
+    kite = FakeKite()
+    with pytest.raises(ValueError, match="explicit futures or options segment"):
+        ZerodhaMarketDataProvider(kite).get_historical_candles(
+            "NIFTY26NOVFUT",
+            period="5d",
+            interval="1d",
+            exchange="NFO",
+            capability_db_path=tmp_path / "capabilities.db",
+        )
+
+    assert kite.instrument_calls == 0
+    assert kite.historical_calls == []
