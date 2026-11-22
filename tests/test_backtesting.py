@@ -3,6 +3,10 @@ import pandas as pd
 import pytest
 
 import backtesting.engine as engine
+from config.capabilities import (
+    set_capability_enabled, require_capability as real_require_capability,
+    CapabilityDisabledError,
+)
 
 
 def sample_prices():
@@ -84,3 +88,17 @@ def test_missing_open_column_is_rejected(monkeypatch):
 
     with pytest.raises(ValueError, match="Missing required"):
         engine.run_backtest(prices)
+
+
+
+def test_backtesting_capability_blocks_engine(tmp_path, monkeypatch):
+    capability_db = tmp_path / "capabilities.db"
+    set_capability_enabled("research.backtesting", False, db_path=capability_db)
+    monkeypatch.setattr(
+        engine, "require_capability",
+        lambda capability_id: real_require_capability(capability_id, db_path=capability_db),
+    )
+    monkeypatch.setattr(engine, "generate_signals", fake_strategy)
+
+    with pytest.raises(CapabilityDisabledError, match="disabled"):
+        engine.run_backtest(sample_prices())
