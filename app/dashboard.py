@@ -15,7 +15,9 @@ import streamlit as st
 
 from backtesting.engine import run_backtest
 from config.settings import settings
-from config.capabilities import list_capabilities, set_capability_enabled, require_capabilities
+from config.capabilities import (
+    list_capabilities, set_capability_enabled, require_capabilities, CapabilityError,
+)
 from ai_layer.budget import (
     DEFAULT_DB_PATH as PROJECT_BUDGET_DB_PATH,
     ProjectBudget,
@@ -49,6 +51,15 @@ from data.zerodha_intraday import fetch_intraday_candles
 from scanner.intraday import add_intraday_indicators, classify_intraday_setup
 from ai_layer.market_analyst.service import MarketAnalyst
 from ai_layer.gemini_vision_provider import GeminiVisionProvider
+
+def capability_active(*capability_ids):
+    """Return whether a dashboard action is currently available by capability policy."""
+    try:
+        require_capabilities(capability_ids)
+        return True
+    except CapabilityError:
+        return False
+
 
 try:
     from brokers.zerodha.snapshot_store import (
@@ -1152,6 +1163,7 @@ def render_markets():
                     "Discover best NSE opportunities",
                     type="primary",
                     key="wp_run_market_wide_scan",
+                    disabled=not capability_active("strategy.intraday", "segment.nse_cash"),
                 ):
                     try:
                         from scanner.market_wide import run_market_wide_intraday_scan
@@ -1221,6 +1233,7 @@ def render_markets():
                             "Generate AI Opportunity Report — Top 5",
                             type="primary",
                             key="wp_market_wide_ai_report",
+                            disabled=not capability_active("ai.opportunity_reports"),
                         ):
                             try:
                                 top_five = result_frame.head(5).where(
@@ -1351,6 +1364,7 @@ def render_markets():
             consent = st.checkbox(
                 "I consent to sending this chart and structured candle research data to Google Gemini for visual analysis.",
                 value=False, key="wp_analyst_vision_consent",
+                disabled=not capability_active("ai.assistant"),
                 help="When unchecked, analysis and chart generation remain local. Data is sent only after you enable this option and run analysis.",
             )
             question = st.text_area(
@@ -1460,7 +1474,10 @@ def render_scanner():
             if line.strip()
         ))
 
-        if st.button("Run stock scanner", type="primary"):
+        if st.button(
+            "Run stock scanner", type="primary",
+            disabled=not capability_active("strategy.swing"),
+        ):
             if not symbols:
                 st.warning("Add at least one symbol.")
             else:
@@ -1648,7 +1665,11 @@ def render_scanner():
         ))
         st.caption(f"{len(intraday_symbols)} unique symbols selected · maximum 25 per scan")
 
-        if st.button("Run automated intraday scan", type="primary", key="wp_run_intraday_scan"):
+        if st.button(
+            "Run automated intraday scan", type="primary",
+            key="wp_run_intraday_scan",
+            disabled=not capability_active("strategy.intraday"),
+        ):
             if not intraday_symbols:
                 st.warning("Add at least one NSE symbol.")
             elif len(intraday_symbols) > 25:
@@ -1957,6 +1978,7 @@ def render_analytics():
         if st.button(
             "Run strategy backtest", type="primary",
             key="wp_run_strategy_backtest",
+            disabled=not capability_active("research.backtesting", "strategy.swing"),
         ):
             try:
                 require_capabilities(("research.backtesting", "strategy.swing"))
@@ -2032,6 +2054,7 @@ def render_analytics():
         if st.button(
             "Run swing strategy backtest", type="primary",
             key="wp_run_swing_backtest",
+            disabled=not capability_active("research.backtesting", "strategy.swing"),
         ):
             try:
                 require_capabilities(("research.backtesting", "strategy.swing"))
@@ -2184,6 +2207,7 @@ def render_analytics():
         if st.button(
             "Run multi-stock portfolio backtest", type="primary",
             key="wp_run_portfolio_swing_backtest",
+            disabled=not capability_active("research.backtesting", "strategy.swing"),
         ):
             if not portfolio_symbols:
                 st.warning("Add at least one NSE symbol.")
@@ -2300,7 +2324,10 @@ def render_analytics():
             min_value=50, max_value=95, value=70, step=5,
             key="wp_eval_minimum_score",
         )
-        if st.button("Evaluate scanner history", type="primary", key="wp_evaluate_scanner"):
+        if st.button(
+            "Evaluate scanner history", type="primary", key="wp_evaluate_scanner",
+            disabled=not capability_active("research.backtesting", "strategy.swing"),
+        ):
             try:
                 require_capabilities(("research.backtesting", "strategy.swing"))
                 with st.spinner("Evaluating historical signals and Nifty 50..."):
@@ -2399,6 +2426,7 @@ def render_analytics():
         if st.button(
             "Run walk-forward validation", type="primary",
             key="wp_run_walk_forward",
+            disabled=not capability_active("research.backtesting", "strategy.swing"),
         ):
             try:
                 require_capabilities(("research.backtesting", "strategy.swing"))
@@ -2810,7 +2838,7 @@ def render_ai_assistant():
 
     question = st.chat_input(
         "Message WealthPilot... Ask anything.",
-        disabled=not enabled,
+        disabled=not enabled or not capability_active("ai.assistant"),
     )
     if question:
         history.append({"role": "user", "content": question})
