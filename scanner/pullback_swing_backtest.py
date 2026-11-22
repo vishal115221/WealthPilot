@@ -3,8 +3,8 @@
 Signals use completed daily candles only. A bullish reclaim after touching
 the 20-EMA enters at the next session open. Research only; no broker orders.
 """
-from config.capabilities import require_capability
 from __future__ import annotations
+from config.capabilities import require_capability
 
 import math
 import pandas as pd
