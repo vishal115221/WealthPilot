@@ -143,6 +143,18 @@ def initialize_approval_store(db_path=DEFAULT_DB_PATH):
             created_at TEXT NOT NULL,
             delivered_at TEXT
         )""")
+        columns = {
+            row[1] for row in conn.execute("PRAGMA table_info(trade_proposals)")
+        }
+        if "execution_status" not in columns:
+            conn.execute(
+                "ALTER TABLE trade_proposals ADD COLUMN execution_status "
+                "TEXT NOT NULL DEFAULT 'NOT_EXECUTED'"
+            )
+        if "execution_order_id" not in columns:
+            conn.execute(
+                "ALTER TABLE trade_proposals ADD COLUMN execution_order_id INTEGER"
+            )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_trade_proposals_state ON trade_proposals(state, created_at)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_proposal_notifications_pending ON proposal_notifications(delivered_at, id)")
 
@@ -191,7 +203,12 @@ def list_trade_proposals(*, state="PENDING", limit=100, db_path=DEFAULT_DB_PATH)
         "proposal_id": row["proposal_id"], "proposal": json.loads(row["payload_json"]),
         "state": row["state"], "created_at": row["created_at"], "updated_at": row["updated_at"],
         "decided_by": row["decided_by"], "decision_reason": row["decision_reason"],
-        "execution_performed": False,
+        "execution_status": row["execution_status"] if "execution_status" in row.keys() else "NOT_EXECUTED",
+        "execution_order_id": row["execution_order_id"] if "execution_order_id" in row.keys() else None,
+        "execution_performed": (
+            row["execution_status"] == "EXECUTED"
+            if "execution_status" in row.keys() else False
+        ),
     } for row in rows]
 
 
@@ -253,3 +270,78 @@ def mark_notification_delivered(notification_id: int, *, db_path=DEFAULT_DB_PATH
             "UPDATE proposal_notifications SET delivered_at=? WHERE id=? AND delivered_at IS NULL",
             (_utc_now(), notification_id),
         )
+
+def get_approved_trade_proposal(proposal_id: str, *, db_path=DEFAULT_DB_PATH) -> dict:
+    """Return an approved, integrity-checked proposal; never executes it."""
+    if not isinstance(proposal_id, str) or len(proposal_id) != 64:
+        raise ValueError("A valid proposal_id is required.")
+    initialize_approval_store(db_path)
+    with sqlite3.connect(db_path, timeout=10) as conn:
+        conn.row_factory = sqlite3.Row
+        row = conn.execute(
+            "SELECT * FROM trade_proposals WHERE proposal_id=?",
+            (proposal_id,),
+        ).fetchone()
+    if row is None:
+        raise KeyError("Trade proposal was not found.")
+    if row["state"] != "APPROVED":
+        raise RuntimeError(
+            f"Proposal must be APPROVED before execution; current state is {row['state']}."
+        )
+    payload_json = row["payload_json"]
+    actual_id = hashlib.sha256(payload_json.encode("utf-8")).hexdigest()
+    if actual_id != proposal_id:
+        raise RuntimeError("Proposal integrity check failed; execution blocked.")
+    return {
+        "proposal_id": proposal_id,
+        "proposal": json.loads(payload_json),
+        "state": row["state"],
+        "decided_by": row["decided_by"],
+        "execution_status": row["execution_status"],
+        "execution_order_id": row["execution_order_id"],
+    }
+
+
+def mark_trade_proposal_executed(
+    proposal_id: str, order_id: int, *, db_path=DEFAULT_DB_PATH
+) -> dict:
+    """Record the ledger-confirmed simulated fill; safe to retry after a crash."""
+    if not isinstance(proposal_id, str) or len(proposal_id) != 64:
+        raise ValueError("A valid proposal_id is required.")
+    if isinstance(order_id, bool) or not isinstance(order_id, int) or order_id <= 0:
+        raise ValueError("order_id must be a positive integer.")
+    initialize_approval_store(db_path)
+    now = _utc_now()
+    with sqlite3.connect(db_path, timeout=10) as conn:
+        conn.execute("PRAGMA busy_timeout=10000")
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT state, execution_status, execution_order_id "
+            "FROM trade_proposals WHERE proposal_id=?",
+            (proposal_id,),
+        ).fetchone()
+        if row is None:
+            raise KeyError("Trade proposal was not found.")
+        if row[0] != "APPROVED":
+            raise RuntimeError("Only an approved proposal can be marked executed.")
+        if row[1] == "EXECUTED":
+            if row[2] != order_id:
+                raise RuntimeError("Proposal is already linked to a different paper order.")
+            return {"proposal_id": proposal_id, "execution_status": "EXECUTED", "order_id": order_id}
+        conn.execute(
+            "UPDATE trade_proposals SET execution_status='EXECUTED', "
+            "execution_order_id=?, updated_at=? WHERE proposal_id=? "
+            "AND state='APPROVED' AND execution_status='NOT_EXECUTED'",
+            (order_id, now, proposal_id),
+        )
+        conn.execute(
+            "INSERT INTO proposal_notifications"
+            "(proposal_id,event_type,payload_json,created_at) VALUES(?,?,?,?)",
+            (proposal_id, "TRADE_PROPOSAL_EXECUTED", json.dumps({
+                "proposal_id": proposal_id,
+                "execution_status": "EXECUTED",
+                "order_id": order_id,
+            }), now),
+        )
+    return {"proposal_id": proposal_id, "execution_status": "EXECUTED", "order_id": order_id}
+
