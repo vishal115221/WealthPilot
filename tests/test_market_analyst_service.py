@@ -1,6 +1,9 @@
 from dataclasses import dataclass
 
 import pandas as pd
+import pytest
+
+from config.capabilities import set_capability_enabled, CapabilityDisabledError
 
 from ai_layer.market_analyst.service import MarketAnalyst
 
@@ -93,3 +96,18 @@ def test_rejects_provider_output_that_is_not_research_only():
     )
     assert result.visual_status == "FAILED: ValueError"
     assert result.visual_analysis is None
+
+
+
+def test_disabled_ai_capability_blocks_visual_provider_call(tmp_path):
+    capability_db = tmp_path / "capabilities.db"
+    set_capability_enabled("ai.assistant", False, db_path=capability_db)
+    provider = _VisionProvider()
+    analyst = MarketAnalyst(provider, capability_db_path=capability_db)
+
+    with pytest.raises(CapabilityDisabledError, match="disabled"):
+        analyst.analyze(
+            _frame(), symbol="ABC", timeframe="1D", use_vision=True
+        )
+
+    assert provider.calls == []
