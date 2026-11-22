@@ -1,8 +1,7 @@
-"""Full-universe NSE multi-strategy scan orchestration.
+"""Full-universe, single-horizon NSE cash-equity research scans.
 
-This module deliberately has no arbitrary symbol cap or top-N liquidity filter.
-Run it as a background job: historical requests for the complete catalogue
-can take several minutes and must respect Zerodha rate limits.
+Intraday and Swing are deliberately isolated: each run fetches only the
+candle interval and evaluates only the strategies for its selected horizon.
 """
 from __future__ import annotations
 
@@ -18,6 +17,10 @@ from scanner.strategy_engine import list_strategies
 
 IST = ZoneInfo("Asia/Kolkata")
 DATA_SOURCE = "Zerodha Kite historical candles"
+HORIZON_CONFIG = {
+    "INTRADAY": {"period": "5d", "interval": "5m", "capability": "strategy.intraday"},
+    "SWING": {"period": "6mo", "interval": "1d", "capability": "strategy.swing"},
+}
 
 
 def eligible_nse_cash_symbols(instruments):
@@ -49,18 +52,17 @@ def add_relative_strength(stock_frame, benchmark_frame):
     """Add aligned 20-session stock-minus-benchmark return to daily candles."""
     stock = stock_frame.copy()
     stock_return = pd.to_numeric(stock["Close"], errors="coerce").pct_change(20) * 100
-    benchmark_return = pd.to_numeric(
-        benchmark_frame["Close"], errors="coerce"
-    ).pct_change(20) * 100
+    benchmark_return = pd.to_numeric(benchmark_frame["Close"], errors="coerce").pct_change(20) * 100
     stock["RelativeStrength"] = stock_return - benchmark_return.reindex(stock.index)
     if stock["RelativeStrength"].dropna().empty:
         raise ValueError("Insufficient overlapping daily candles for relative strength.")
     return stock
 
 
-def run_full_nse_multi_strategy_scan(
+def run_full_nse_horizon_scan(
     instruments,
     *,
+    horizon,
     candle_fetcher=None,
     benchmark_frame=None,
     strategy_performance=None,
@@ -68,17 +70,16 @@ def run_full_nse_multi_strategy_scan(
     preference_db_path=None,
     capability_db_path=None,
 ):
-    """Fetch every eligible symbol and evaluate all registered swing/intraday rules.
-
-    candle_fetcher(symbol, period, interval) must return normalized Zerodha OHLCV.
-    Fetch failures are isolated by symbol and horizon. No top-N cutoff is applied.
-    """
+    """Scan the complete NSE cash universe for exactly one horizon."""
     from config.capabilities import require_capability
     from data.providers.zerodha_provider import ZerodhaMarketDataProvider
 
+    selected_horizon = str(horizon or "").strip().upper()
+    if selected_horizon not in HORIZON_CONFIG:
+        raise ValueError("horizon must be INTRADAY or SWING.")
+    config = HORIZON_CONFIG[selected_horizon]
     capability_kwargs = {} if capability_db_path is None else {"db_path": capability_db_path}
-    require_capability("strategy.swing", **capability_kwargs)
-    require_capability("strategy.intraday", **capability_kwargs)
+    require_capability(config["capability"], **capability_kwargs)
     require_capability("segment.nse_cash", **capability_kwargs)
 
     symbols = eligible_nse_cash_symbols(instruments)
@@ -92,73 +93,94 @@ def run_full_nse_multi_strategy_scan(
             capability_db_path=capability_db_path,
         )
 
-    daily_frames, intraday_frames, fetch_errors = {}, {}, []
+    frames, fetch_errors = {}, []
     for index, symbol in enumerate(symbols, start=1):
         try:
-            daily = candle_fetcher(symbol, "6mo", "1d")
-            if not isinstance(daily, pd.DataFrame) or daily.empty:
-                raise ValueError("No daily OHLCV candles returned.")
-            if benchmark_frame is not None:
-                daily = add_relative_strength(daily, benchmark_frame)
-            daily_frames[symbol] = daily
+            frame = candle_fetcher(symbol, config["period"], config["interval"])
+            if not isinstance(frame, pd.DataFrame) or frame.empty:
+                raise ValueError(f"No {selected_horizon.lower()} OHLCV candles returned.")
+            if selected_horizon == "INTRADAY":
+                frame = add_intraday_strategy_features(frame)
+            elif benchmark_frame is not None:
+                frame = add_relative_strength(frame, benchmark_frame)
+            frames[symbol] = frame
         except Exception as exc:
-            fetch_errors.append({"symbol": symbol, "horizon": "SWING", "error": str(exc)})
-        try:
-            intraday = candle_fetcher(symbol, "5d", "5m")
-            intraday_frames[symbol] = add_intraday_strategy_features(intraday)
-        except Exception as exc:
-            fetch_errors.append({"symbol": symbol, "horizon": "INTRADAY", "error": str(exc)})
+            fetch_errors.append({"symbol": symbol, "horizon": selected_horizon, "error": str(exc)})
         if progress_callback is not None:
             progress_callback({
                 "completed": index, "total": len(symbols), "symbol": symbol,
-                "daily_fetched": len(daily_frames),
-                "intraday_fetched": len(intraday_frames),
+                "symbols_fetched": len(frames), "horizon": selected_horizon,
             })
 
-    empty = {
-        "strategies_evaluated": 0, "candidates": [], "errors": [],
-    }
-    swing = scan_candle_batch(
-        daily_frames, horizon="SWING", data_source=DATA_SOURCE,
+    scan = scan_candle_batch(
+        frames, horizon=selected_horizon, data_source=DATA_SOURCE,
         preference_db_path=preference_db_path,
         capability_db_path=capability_db_path, all_strategies=True,
-    ) if daily_frames else empty
-    intraday = scan_candle_batch(
-        intraday_frames, horizon="INTRADAY", data_source=DATA_SOURCE,
-        preference_db_path=preference_db_path,
-        capability_db_path=capability_db_path, all_strategies=True,
-    ) if intraday_frames else empty
+    ) if frames else {"strategies_evaluated": 0, "candidates": [], "errors": []}
 
-    regime = classify_market_regime(benchmark_frame) if benchmark_frame is not None else {
-        "regime": "UNCLASSIFIED", "confidence": 0.0,
-        "reason": "No benchmark candle frame supplied.", "research_only": True,
-    }
-    ranked = rank_adaptive_candidates(
-        swing["candidates"] + intraday["candidates"],
-        regime,
-        strategy_performance=strategy_performance,
-    )
+    regime = None
+    candidates = scan["candidates"]
+    if selected_horizon == "SWING":
+        regime = classify_market_regime(benchmark_frame) if benchmark_frame is not None else {
+            "regime": "UNCLASSIFIED", "confidence": 0.0,
+            "reason": "No benchmark candle frame supplied.", "research_only": True,
+        }
+        candidates = rank_adaptive_candidates(
+            candidates, regime, strategy_performance=strategy_performance,
+        )
+    else:
+        # Intraday ranking remains intraday-only; do not mix in daily swing signals.
+        candidates = sorted(
+            candidates,
+            key=lambda item: (
+                float(getattr(item.get("signal"), "score", 0)),
+                item.get("strategy_id", ""),
+                getattr(item.get("signal"), "symbol", ""),
+            ),
+            reverse=True,
+        )
+
+    strategies = [item["strategy_id"] for item in list_strategies(selected_horizon)]
     return {
-        "status": "COMPLETED" if not fetch_errors else "COMPLETED_WITH_DATA_ERRORS",
+        "status": "COMPLETED" if not fetch_errors and not scan["errors"] else "COMPLETED_WITH_DATA_ERRORS",
+        "horizon": selected_horizon,
         "universe_count": len(symbols),
-        "symbols_daily_fetched": len(daily_frames),
-        "symbols_intraday_fetched": len(intraday_frames),
-        "symbols_with_any_data": len(set(daily_frames) | set(intraday_frames)),
-        "symbols_with_no_data": sorted(set(symbols) - set(daily_frames) - set(intraday_frames)),
-        "strategies_available": [item["strategy_id"] for item in list_strategies()],
-        "strategies_evaluated": swing["strategies_evaluated"] + intraday["strategies_evaluated"],
-        "strategy_evaluation_errors": swing["errors"] + intraday["errors"],
+        "symbols_fetched": len(frames),
+        "symbols_with_no_data": sorted(set(symbols) - set(frames)),
+        "strategies_available": strategies,
+        "strategies_evaluated": scan["strategies_evaluated"],
+        "strategy_evaluation_errors": scan["errors"],
         "market_regime": regime,
-        "candidate_count": len(ranked),
-        "candidates": ranked,
+        "candidate_count": len(candidates),
+        "candidates": candidates,
         "fetch_errors": fetch_errors,
         "completed_at": datetime.now(IST).isoformat(),
         "data_source": DATA_SOURCE,
         "universe_scope": "All active NSE cash-equity instruments in refreshed Zerodha catalogue",
-        "adaptive_ranking": True,
+        "adaptive_ranking": selected_horizon == "SWING",
         "strategy_preferences_ignored": True,
         "research_only": True,
         "approval_eligible": False,
         "execution_performed": False,
-        "note": "Every catalogue symbol was attempted. Missing data is reported. Regime priors adjust ranking but never disable strategy evaluation. Historical strategy evidence is used only when at least 30 out-of-sample trades are supplied.",
+        "note": f"Only {selected_horizon} strategies were evaluated. Every eligible catalogue symbol was attempted; missing data is reported. Research only; no orders are placed.",
+    }
+
+
+def run_full_nse_multi_strategy_scan(instruments, **kwargs):
+    """Backward-compatible legacy wrapper; new dashboard flows use horizon scans."""
+    # Kept for existing callers/tests only. The dashboard no longer uses this
+    # combined path, preventing Swing and Intraday from being mixed in one view.
+    swing = run_full_nse_horizon_scan(instruments, horizon="SWING", **kwargs)
+    intraday = run_full_nse_horizon_scan(instruments, horizon="INTRADAY", **kwargs)
+    return {
+        **intraday,
+        "horizon": "COMBINED",
+        "symbols_daily_fetched": swing["symbols_fetched"],
+        "symbols_intraday_fetched": intraday["symbols_fetched"],
+        "strategies_evaluated": swing["strategies_evaluated"] + intraday["strategies_evaluated"],
+        "strategies_available": swing["strategies_available"] + intraday["strategies_available"],
+        "candidates": swing["candidates"] + intraday["candidates"],
+        "candidate_count": swing["candidate_count"] + intraday["candidate_count"],
+        "fetch_errors": swing["fetch_errors"] + intraday["fetch_errors"],
+        "market_regime": swing["market_regime"],
     }
