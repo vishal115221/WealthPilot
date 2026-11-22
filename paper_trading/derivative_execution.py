@@ -80,6 +80,8 @@ def execute_derivative_paper_order(
     spread_limit = _decimal(max_spread_fraction, "max_spread_fraction")
     if spread_limit < 0 or spread_limit > Decimal("0.10"):
         raise ValueError("max_spread_fraction must be between 0 and 10%.")
+    if not isinstance(now, datetime) or now.tzinfo is None:
+        raise ValueError("now must be a timezone-aware datetime.")
     if instrument.expiry < now.date():
         raise ValueError("Expired derivative contracts cannot be traded.")
     if strategy_version is not None:
