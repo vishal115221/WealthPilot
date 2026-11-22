@@ -221,6 +221,7 @@ class MissingQuoteClient:
 def test_entry_price_deviation_from_fresh_quote_is_rejected(paper_db):
     with pytest.raises(ValueError, match="deviates from the fresh market quote"):
         execute_approved_paper_order(
+            explicit_user_action=True,
             symbol="INFY",
             exchange="NSE",
             quantity=10,
@@ -239,6 +240,7 @@ def test_entry_price_deviation_from_fresh_quote_is_rejected(paper_db):
 def test_stale_order_quote_is_rejected(paper_db):
     with pytest.raises(RuntimeError, match="Stale quote"):
         execute_approved_paper_order(
+            explicit_user_action=True,
             symbol="INFY",
             exchange="NSE",
             quantity=10,
@@ -256,6 +258,7 @@ def test_stale_order_quote_is_rejected(paper_db):
 def test_missing_order_quote_is_rejected(paper_db):
     with pytest.raises(RuntimeError, match="Quote missing"):
         execute_approved_paper_order(
+            explicit_user_action=True,
             symbol="INFY",
             exchange="NSE",
             quantity=10,
@@ -273,6 +276,7 @@ def test_missing_order_quote_is_rejected(paper_db):
 def test_entry_quote_tolerance_cannot_exceed_five_percent(paper_db):
     with pytest.raises(ValueError, match="between 0% and 5%"):
         execute_approved_paper_order(
+            explicit_user_action=True,
             symbol="INFY",
             exchange="NSE",
             quantity=10,
@@ -372,6 +376,7 @@ def test_cash_entry_requires_explicit_user_action(paper_db):
 
     with pytest.raises(OperatingModeError, match="explicit user action"):
         execute_approved_paper_order(
+            explicit_user_action=True,
             symbol="INFY",
             exchange="NSE",
             quantity=1,
