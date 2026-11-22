@@ -86,12 +86,30 @@ def run_full_nse_horizon_scan(
     if not symbols:
         raise ValueError("No active NSE cash equities found. Refresh the Zerodha NSE catalogue.")
 
-    if candle_fetcher is None:
+    provider = None
+    if candle_fetcher is None or (selected_horizon == "SWING" and benchmark_frame is None):
         provider = ZerodhaMarketDataProvider()
+
+    if candle_fetcher is None:
         candle_fetcher = lambda symbol, period, interval: provider.get_historical_candles(
             symbol, period=period, interval=interval, exchange="NSE",
             capability_db_path=capability_db_path,
         )
+
+    benchmark_error = None
+    if selected_horizon == "SWING" and benchmark_frame is None and provider is not None:
+        try:
+            # NSE index instrument is available in the NSE instrument master.
+            benchmark_frame = provider.get_historical_candles(
+                "NIFTY 50", period=config["period"], interval="1d",
+                exchange="NSE", capability_db_path=capability_db_path,
+            )
+            if benchmark_frame is None or benchmark_frame.empty:
+                raise ValueError("NIFTY 50 returned no daily candles.")
+        except Exception as exc:
+            # Stock scan remains useful, but regime/relative-strength are explicitly unavailable.
+            benchmark_error = str(exc)
+            benchmark_frame = None
 
     frames, fetch_errors = {}, []
     for index, symbol in enumerate(symbols, start=1):
@@ -151,6 +169,9 @@ def run_full_nse_horizon_scan(
         "strategies_evaluated": scan["strategies_evaluated"],
         "strategy_evaluation_errors": scan["errors"],
         "market_regime": regime,
+        "benchmark_symbol": "NIFTY 50" if selected_horizon == "SWING" else None,
+        "benchmark_available": bool(benchmark_frame is not None and not benchmark_frame.empty) if selected_horizon == "SWING" else None,
+        "benchmark_error": benchmark_error,
         "candidate_count": len(candidates),
         "candidates": candidates,
         "fetch_errors": fetch_errors,
