@@ -34,8 +34,18 @@ def scan_candle_batch(
                 preference_db_path=preference_db_path,
                 capability_db_path=capability_db_path,
             )
-            evaluated_count += len(results)
+            evaluated_count += sum(
+                1 for result in results
+                if result.get("evaluation_status") != "DATA_UNAVAILABLE"
+            )
             for result in results:
+                if result.get("evaluation_status") == "DATA_UNAVAILABLE":
+                    errors.append({
+                        "symbol": str(symbol),
+                        "strategy_id": result["strategy_id"],
+                        "error": result["error"],
+                    })
+                    continue
                 if result["direction"] != "LONG":
                     continue
                 signal = StrategySignal(
