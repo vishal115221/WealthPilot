@@ -52,7 +52,7 @@ class FakeKite:
         self.short_history = short_history
         self.zero_volume = zero_volume
         self.missing_oi = missing_oi
-        self.empty_history_tokens = set(empty_history_tokens or [])
+        self.empty_history_tokens = {int(token) for token in (empty_history_tokens or [])}
         self.quote_calls = []
         self.history_calls = []
 
@@ -75,7 +75,7 @@ class FakeKite:
 
     def historical_data(self, **kwargs):
         self.history_calls.append(kwargs)
-        if kwargs['instrument_token'] in self.empty_history_tokens:
+        if int(kwargs['instrument_token']) in self.empty_history_tokens:
             return []
         count = 20 if self.short_history else 60
         start = datetime(2026, 11, 10, 9, 15, tzinfo=IST)
