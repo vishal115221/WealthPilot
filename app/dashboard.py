@@ -15,6 +15,7 @@ import streamlit as st
 
 from backtesting.engine import run_backtest
 from config.settings import settings
+from trading_modes.runtime_settings import get_operating_mode, set_operating_mode
 from config.capabilities import (
     list_capabilities, set_capability_enabled, require_capabilities, CapabilityError,
 )
@@ -473,6 +474,31 @@ with st.sidebar:
             unsafe_allow_html=True,
         )
         st.caption("Live order execution remains disabled.")
+
+    st.divider()
+    st.caption("ENTRY OPERATING MODE")
+    try:
+        active_operating_mode = get_operating_mode(default=settings.operating_mode)
+        chosen_operating_mode = st.selectbox(
+            "New-entry authorization",
+            ["MANUAL", "SEMI_AUTOMATED"],
+            index=["MANUAL", "SEMI_AUTOMATED"].index(active_operating_mode),
+            key="wp_operating_mode",
+            help=(
+                "MANUAL requires direct user action. SEMI_AUTOMATED allows "
+                "Paper entries only after an approved proposal. Fully automated "
+                "execution is locked."
+            ),
+        )
+        if chosen_operating_mode != active_operating_mode:
+            set_operating_mode(chosen_operating_mode)
+            st.success(f"Operating mode changed to {chosen_operating_mode}.")
+            st.rerun()
+        st.caption(
+            "FULLY_AUTOMATED is locked. Live order execution remains disabled."
+        )
+    except Exception as exc:
+        st.error(f"Operating mode could not be loaded safely: {exc}")
     st.divider()
     st.caption("NAVIGATION")
     pages = [
