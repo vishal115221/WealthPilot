@@ -1,0 +1,244 @@
+"""Fail-closed paper execution for long NFO futures and options.
+
+This engine consumes a caller-supplied, timestamped bid/ask quote snapshot. It
+never connects to a broker and never sends broker orders. Fills use ask for
+BUY and bid for SELL; missing/stale/wide quotes are rejected.
+"""
+from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+
+from paper_trading.ledger import DEFAULT_DB_PATH, _connect
+from paper_trading.derivative_ledger import _money_paise
+from paper_trading.instrument_models import PaperInstrument
+
+
+def _decimal(value, name):
+    try:
+        result = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValueError(f"{name} must be numeric.") from None
+    if not result.is_finite():
+        raise ValueError(f"{name} must be finite.")
+    return result
+
+
+def _paise(value):
+    return int((value * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def _validated_fill(instrument, side, quote, now, max_quote_age_seconds, max_spread_fraction):
+    if not isinstance(quote, dict):
+        raise ValueError("A timestamped bid/ask quote snapshot is required.")
+    if not isinstance(now, datetime) or now.tzinfo is None:
+        raise ValueError("now must be a timezone-aware datetime.")
+    try:
+        timestamp = datetime.fromisoformat(str(quote["timestamp"]).replace("Z", "+00:00"))
+    except (KeyError, TypeError, ValueError):
+        raise ValueError("Quote timestamp is missing or invalid.") from None
+    if timestamp.tzinfo is None:
+        raise ValueError("Quote timestamp must include a timezone.")
+    age = (now.astimezone(timezone.utc) - timestamp.astimezone(timezone.utc)).total_seconds()
+    if age < -2 or age > max_quote_age_seconds:
+        raise ValueError("Derivative quote is stale or from the future.")
+    bid = instrument.validate_price(quote.get("bid"))
+    ask = instrument.validate_price(quote.get("ask"))
+    if ask < bid:
+        raise ValueError("Derivative quote ask cannot be below bid.")
+    midpoint = (bid + ask) / Decimal("2")
+    if midpoint <= 0 or (ask - bid) / midpoint > Decimal(str(max_spread_fraction)):
+        raise ValueError("Derivative bid/ask spread exceeds the configured limit.")
+    return ask if side == "BUY" else bid
+
+
+def execute_derivative_paper_order(
+    instrument: PaperInstrument, *, side, lots, quote, now,
+    fee_rate=0.001, futures_margin_per_lot=None,
+    max_quote_age_seconds=10, max_spread_fraction=0.02,
+    strategy_version=None, db_path=DEFAULT_DB_PATH,
+):
+    """Execute a simulated long-only NFO trade in one SQLite transaction.
+
+    Futures margin is a caller-provided estimate, not an exchange margin quote.
+    Options are long-premium only. No naked shorting or short futures.
+    """
+    if not isinstance(instrument, PaperInstrument) or instrument.kind == "CASH":
+        raise ValueError("A validated NFO futures/options instrument is required.")
+    side = str(side).strip().upper()
+    if side not in {"BUY", "SELL"}:
+        raise ValueError("side must be BUY or SELL.")
+    quantity = instrument.validate_lot_quantity(lots)
+    fee_fraction = _decimal(fee_rate, "fee_rate")
+    if fee_fraction < 0 or fee_fraction >= 1:
+        raise ValueError("fee_rate must be between 0 and 1.")
+    if not isinstance(max_quote_age_seconds, int) or max_quote_age_seconds < 0:
+        raise ValueError("max_quote_age_seconds must be a non-negative integer.")
+    spread_limit = _decimal(max_spread_fraction, "max_spread_fraction")
+    if spread_limit < 0 or spread_limit > Decimal("0.10"):
+        raise ValueError("max_spread_fraction must be between 0 and 10%.")
+    if instrument.expiry < now.date():
+        raise ValueError("Expired derivative contracts cannot be traded.")
+    if strategy_version is not None:
+        strategy_version = str(strategy_version).strip()
+        if not strategy_version or len(strategy_version) > 100:
+            raise ValueError("strategy_version must contain 1 to 100 characters.")
+
+    fill = _validated_fill(
+        instrument, side, quote, now, max_quote_age_seconds, spread_limit
+    )
+    fill_paise = _paise(fill)
+    gross_paise = fill_paise * quantity
+    fee_paise = int(
+        (Decimal(gross_paise) * fee_fraction).quantize(
+            Decimal("1"), rounding=ROUND_HALF_UP
+        )
+    )
+
+    margin_per_lot_paise = 0
+    if instrument.kind == "FUTURE" and side == "BUY":
+        if futures_margin_per_lot is None:
+            raise ValueError("Futures BUY requires an explicit estimated margin per lot.")
+        margin_per_lot_paise = _money_paise(futures_margin_per_lot, "futures_margin_per_lot")
+        if margin_per_lot_paise <= 0:
+            raise ValueError("Estimated futures margin per lot must be positive.")
+    elif futures_margin_per_lot is not None:
+        margin_per_lot_paise = _money_paise(futures_margin_per_lot, "futures_margin_per_lot")
+
+    with _connect(db_path) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        account = connection.execute(
+            "SELECT * FROM paper_derivative_account WHERE id=1"
+        ).fetchone()
+        if account is None:
+            raise RuntimeError("Derivative paper account is not initialized.")
+        position = connection.execute(
+            "SELECT * FROM paper_derivative_positions WHERE contract_key=?",
+            (instrument.contract_key,),
+        ).fetchone()
+        cash = int(account["available_cash_paise"])
+        reserved = int(account["reserved_margin_paise"])
+        realized = 0
+        new_cash = cash
+        new_reserved = reserved
+
+        if side == "BUY":
+            if position is not None and position["strategy_version"] not in (None, strategy_version):
+                raise ValueError("Close the existing contract position before changing strategy version.")
+            old_lots = int(position["lots"]) if position else 0
+            old_qty = int(position["quantity"]) if position else 0
+            old_cost = int(position["average_price_paise"]) * old_qty if position else 0
+            if instrument.kind == "OPTION":
+                debit = gross_paise + fee_paise
+                if debit > cash:
+                    raise ValueError("Insufficient derivative paper cash for option premium and fees.")
+                new_cash -= debit
+                new_avg = int(Decimal(old_cost + debit) / Decimal(old_qty + quantity))
+                new_margin = int(position["margin_reserved_paise"]) if position else 0
+            else:
+                margin = margin_per_lot_paise * lots
+                if margin > cash:
+                    raise ValueError("Insufficient derivative paper cash for estimated futures margin.")
+                new_cash -= margin
+                new_reserved += margin
+                new_margin = (int(position["margin_reserved_paise"]) if position else 0) + margin
+                # Entry fees are included in cost per unit for net realized P&L.
+                new_avg = int(Decimal(old_cost + gross_paise + fee_paise) / Decimal(old_qty + quantity))
+            new_lots = old_lots + lots
+            new_qty = old_qty + quantity
+            connection.execute("""
+                INSERT INTO paper_derivative_positions (
+                    contract_key, symbol, exchange, instrument_kind, strategy,
+                    underlying, expiry, strike, option_right, lot_size, lots,
+                    quantity, average_price_paise, stop_price_paise,
+                    margin_reserved_paise, strategy_version
+                ) VALUES (?, ?, 'NFO', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+                ON CONFLICT(contract_key) DO UPDATE SET
+                    lots=excluded.lots, quantity=excluded.quantity,
+                    average_price_paise=excluded.average_price_paise,
+                    margin_reserved_paise=excluded.margin_reserved_paise,
+                    strategy_version=excluded.strategy_version,
+                    updated_at=CURRENT_TIMESTAMP
+            """, (
+                instrument.contract_key, instrument.symbol, instrument.kind,
+                instrument.strategy, str(instrument.underlying).upper(),
+                instrument.expiry.isoformat(),
+                str(instrument.strike) if instrument.strike is not None else None,
+                instrument.option_right, instrument.lot_size, new_lots, new_qty,
+                new_avg, new_margin, strategy_version,
+            ))
+        else:
+            if position is None:
+                raise ValueError("No open long derivative position exists for this contract.")
+            old_lots = int(position["lots"])
+            if lots > old_lots:
+                raise ValueError("Cannot sell more lots than the open long position.")
+            old_qty = int(position["quantity"])
+            remaining_lots = old_lots - lots
+            remaining_qty = remaining_lots * instrument.lot_size
+            avg = int(position["average_price_paise"])
+            entry_cost_closed = avg * quantity
+            if instrument.kind == "OPTION":
+                proceeds = gross_paise - fee_paise
+                new_cash += proceeds
+                realized = proceeds - entry_cost_closed
+                new_margin = int(position["margin_reserved_paise"])
+            else:
+                released_margin = (
+                    int(position["margin_reserved_paise"]) * lots // old_lots
+                )
+                variation = (fill_paise * quantity) - entry_cost_closed
+                realized = variation - fee_paise
+                new_cash += released_margin + realized
+                new_reserved -= released_margin
+                new_margin = int(position["margin_reserved_paise"]) - released_margin
+            if remaining_lots == 0:
+                connection.execute(
+                    "DELETE FROM paper_derivative_positions WHERE contract_key=?",
+                    (instrument.contract_key,),
+                )
+            else:
+                connection.execute("""
+                    UPDATE paper_derivative_positions
+                    SET lots=?, quantity=?, margin_reserved_paise=?,
+                        updated_at=CURRENT_TIMESTAMP
+                    WHERE contract_key=?
+                """, (remaining_lots, remaining_qty, new_margin, instrument.contract_key))
+            if new_cash < 0 or new_reserved < 0:
+                raise RuntimeError("Derivative account accounting invariant failed.")
+
+        order = connection.execute("""
+            INSERT INTO paper_derivative_orders (
+                contract_key, symbol, side, lots, quantity, price_paise,
+                fees_paise, status, strategy, strategy_version
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'FILLED', ?, ?)
+        """, (
+            instrument.contract_key, instrument.symbol, side, lots,
+            quantity, fill_paise, fee_paise, instrument.strategy, strategy_version,
+        ))
+        order_id = order.lastrowid
+        connection.execute("""
+            INSERT INTO paper_derivative_trades (
+                order_id, contract_key, symbol, side, lots, quantity,
+                price_paise, fees_paise, realized_pnl_paise, strategy,
+                strategy_version
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (
+            order_id, instrument.contract_key, instrument.symbol, side,
+            lots, quantity, fill_paise, fee_paise, realized,
+            instrument.strategy, strategy_version,
+        ))
+        connection.execute("""
+            UPDATE paper_derivative_account
+            SET available_cash_paise=?, reserved_margin_paise=?,
+                realized_pnl_paise=realized_pnl_paise+?,
+                updated_at=CURRENT_TIMESTAMP
+            WHERE id=1
+        """, (new_cash, new_reserved, realized))
+
+    return {
+        "order_id": order_id, "contract_key": instrument.contract_key,
+        "side": side, "lots": lots, "quantity": quantity,
+        "fill_price": fill_paise / 100, "fees": fee_paise / 100,
+        "realized_pnl": realized / 100,
+        "status": "FILLED", "fill_source": "ASK" if side == "BUY" else "BID",
+        "margin_model": "ESTIMATED_PER_LOT" if instrument.kind == "FUTURE" else "PREMIUM_PAID",
+    }
