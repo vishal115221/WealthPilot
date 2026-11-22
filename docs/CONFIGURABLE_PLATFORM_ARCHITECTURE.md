@@ -145,3 +145,8 @@ Therefore, futures/options execution, US/BSE/MCX coverage, and live order execut
 ### Paper trading disable semantics
 
 Disabling the Paper trading capability blocks new simulated BUY exposure at both the safe execution wrapper and the internal ledger execution boundary. It does not block risk-reducing SELL actions that reduce or close an existing position; this prevents a settings change from trapping open paper positions.
+
+
+### Runtime market-data enforcement
+
+The India market and NSE exchange preferences are enforced at the historical market-data facade, validated market-data service, and direct Zerodha intraday-candle service. A disabled market or exchange therefore blocks new historical/intraday fetches before a provider request is made. Risk-management and position-exit paths are deliberately not globally blocked by this data switch: disabling new market research must not trap an existing paper position or prevent a risk-reducing exit that still needs a validated quote.
