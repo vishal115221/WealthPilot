@@ -360,3 +360,25 @@ def test_disabled_nse_cash_segment_blocks_direct_paper_buy(paper_db, tmp_path):
 
     assert get_account(paper_db)["available_cash"] == 50_000
     assert get_paper_positions(paper_db) == []
+
+
+
+def test_risk_reducing_sell_remains_available_when_new_exposure_is_disabled(
+    paper_db, tmp_path
+):
+    _execute_paper_order(
+        "INFY", "NSE", "BUY", 5, 100,
+        fee_rate=0, db_path=paper_db,
+    )
+    capability_db = tmp_path / "capabilities.db"
+    for capability_id in ("trading.paper", "market.india", "exchange.nse", "segment.nse_cash"):
+        set_capability_enabled(capability_id, False, db_path=capability_db)
+
+    result = _execute_paper_order(
+        "INFY", "NSE", "SELL", 5, 95,
+        fee_rate=0, db_path=paper_db,
+        capability_db_path=capability_db,
+    )
+
+    assert result["status"] == "FILLED"
+    assert get_paper_positions(paper_db) == []
