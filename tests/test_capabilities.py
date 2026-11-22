@@ -102,3 +102,22 @@ def test_runtime_guard_allows_enabled_strategy_and_dependencies(tmp_path):
     capability = require_capability("strategy.intraday", db_path=db)
     assert capability["enabled"] is True
     assert capability["ready"] is True
+
+
+
+def test_listing_exposes_effective_state_and_dependency_reason(tmp_path):
+    db = tmp_path / "capabilities.db"
+    set_capability_enabled("market.india", False, db_path=db)
+    rows = {item["id"]: item for item in list_capabilities(db)}
+
+    assert rows["strategy.intraday"]["enabled"] is True
+    assert rows["strategy.intraday"]["effective_enabled"] is False
+    assert rows["strategy.intraday"]["dependencies"][0]["id"] == "market.india"
+    assert "India market" in rows["strategy.intraday"]["effective_blocked_reason"]
+
+
+def test_opportunity_report_depends_on_ai_assistant(tmp_path):
+    db = tmp_path / "capabilities.db"
+    set_capability_enabled("ai.assistant", False, db_path=db)
+    with pytest.raises(CapabilityDisabledError, match="ai.assistant"):
+        require_capability("ai.opportunity_reports", db_path=db)
