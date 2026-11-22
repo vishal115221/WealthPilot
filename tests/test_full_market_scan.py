@@ -199,3 +199,84 @@ def test_horizon_scan_rejects_unknown_horizon():
             [_instrument("RELIANCE")], horizon="US_INTRADAY",
             candle_fetcher=lambda *args: _intraday_frame(),
         )
+
+
+def test_swing_scan_fetches_nifty_benchmark_but_intraday_does_not(monkeypatch):
+    monkeypatch.setattr(
+        "config.capabilities.require_capability", lambda *args, **kwargs: None
+    )
+    monkeypatch.setattr(full_scan, "classify_market_regime", lambda frame: {
+        "regime": "TRENDING_BULLISH", "confidence": 0.8, "research_only": True,
+    })
+    monkeypatch.setattr(
+        full_scan, "rank_adaptive_candidates",
+        lambda candidates, regime, strategy_performance=None: candidates,
+    )
+    monkeypatch.setattr(full_scan, "scan_candle_batch", lambda frames, **kwargs: {
+        "strategies_evaluated": 0, "candidates": [], "errors": [],
+    })
+    calls = []
+
+    class FakeProvider:
+        def __init__(self):
+            pass
+
+        def get_historical_candles(self, symbol, *, period, interval, exchange,
+                                   capability_db_path=None):
+            calls.append((symbol, period, interval, exchange))
+            return _daily_frame()
+
+    monkeypatch.setattr(
+        "data.providers.zerodha_provider.ZerodhaMarketDataProvider", FakeProvider
+    )
+    instruments = [_instrument("RELIANCE")]
+
+    swing = full_scan.run_full_nse_horizon_scan(
+        instruments, horizon="SWING",
+        candle_fetcher=lambda *args: _daily_frame(),
+    )
+    assert swing["benchmark_available"] is False  # injected fetcher: no production provider
+    assert calls == []
+
+    # Exercise the production provider path for Swing.
+    swing = full_scan.run_full_nse_horizon_scan(instruments, horizon="SWING")
+    assert calls[0] == ("NIFTY 50", "6mo", "1d", "NSE")
+    assert swing["benchmark_available"] is True
+    assert swing["benchmark_symbol"] == "NIFTY 50"
+
+    calls.clear()
+    intraday = full_scan.run_full_nse_horizon_scan(
+        instruments, horizon="INTRADAY",
+        candle_fetcher=lambda *args: _intraday_frame(),
+    )
+    assert calls == []
+    assert intraday["benchmark_available"] is None
+    assert intraday["market_regime"] is None
+
+
+def test_swing_scan_reports_benchmark_failure_without_failing_stock_scan(monkeypatch):
+    monkeypatch.setattr(
+        "config.capabilities.require_capability", lambda *args, **kwargs: None
+    )
+    monkeypatch.setattr(full_scan, "scan_candle_batch", lambda frames, **kwargs: {
+        "strategies_evaluated": 8 * len(frames), "candidates": [], "errors": [],
+    })
+
+    class FailingProvider:
+        def get_historical_candles(self, symbol, **kwargs):
+            if symbol == "NIFTY 50":
+                raise RuntimeError("benchmark temporarily unavailable")
+            return _daily_frame()
+
+    monkeypatch.setattr(
+        "data.providers.zerodha_provider.ZerodhaMarketDataProvider",
+        FailingProvider,
+    )
+    result = full_scan.run_full_nse_horizon_scan(
+        [_instrument("RELIANCE")], horizon="SWING",
+    )
+
+    assert result["symbols_fetched"] == 1
+    assert result["benchmark_available"] is False
+    assert "benchmark temporarily unavailable" in result["benchmark_error"]
+    assert result["market_regime"]["regime"] == "UNCLASSIFIED"
