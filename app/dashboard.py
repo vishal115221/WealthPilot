@@ -2887,14 +2887,28 @@ def render_trade_approval_inbox():
         list_trade_proposals,
     )
 
+    def execute_approved_proposal(proposal_id):
+        """Execute only the exact proposal approved by the user, after fresh checks."""
+        from brokers.zerodha.client import get_authenticated_client
+        from paper_trading.safe_execution import (
+            execute_approved_proposal_paper_order,
+        )
+
+        with st.spinner("Revalidating fresh quotes and Paper risk controls..."):
+            return execute_approved_proposal_paper_order(
+                proposal_id,
+                get_authenticated_client(),
+                db_path=PAPER_DB_PATH,
+            )
+
     page_header(
         "Trade Approval Inbox",
-        "Review research proposals separately from execution. Approval alone never places a paper order.",
+        "Review each research proposal. Approve authorizes a risk-checked Paper order; Reject discards the proposal.",
     )
     st.metric("Active operating mode", settings.operating_mode)
     if settings.operating_mode != "SEMI_AUTOMATED":
         st.warning(
-            "Proposal approval and execution are available only in SEMI_AUTOMATED mode. "
+            "Proposal approval and Paper execution are available only in SEMI_AUTOMATED mode. "
             "Changing the PAPER/LIVE portfolio view does not change this setting."
         )
 
@@ -2910,9 +2924,8 @@ def render_trade_approval_inbox():
     )
     if not proposals:
         st.info(
-            "No proposals are available in this inbox. The approval and execution "
-            "Run the automated intraday scanner or the swing scanner in SEMI_AUTOMATED "
-            "mode, then send an eligible candidate to this inbox. Scanning never places an order."
+            "No proposals are waiting for review. WealthPilot will place qualifying "
+            "research proposals here when automatic market scanning is running."
         )
         return
 
@@ -2955,21 +2968,32 @@ def render_trade_approval_inbox():
                 approve_col, reject_col = st.columns(2)
                 with approve_col:
                     if st.button(
-                        "Approve proposal",
+                        "Approve & execute Paper trade",
+                        type="primary",
                         key=f"wp_approve_{proposal_id}",
                         disabled=settings.operating_mode != "SEMI_AUTOMATED",
                     ):
                         try:
-                            decide_trade_proposal(
+                            decision = decide_trade_proposal(
                                 proposal_id,
                                 "APPROVE",
                                 decided_by="dashboard_user",
-                                reason="Explicitly approved in Trade Approval Inbox.",
+                                reason="Explicitly approved for risk-checked Paper execution in Trade Approval Inbox.",
                             )
-                            st.success("Proposal approved. No order has been placed.")
+                            if decision.get("execution_performed"):
+                                raise RuntimeError("Unexpected execution occurred during approval recording.")
+                            result = execute_approved_proposal(proposal_id)
+                            st.success(
+                                f"Approved and Paper BUY filled: {result['quantity']} "
+                                f"{result['symbol']} at ₹{result['execution_price']:.2f}. "
+                                f"Paper order #{result['order_id']}."
+                            )
                             st.rerun()
                         except Exception as exc:
-                            st.error(f"Approval failed: {exc}")
+                            st.error(
+                                f"Approval was recorded or execution was blocked: {exc}. "
+                                "Check the proposal status before retrying. No live order was placed."
+                            )
                 with reject_col:
                     if st.button(
                         "Reject proposal",
@@ -2993,27 +3017,16 @@ def render_trade_approval_inbox():
                 and item.get("execution_status", "NOT_EXECUTED") != "EXECUTED"
             ):
                 st.warning(
-                    "Approval is recorded, but no order exists yet. Execution will "
-                    "recheck fresh quotes, account state, risk limits and the kill switch."
+                    "This proposal is approved but has no recorded Paper fill. "
+                    "A previous attempt may have been interrupted or blocked by fresh risk checks."
                 )
                 if st.button(
-                    "Execute approved Paper BUY",
-                    type="primary",
-                    key=f"wp_execute_proposal_{proposal_id}",
+                    "Retry approved Paper execution",
+                    key=f"wp_retry_execute_proposal_{proposal_id}",
                     disabled=settings.operating_mode != "SEMI_AUTOMATED",
                 ):
                     try:
-                        from brokers.zerodha.client import get_authenticated_client
-                        from paper_trading.safe_execution import (
-                            execute_approved_proposal_paper_order,
-                        )
-
-                        with st.spinner("Revalidating proposal and Paper risk controls..."):
-                            result = execute_approved_proposal_paper_order(
-                                proposal_id,
-                                get_authenticated_client(),
-                                db_path=PAPER_DB_PATH,
-                            )
+                        result = execute_approved_proposal(proposal_id)
                         st.success(
                             f"Paper BUY filled: {result['quantity']} {result['symbol']} "
                             f"at ₹{result['execution_price']:.2f}. "
@@ -3021,14 +3034,13 @@ def render_trade_approval_inbox():
                         )
                         st.rerun()
                     except Exception as exc:
-                        st.error(f"Paper execution was not completed: {exc}")
+                        st.error(f"Paper execution was not completed: {exc}. No live order was placed.")
             elif item["state"] == "APPROVED":
                 st.success(
                     f"Already executed in Paper ledger. Order #{item.get('execution_order_id')}."
                 )
             else:
                 st.caption("This proposal is terminal and cannot be changed.")
-
 
 def render_orders():
     if selected_mode == "PAPER":
