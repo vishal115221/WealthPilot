@@ -4,6 +4,8 @@ This module converts research output into a review artifact only. It does not
 approve, execute, or place orders.
 """
 
+from decimal import Decimal, InvalidOperation
+
 from scanner.signal_adapters import adapt_scan_result
 from trading_modes.trade_approval import TradeProposal
 
@@ -48,8 +50,23 @@ def build_trade_proposal_from_preview(
         target = float(preview["target_1"])
         quantity = preview["quantity"]
         max_loss = float(preview["estimated_total_risk"])
-    except (KeyError, TypeError, ValueError):
+        setup_entry = Decimal(str(trade_setup["entry_reference"]))
+        setup_stop = Decimal(str(trade_setup["stop_loss"]))
+        setup_target = Decimal(str(trade_setup["target_1"]))
+        preview_entry = Decimal(str(preview["entry_price"]))
+        preview_stop = Decimal(str(preview["stop_loss"]))
+        preview_target = Decimal(str(preview["target_1"]))
+    except (KeyError, TypeError, ValueError, InvalidOperation):
         raise ValueError("Preview is missing valid price, quantity or risk values.") from None
+
+    if (
+        setup_entry != preview_entry
+        or setup_stop != preview_stop
+        or setup_target != preview_target
+    ):
+        raise ValueError(
+            "Preview entry, stop or target does not match the scanner setup."
+        )
 
     if (
         isinstance(quantity, bool)
