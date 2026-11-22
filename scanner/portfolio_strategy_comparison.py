@@ -3,8 +3,8 @@
 Consumes completed portfolio simulations; it does not execute trades. Candidate
 and baseline must use identical simulation assumptions and daily valuation dates.
 """
-from config.capabilities import require_capability
 from __future__ import annotations
+from config.capabilities import require_capability
 
 import math
 import pandas as pd
