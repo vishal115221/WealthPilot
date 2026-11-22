@@ -3622,7 +3622,8 @@ def render_settings():
 routes = {
     "Dashboard": render_dashboard,
     "Markets & Opportunities": render_markets,
-    "Stock Scanner": render_scanner,\n    "F&O Scanner": render_fno_scanner,
+    "Stock Scanner": render_scanner,
+    "F&O Scanner": render_fno_scanner,
     "Portfolio": render_portfolio,
     "Orders & Trades": render_orders,
     "AI Assistant": render_ai_assistant,
