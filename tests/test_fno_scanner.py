@@ -4,7 +4,6 @@ from decimal import Decimal
 import numpy as np
 import pandas as pd
 
-from config.capabilities import initialize_registry
 from instruments.models import (
     AssetClass, Instrument, InstrumentType, Market, OptionType,
 )
@@ -70,8 +69,9 @@ def test_full_fno_scan_selects_liquid_atm_option_and_calculates_premium_risk(tmp
     )
     future = make_contract("FUTURE", symbol="ABC26DECFUT")
     store.save_many([option, future])
-    capability_db = tmp_path / "capabilities.db"
-    initialize_registry(capability_db)
+    # Unit-test scanner calculations independently of production readiness gates.
+    import scanner.fno_scanner as fno_module
+    monkeypatch.setattr(fno_module, "require_capabilities", lambda *args, **kwargs: None)
 
     def candle_fetcher(symbol, exchange, capability, period, interval):
         if exchange == "NSE":
@@ -97,7 +97,6 @@ def test_full_fno_scan_selects_liquid_atm_option_and_calculates_premium_risk(tmp
         candle_fetcher=candle_fetcher,
         quote_fetcher=quote_fetcher,
         today=date(2026, 11, 22),
-        capability_db_path=capability_db,
     )
 
     assert result["universe_count"] == 1
