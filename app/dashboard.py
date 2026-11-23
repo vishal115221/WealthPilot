@@ -502,8 +502,9 @@ with st.sidebar:
     st.divider()
     st.caption("NAVIGATION")
     pages = [
-        "Dashboard", "Markets & Opportunities", "Stock Scanner", "F&O Scanner", "Portfolio",
-        "Orders & Trades", "Trade Approval Inbox", "AI Assistant", "AI Strategies", "Risk Management",
+        "Dashboard", "Markets & Opportunities", "Stock Scanner", "F&O Scanner",
+        "F&O Approval Inbox", "Portfolio", "Orders & Trades", "Trade Approval Inbox",
+        "AI Assistant", "AI Strategies", "Risk Management",
         "Backtesting & Analytics", "Settings",
     ]
     selected_page = st.radio(
