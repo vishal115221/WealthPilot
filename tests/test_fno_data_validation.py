@@ -264,6 +264,65 @@ def test_option_sampling_covers_both_sides_near_chain_midpoint():
     assert result["summary"]["sampled_options"] == 3
 
 
+
+def test_option_samples_are_selected_near_live_future_price():
+    from scanner.fno_data_validation import _select_option_samples
+
+    base = _contract(
+        InstrumentType.OPTION, "BANKNIFTY26DEC63500CE", "501", option=True
+    )
+    chain = [
+        replace(base, symbol="BANKNIFTY26DEC57500CE",
+                provider_symbol="BANKNIFTY26DEC57500CE", strike=Decimal("57500"),
+                underlying_symbol="BANKNIFTY"),
+        replace(base, symbol="BANKNIFTY26DEC63500CE",
+                provider_symbol="BANKNIFTY26DEC63500CE", strike=Decimal("63500"),
+                underlying_symbol="BANKNIFTY"),
+        replace(base, symbol="BANKNIFTY26DEC63600PE",
+                provider_symbol="BANKNIFTY26DEC63600PE", strike=Decimal("63600"),
+                option_type=OptionType.PUT, underlying_symbol="BANKNIFTY"),
+        replace(base, symbol="BANKNIFTY26DEC64500PE",
+                provider_symbol="BANKNIFTY26DEC64500PE", strike=Decimal("64500"),
+                option_type=OptionType.PUT, underlying_symbol="BANKNIFTY"),
+    ]
+    selected = _select_option_samples(
+        chain, date(2026, 11, 23), 2,
+        underlying_price=63549.4, underlying_symbol="BANKNIFTY",
+    )
+    assert {float(item.strike) for item in selected} == {63500.0, 63600.0}
+    assert {item.option_type for item in selected} == {OptionType.CALL, OptionType.PUT}
+
+
+def test_option_sampling_is_skipped_without_valid_future_ltp():
+    contracts, store = _fixtures()
+    kite = FakeKite(contracts, last_price=0)
+    result = validate_zerodha_fno_data(
+        kite, store, now=datetime(2026, 11, 23, 12, 0, tzinfo=IST),
+    )
+    assert result["summary"]["sampled_options"] == 0
+    endpoint = next(c for c in result["checks"] if c["name"] == "quote_endpoint")
+    assert endpoint["status"] == "FAIL"
+    assert "no valid LTP" in endpoint["message"]
+
+
+def test_spread_is_calculated_using_bid_ask_midpoint():
+    from scanner.fno_data_validation import _quote_check
+
+    status, message, metrics = _quote_check({
+        "last_price": 50.0,
+        "volume": 1000,
+        "oi": 10000,
+        "depth": {
+            "buy": [{"price": 99.0}],
+            "sell": [{"price": 101.0}],
+        },
+    }, market_open=True)
+    assert status == "PASS"
+    assert metrics["midpoint"] == 100.0
+    assert metrics["spread_pct"] == 2.0
+    assert metrics["ltp_within_bid_ask"] is False
+
+
 def test_empty_option_history_reports_token_range_and_response_shape():
     contracts, store = _fixtures()
     option_token = next(
