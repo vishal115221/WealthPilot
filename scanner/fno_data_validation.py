@@ -346,6 +346,9 @@ def validate_zerodha_fno_data(
         status, message, metrics = _quote_check(
             quote_results.get(key), market_open=market_open
         )
+        if kind == "OPTION":
+            metrics["underlying_price"] = underlying_price
+            metrics["underlying_symbol"] = underlying_symbol
         checks.append(_check(
             f"{kind.lower()}_quote:{item.symbol}", status, message,
             **metrics,
