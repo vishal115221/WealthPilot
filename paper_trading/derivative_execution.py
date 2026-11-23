@@ -28,8 +28,9 @@ _DERIVATIVE_ENTRY_AUTHORIZATION_TOKEN = object()
 def _authorize_derivative_entry(*, side, entry_path, authorization_token, runtime_db_path=None):
     """Enforce the persisted operating mode at the derivative execution boundary."""
     if str(side).strip().upper() != "BUY":
-        # Risk-reducing SELLs must remain available in every operating mode.
-        return {"authorized": True, "mode": get_operating_mode(default=settings.operating_mode), "entry_path": "RISK_REDUCING_EXIT"}
+        # Do not even consult the entry-mode store for exits: corrupted or
+        # locked entry configuration must never prevent risk reduction.
+        return {"authorized": True, "mode": "EXIT_ONLY", "entry_path": "RISK_REDUCING_EXIT"}
     kwargs = {} if runtime_db_path is None else {"db_path": runtime_db_path}
     mode = get_operating_mode(default=settings.operating_mode, **kwargs)
     if entry_path is EntryPath.MANUAL:
