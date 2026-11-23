@@ -8,7 +8,9 @@ from instruments.models import (
     AssetClass, Instrument, InstrumentType, Market, OptionType,
 )
 from instruments.store import InstrumentStore
-from scanner.fno_scanner import classify_underlying, scan_fno_universe
+from scanner.fno_scanner import (
+    _quote_timestamp_as_ist, classify_underlying, scan_fno_universe,
+)
 
 
 def candles(base=100.0, slope=0.12, amplitude=0.5):
@@ -126,3 +128,21 @@ def test_invalid_horizon_is_rejected(tmp_path):
         assert "INTRADAY or SWING" in str(exc)
     else:
         raise AssertionError("Invalid horizon should be rejected")
+
+
+
+def test_quote_timestamp_naive_kite_value_is_normalized_to_ist():
+    assert _quote_timestamp_as_ist("2026-11-23 12:04:05") == (
+        "2026-11-23T12:04:05+05:30"
+    )
+
+
+def test_quote_timestamp_aware_value_is_converted_to_ist():
+    assert _quote_timestamp_as_ist("2026-11-23T06:34:05+00:00") == (
+        "2026-11-23T12:04:05+05:30"
+    )
+
+
+def test_quote_timestamp_missing_or_malformed_fails_closed():
+    assert _quote_timestamp_as_ist(None) is None
+    assert _quote_timestamp_as_ist("not-a-timestamp") is None
