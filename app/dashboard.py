@@ -753,7 +753,10 @@ def render_markets():
                     "OI": item.get("open_interest", item.get("raw_open_interest")),
                     "Bid": item.get("bid"),
                     "Ask": item.get("ask"),
-                    "Spread %": item.get("spread_pct"),
+                    "Spread % (midpoint)": item.get("spread_pct"),
+                    "Midpoint": item.get("midpoint"),
+                    "LTP within bid/ask": item.get("ltp_within_bid_ask"),
+                    "Underlying reference": item.get("underlying_price"),
                     "Quote timestamp": item.get("quote_timestamp"),
                 }
                 for item in diagnostic["checks"]
