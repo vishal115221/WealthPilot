@@ -1,0 +1,361 @@
+"""WealthPilot Telegram approval bot (approval/rejection only; Paper execution is separate).
+
+Configuration in the repository-root .env:
+    WEALTHPILOT_TELEGRAM_BOT_TOKEN=...
+    WEALTHPILOT_TELEGRAM_ALLOWED_CHAT_ID=...
+    WEALTHPILOT_TELEGRAM_POLL_SECONDS=3
+
+Run:
+    python -m trading_modes.telegram_bot
+
+This process records proposal decisions only. It does not place broker orders or
+execute Paper trades. Existing execution services remain responsible for their
+own fresh-quote, risk, capability and duplicate-execution checks.
+"""
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import sqlite3
+import time
+from pathlib import Path
+from typing import Any
+
+import requests
+from dotenv import load_dotenv
+
+from trading_modes.trade_approval import (
+    decide_trade_proposal,
+    list_pending_notifications,
+    list_trade_proposals,
+    mark_notification_delivered,
+)
+from trading_modes.derivative_trade_approval import (
+    decide_derivative_trade_proposal,
+    list_derivative_trade_proposals,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+load_dotenv(ROOT / ".env")
+
+TOKEN = os.getenv("WEALTHPILOT_TELEGRAM_BOT_TOKEN", "").strip()
+ALLOWED_CHAT_ID = os.getenv("WEALTHPILOT_TELEGRAM_ALLOWED_CHAT_ID", "").strip()
+POLL_SECONDS = int(os.getenv("WEALTHPILOT_TELEGRAM_POLL_SECONDS", "3"))
+STATE_DB = ROOT / "data" / "telegram_bot_state.db"
+API = f"https://api.telegram.org/bot{TOKEN}" if TOKEN else ""
+SESSION = requests.Session()
+CALLBACK_TTL_SECONDS = 24 * 60 * 60
+
+
+class BotError(RuntimeError):
+    pass
+
+
+def _api(method: str, **payload: Any) -> Any:
+    response = SESSION.post(
+        f"{API}/{method}", json=payload, timeout=(10, 40)
+    )
+    response.raise_for_status()
+    body = response.json()
+    if not body.get("ok"):
+        raise BotError(body.get("description", f"Telegram {method} failed"))
+    return body.get("result")
+
+
+def _connect() -> sqlite3.Connection:
+    STATE_DB.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(STATE_DB, timeout=10)
+    conn.execute("PRAGMA busy_timeout=10000")
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS telegram_callbacks (
+            token TEXT PRIMARY KEY,
+            proposal_type TEXT NOT NULL,
+            proposal_id TEXT NOT NULL,
+            decision TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            consumed_at INTEGER
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS telegram_notified_proposals (
+            proposal_type TEXT NOT NULL,
+            proposal_id TEXT NOT NULL,
+            notified_at INTEGER NOT NULL,
+            PRIMARY KEY (proposal_type, proposal_id)
+        )
+    """)
+    return conn
+
+
+def _authorized(update: dict) -> bool:
+    message = update.get("message") or {}
+    callback = update.get("callback_query") or {}
+    sender = callback.get("from") or message.get("from") or {}
+    chat = (message.get("chat") or {}) if message else (
+        (callback.get("message") or {}).get("chat") or {}
+    )
+    return (
+        bool(ALLOWED_CHAT_ID)
+        and str(sender.get("id", "")) == ALLOWED_CHAT_ID
+        and str(chat.get("id", "")) == ALLOWED_CHAT_ID
+    )
+
+
+def _short(value: Any, limit: int = 500) -> str:
+    text = str(value if value is not None else "—")
+    return text[:limit]
+
+
+def _proposal_message(proposal_type: str, item: dict) -> tuple[str, list]:
+    p = item["proposal"]
+    proposal_id = item["proposal_id"]
+    if proposal_type == "cash":
+        title = f"{p.get('symbol')} · NSE {p.get('instrument_type')}"
+        detail = (
+            f"Direction: {p.get('direction')}\n"
+            f"Horizon: {p.get('horizon')}\n"
+            f"Entry: {p.get('entry')} | Stop: {p.get('stop_loss')} | Target: {p.get('target')}\n"
+            f"Quantity: {p.get('quantity')} | Max loss: ₹{p.get('max_loss_inr')}\n"
+            f"Score: {p.get('score')}/100"
+        )
+    else:
+        title = f"{p.get('symbol')} · NFO {p.get('instrument_kind')}"
+        detail = (
+            f"Underlying: {p.get('underlying')}\n"
+            f"Strategy: {p.get('strategy')} | Holding: {p.get('holding_style')}\n"
+            f"Lots: {p.get('lots')} | Stop: {p.get('stop_price')}\n"
+            f"Data source: {p.get('data_source')}"
+        )
+    token_approve = _store_callback(proposal_type, proposal_id, "APPROVE")
+    token_reject = _store_callback(proposal_type, proposal_id, "REJECT")
+    text = (
+        f"WEALTHPILOT PAPER PROPOSAL\n\n{title}\n{detail}\n\n"
+        f"Proposal: {proposal_id[:12]}…\n"
+        "Research proposal only. Approval records consent; it does not execute."
+    )
+    keyboard = [[
+        {"text": "Approve", "callback_data": f"a:{token_approve}"},
+        {"text": "Reject", "callback_data": f"r:{token_reject}"},
+    ]]
+    return text, keyboard
+
+
+def _store_callback(proposal_type: str, proposal_id: str, decision: str) -> str:
+    token = secrets.token_urlsafe(9)
+    with _connect() as conn:
+        conn.execute(
+            "INSERT INTO telegram_callbacks(token,proposal_type,proposal_id,decision,created_at) "
+            "VALUES(?,?,?,?,?)",
+            (token, proposal_type, proposal_id, decision, int(time.time())),
+        )
+    return token
+
+
+def _send_proposal(proposal_type: str, item: dict) -> None:
+    text, keyboard = _proposal_message(proposal_type, item)
+    _api(
+        "sendMessage",
+        chat_id=int(ALLOWED_CHAT_ID),
+        text=text,
+        reply_markup={"inline_keyboard": keyboard},
+    )
+
+
+def _notify_pending() -> None:
+    # Cash proposals use the existing durable notification outbox.
+    for event in list_pending_notifications(limit=50):
+        if event["event_type"] != "TRADE_PROPOSAL_PENDING":
+            # Decision/execution events are confirmations, not new proposals.
+            try:
+                payload = json.loads(event["payload_json"])
+                message = (
+                    f"WealthPilot update: {payload.get('state') or event['event_type']}\n"
+                    f"Proposal: {event['proposal_id'][:12]}…"
+                )
+                _api("sendMessage", chat_id=int(ALLOWED_CHAT_ID), text=message)
+                mark_notification_delivered(event["id"])
+            except Exception as exc:
+                print(f"Telegram notification retry: {type(exc).__name__}: {exc}")
+            continue
+        try:
+            proposal_id = event["proposal_id"]
+            items = list_trade_proposals(state="PENDING", limit=500)
+            item = next((x for x in items if x["proposal_id"] == proposal_id), None)
+            if item:
+                _send_proposal("cash", item)
+            mark_notification_delivered(event["id"])
+        except Exception as exc:
+            print(f"Cash proposal notification retry: {type(exc).__name__}: {exc}")
+
+    # Derivative proposals currently expose state rather than a delivery outbox.
+    # Persist local delivery markers to avoid repeatedly sending the same proposal.
+    try:
+        pending = list_derivative_trade_proposals(state="PENDING", limit=500)
+        with _connect() as conn:
+            already = {
+                row[0] for row in conn.execute(
+                    "SELECT proposal_id FROM telegram_notified_proposals WHERE proposal_type='derivative'"
+                )
+            }
+        for item in pending:
+            proposal_id = item["proposal_id"]
+            if proposal_id in already:
+                continue
+            _send_proposal("derivative", item)
+            with _connect() as conn:
+                conn.execute(
+                    "INSERT OR IGNORE INTO telegram_notified_proposals "
+                    "(proposal_type,proposal_id,notified_at) VALUES('derivative',?,?)",
+                    (proposal_id, int(time.time())),
+                )
+    except Exception as exc:
+        print(f"Derivative proposal notification retry: {type(exc).__name__}: {exc}")
+
+
+def _handle_callback(update: dict) -> None:
+    callback = update.get("callback_query") or {}
+    callback_id = callback.get("id")
+    data = callback.get("data", "")
+    try:
+        if not _authorized(update):
+            _api("answerCallbackQuery", callback_query_id=callback_id,
+                 text="Unauthorized Telegram account.", show_alert=True)
+            return
+        if len(data) < 4 or data[1] != ":" or data[0] not in {"a", "r"}:
+            raise BotError("Invalid approval button.")
+        token = data[2:]
+        with _connect() as conn:
+            conn.row_factory = sqlite3.Row
+            row = conn.execute(
+                "SELECT * FROM telegram_callbacks WHERE token=?", (token,)
+            ).fetchone()
+            if row is None or row["consumed_at"] is not None:
+                raise BotError("This approval link is invalid or already used.")
+            if int(time.time()) - row["created_at"] > CALLBACK_TTL_SECONDS:
+                conn.execute(
+                    "UPDATE telegram_callbacks SET consumed_at=? WHERE token=?",
+                    (int(time.time()), token),
+                )
+                raise BotError("This proposal button has expired.")
+            conn.execute(
+                "UPDATE telegram_callbacks SET consumed_at=? WHERE token=? AND consumed_at IS NULL",
+                (int(time.time()), token),
+            )
+            if conn.total_changes < 1:
+                raise BotError("This proposal decision was already processed.")
+
+        decision = row["decision"]
+        actor = f"telegram:{ALLOWED_CHAT_ID}"
+        if row["proposal_type"] == "cash":
+            result = decide_trade_proposal(
+                row["proposal_id"], decision, decided_by=actor,
+                reason="Decision submitted through authorized Telegram bot.",
+            )
+        else:
+            result = decide_derivative_trade_proposal(
+                row["proposal_id"], decision, decided_by=actor,
+                reason="Decision submitted through authorized Telegram bot.",
+            )
+        state = result["state"]
+        _api("answerCallbackQuery", callback_query_id=callback_id,
+             text=f"Proposal {state.lower()}.")
+        msg = callback.get("message") or {}
+        chat_id = (msg.get("chat") or {}).get("id")
+        message_id = msg.get("message_id")
+        if chat_id and message_id:
+            _api(
+                "editMessageReplyMarkup", chat_id=chat_id,
+                message_id=message_id, reply_markup={"inline_keyboard": []},
+            )
+            _api(
+                "sendMessage", chat_id=chat_id,
+                text=(
+                    f"Proposal {state}.\n"
+                    "No trade was executed by this approval action."
+                ),
+            )
+    except Exception as exc:
+        try:
+            _api("answerCallbackQuery", callback_query_id=callback_id,
+                 text=_short(exc, 180), show_alert=True)
+        except Exception:
+            pass
+        print(f"Telegram callback rejected: {type(exc).__name__}: {exc}")
+
+
+def _handle_message(update: dict) -> None:
+    message = update.get("message") or {}
+    text = (message.get("text") or "").strip()
+    chat_id = (message.get("chat") or {}).get("id")
+    if not _authorized(update):
+        if chat_id is not None:
+            _api("sendMessage", chat_id=chat_id, text="This bot is private.")
+        return
+    if text.casefold() in {"/start", "/help"}:
+        _api(
+            "sendMessage", chat_id=int(ALLOWED_CHAT_ID),
+            text=(
+                "WealthPilot bot is connected.\n"
+                "/pending - show pending Paper proposals\n"
+                "Use the inline Approve/Reject buttons to record your decision. "
+                "Approval does not itself execute a trade."
+            ),
+        )
+    elif text.casefold() == "/pending":
+        cash = list_trade_proposals(state="PENDING", limit=50)
+        derivatives = list_derivative_trade_proposals(state="PENDING", limit=50)
+        if not cash and not derivatives:
+            _api("sendMessage", chat_id=int(ALLOWED_CHAT_ID),
+                 text="No pending Paper proposals.")
+        for item in cash:
+            _send_proposal("cash", item)
+        for item in derivatives:
+            _send_proposal("derivative", item)
+
+
+def main() -> int:
+    if not TOKEN:
+        raise SystemExit("Missing WEALTHPILOT_TELEGRAM_BOT_TOKEN in .env")
+    if not ALLOWED_CHAT_ID or not ALLOWED_CHAT_ID.isdigit():
+        raise SystemExit("Set WEALTHPILOT_TELEGRAM_ALLOWED_CHAT_ID to your numeric Telegram chat ID in .env")
+    if not 1 <= POLL_SECONDS <= 30:
+        raise SystemExit("WEALTHPILOT_TELEGRAM_POLL_SECONDS must be between 1 and 30")
+
+    bot = _api("getMe")
+    webhook = _api("getWebhookInfo")
+    if webhook.get("url"):
+        raise SystemExit(
+            "A Telegram webhook is configured. Polling will not start; "
+            "the bot will not modify the webhook."
+        )
+    print(
+        f"Connected as @{bot.get('username')}. Authorized chat allowlist is configured. "
+        "Paper approvals only; no broker orders are sent by this bot."
+    )
+    offset = None
+    while True:
+        try:
+            updates = _api(
+                "getUpdates",
+                offset=offset,
+                timeout=20,
+                allowed_updates=["message", "callback_query"],
+            )
+            for update in updates or []:
+                offset = int(update["update_id"]) + 1
+                if update.get("callback_query"):
+                    _handle_callback(update)
+                elif update.get("message"):
+                    _handle_message(update)
+            _notify_pending()
+        except KeyboardInterrupt:
+            print("\nWealthPilot Telegram bot stopped.")
+            return 0
+        except Exception as exc:
+            print(f"Telegram bot loop error: {type(exc).__name__}: {exc}")
+            time.sleep(POLL_SECONDS)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
