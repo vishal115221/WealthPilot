@@ -280,3 +280,61 @@ def test_derivative_concurrent_position_cap_is_enforced(tmp_path):
             second, side="BUY", lots=1, quote=quote(), now=NOW,
             stop_price=90, fee_rate=0, db_path=db,
         )
+
+
+
+def test_manual_entry_is_blocked_when_runtime_mode_is_semi_automated(tmp_path, monkeypatch):
+    from paper_trading import derivative_execution
+    from trading_modes.operating_policy import OperatingModeError
+
+    db = setup_db(tmp_path)
+    monkeypatch.setattr(
+        derivative_execution, "get_operating_mode",
+        lambda **kwargs: "SEMI_AUTOMATED",
+    )
+    with pytest.raises(OperatingModeError, match="SEMI_AUTOMATED"):
+        execute_derivative_paper_order(
+            option(), side="BUY", lots=1, quote=quote(), now=NOW,
+            stop_price=90, fee_rate=0, db_path=db,
+        )
+    assert get_derivative_account(db)["available_cash"] == 500000
+    assert get_derivative_positions(db) == []
+
+
+def test_risk_reducing_sell_is_not_blocked_by_semi_automated_mode(tmp_path, monkeypatch):
+    from paper_trading import derivative_execution
+
+    db = setup_db(tmp_path)
+    execute_derivative_paper_order(
+        option(), side="BUY", lots=1, quote=quote(), now=NOW,
+        stop_price=90, fee_rate=0, db_path=db,
+    )
+    monkeypatch.setattr(
+        derivative_execution, "get_operating_mode",
+        lambda **kwargs: "SEMI_AUTOMATED",
+    )
+    result = execute_derivative_paper_order(
+        option(), side="SELL", lots=1, quote=quote("101.00", "101.05"),
+        now=NOW, fee_rate=0, db_path=db,
+    )
+    assert result["status"] == "FILLED"
+    assert get_derivative_positions(db) == []
+
+
+def test_caller_cannot_claim_approval_path_without_trusted_workflow(tmp_path, monkeypatch):
+    from paper_trading import derivative_execution
+    from trading_modes.operating_policy import EntryPath, OperatingModeError
+
+    db = setup_db(tmp_path)
+    monkeypatch.setattr(
+        derivative_execution, "get_operating_mode",
+        lambda **kwargs: "SEMI_AUTOMATED",
+    )
+    with pytest.raises(OperatingModeError, match="trusted approval"):
+        execute_derivative_paper_order(
+            option(), side="BUY", lots=1, quote=quote(), now=NOW,
+            stop_price=90, fee_rate=0, db_path=db,
+            entry_path=EntryPath.APPROVAL,
+        )
+    assert get_derivative_account(db)["available_cash"] == 500000
+    assert get_derivative_positions(db) == []
