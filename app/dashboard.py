@@ -3071,6 +3071,45 @@ def render_trade_approval_inbox():
             else:
                 st.caption("This proposal is terminal and cannot be changed.")
 
+def render_fno_approval_inbox():
+    from trading_modes.derivative_trade_approval import decide_derivative_trade_proposal, list_derivative_trade_proposals, execute_approved_derivative_paper_proposal
+    from trading_modes.runtime_settings import get_operating_mode
+    mode=get_operating_mode(default=settings.operating_mode)
+    page_header("F&O Approval Inbox","Options-only paper proposals · human approval · fresh quote and risk revalidation")
+    st.metric("Operating mode",mode)
+    if mode!="SEMI_AUTOMATED": st.warning("Set Operating mode to SEMI_AUTOMATED in the sidebar before approving and executing proposals.")
+    status=st.selectbox("Proposal status",["PENDING","APPROVED","REJECTED","ALL"],key="wp_fno_approval_filter")
+    items=list_derivative_trade_proposals(state=None if status=="ALL" else status,limit=200)
+    if not items: st.info("No F&O proposals. Create one from a qualified option candidate in F&O Scanner."); return
+    for item in items:
+        pid,p=item["proposal_id"],item["proposal"]
+        with st.expander(f'{p["symbol"]} · {p["underlying"]} · {p["expiry"]} · {item["state"]}'):
+            st.write({"Right":p["option_right"],"Strike":p["strike"],"Lots":p["lots"],"Lot size":p["lot_size"],"Stop":p["stop_price"],"Research timestamp":p["data_as_of"],"Execution":item["execution_status"],"Paper order":item["execution_order_id"]})
+            for reason in p["rationale"]: st.write("• "+reason)
+            if item["state"]=="PENDING":
+                a,b=st.columns(2)
+                if a.button("Approve proposal",key=f"wp_fno_approve_{pid}",disabled=mode!="SEMI_AUTOMATED"):
+                    decide_derivative_trade_proposal(pid,"APPROVE",decided_by="dashboard_user",reason="Explicit approval in F&O Approval Inbox."); st.success("Approval recorded; no order executed yet."); st.rerun()
+                if b.button("Reject proposal",key=f"wp_fno_reject_{pid}",disabled=mode!="SEMI_AUTOMATED"):
+                    decide_derivative_trade_proposal(pid,"REJECT",decided_by="dashboard_user",reason="Rejected in F&O Approval Inbox."); st.info("Proposal rejected."); st.rerun()
+            if item["state"]=="APPROVED" and item["execution_status"]!="EXECUTED":
+                st.warning("Approval is consent only. Fresh quote and all paper risk checks run at execution.")
+                if st.button("Execute approved Paper entry",key=f"wp_fno_execute_{pid}",disabled=mode!="SEMI_AUTOMATED"):
+                    try:
+                        from datetime import datetime
+                        from zoneinfo import ZoneInfo
+                        from brokers.zerodha.client import get_authenticated_client
+                        from data.providers.zerodha_provider import ZerodhaMarketDataProvider
+                        provider=ZerodhaMarketDataProvider(kite=get_authenticated_client()); key=f'NFO:{p["symbol"]}'
+                        raw=provider.get_quote([key],exchange="NFO",segment_id="segment.nfo_options").get(key) or {}
+                        depth=raw.get("depth") or {}; buys=depth.get("buy") or []; sells=depth.get("sell") or []; stamp=raw.get("timestamp")
+                        if not buys or not sells or stamp is None: raise ValueError("Fresh quote must include bid, ask and exchange timestamp.")
+                        result=execute_approved_derivative_paper_proposal(pid,quote={"bid":buys[0].get("price"),"ask":sells[0].get("price"),"timestamp":stamp},now=datetime.now(ZoneInfo("Asia/Kolkata")))
+                        st.success(f'Paper fill: {result["quantity"]} units at ₹{result["execution_price"]:.2f}; order #{result["order_id"]}. No broker order placed.'); st.rerun()
+                    except Exception as exc: st.error(f"Paper execution blocked or failed: {exc}. No live order was placed.")
+            if item["execution_status"]=="EXECUTED": st.success(f'Executed in Paper ledger · order #{item["execution_order_id"]}')
+
+
 def render_orders():
     if selected_mode == "PAPER":
         page_header(
@@ -3741,12 +3780,11 @@ def render_risk_management():
 def render_fno_scanner():
     page_header("Futures & Options Scanner",
                 "Full NSE stock-F&O universe · Zerodha Kite data · technical research only")
-    st.warning("Research only. Signals are not guaranteed outcomes. This page does not place broker orders or create paper positions.")
+    st.warning("Research only. Options paper entries require explicit approval and fresh quote/risk checks. No broker orders are submitted; futures and live trading remain locked.")
     from config.capabilities import require_capabilities, CapabilityError
     try:
         require_capabilities(("market.india", "exchange.nse", "segment.nse_cash",
-                              "segment.nfo_futures", "segment.nfo_options",
-                              "strategy.futures", "strategy.options"))
+                              "segment.nfo_options", "strategy.options"))
     except CapabilityError as exc:
         st.error(f"F&O research is unavailable: {exc}")
         st.info("Check the F&O capability switches in Settings.")
@@ -3814,6 +3852,25 @@ def render_fno_scanner():
         st.caption("Option candidates require live quotes, non-zero volume/OI, usable bid/ask depth and a maximum 3% quoted spread. Premium levels use option ATR.")
         if option_rows:
             display_table(option_rows)
+            st.caption("Create a proposal only when the scan quote has an exchange timestamp. The quote is research evidence; execution always fetches a new quote.")
+            for candidate in [x for x in result["results"] if x["status"] == "RESEARCH_CANDIDATE"]:
+                contract = candidate.get("option_contract")
+                stamp = candidate.get("quote_timestamp")
+                with st.expander(f'{candidate["underlying"]} · {candidate["recommendation"]} · {candidate["contract_symbol"]}'):
+                    st.write({"Expiry": candidate["expiry"], "Strike": candidate["strike"], "Lot size": candidate["lot_size"], "Research premium": candidate["entry_premium"], "Stop": candidate["premium_stop_loss"], "Quote timestamp": str(stamp)})
+                    lots = st.number_input("Lots", min_value=1, max_value=5, value=1, key=f'wp_fno_lots_{candidate["contract_symbol"]}')
+                    if st.button("Create approval proposal", key=f'wp_fno_propose_{candidate["contract_symbol"]}', disabled=not bool(stamp) or contract is None):
+                        try:
+                            from decimal import Decimal
+                            from paper_trading.instrument_models import PaperInstrument
+                            from trading_modes.derivative_trade_approval import DerivativeTradeProposal, create_derivative_trade_proposal
+                            quote_time = stamp.isoformat() if hasattr(stamp, "isoformat") else str(stamp)
+                            instrument = PaperInstrument(symbol=contract.provider_symbol or contract.symbol, exchange="NFO", kind="OPTION", strategy="OPTIONS", lot_size=int(contract.lot_size), tick_size=Decimal(str(contract.tick_size)), underlying=str(contract.underlying_symbol), expiry=contract.expiry, strike=Decimal(str(contract.strike)), option_right=contract.option_type.value, holding_style=horizon)
+                            proposal = DerivativeTradeProposal(instrument=instrument, lots=int(lots), stop_price=str(candidate["premium_stop_loss"]), data_source="Zerodha Kite NFO options quote", data_as_of=quote_time, rationale=(candidate["reason"], f'{horizon} trend and option premium ATR confluence'), risk_flags=("Paper trading only", "Long option premium; maximum loss is premium paid plus fees"))
+                            created = create_derivative_trade_proposal(proposal)
+                            st.success(f'Proposal {created["proposal_id"][:12]} created. Review it in F&O Approval Inbox.')
+                        except Exception as exc:
+                            st.error(f"Proposal was not created: {exc}")
         else:
             st.info("No option contract passed all current signal, quote, liquidity and history checks.")
     with tab_all:
@@ -3979,11 +4036,7 @@ def render_settings():
             st.info("No capability settings changed.")
         st.rerun()
 
-    st.info(
-        "Live trading, futures/options execution, BSE, MCX and US markets are "
-        "currently unavailable in this build. Their controls will unlock only "
-        "after the required adapters, data, risk models, paper validation and tests are complete."
-    )
+    st.info("Options paper trading is available through the dedicated approval workflow. Futures and live trading remain unavailable pending separate margin, risk, execution and validation requirements.")
 
     st.subheader("Trading safety")
     a, b, c, d = st.columns(4)
@@ -4016,6 +4069,7 @@ routes = {
     "Markets & Opportunities": render_markets,
     "Stock Scanner": render_scanner,
     "F&O Scanner": render_fno_scanner,
+    "F&O Approval Inbox": render_fno_approval_inbox,
     "Portfolio": render_portfolio,
     "Orders & Trades": render_orders,
     "Trade Approval Inbox": render_trade_approval_inbox,
