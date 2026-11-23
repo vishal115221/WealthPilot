@@ -195,9 +195,8 @@ def test_index_contracts_are_prioritized_over_earlier_expiring_stock_contracts()
         kite, FakeStore([stock, *contracts]),
         now=datetime(2026, 11, 22, 12, 0, tzinfo=IST),
     )
-    assert kite.quote_calls[0] == [
-        "NFO:NIFTY26DECFUT", "NFO:NIFTY26DEC25000CE"
-    ]
+    assert kite.quote_calls[0] == ["NFO:NIFTY26DECFUT"]
+    assert kite.quote_calls[1] == ["NFO:NIFTY26DEC25000CE"]
 
 
 def test_zero_volume_outside_session_is_warning_not_failure():
