@@ -120,8 +120,7 @@ def scan_fno_universe(store: InstrumentStore, *, horizon="INTRADAY",
         raise ValueError("horizon must be INTRADAY or SWING.")
     capability_kwargs = {} if capability_db_path is None else {"db_path": capability_db_path}
     require_capabilities(("market.india", "exchange.nse", "segment.nse_cash",
-                          "segment.nfo_options", "strategy.options",
-                          "segment.nfo_futures", "strategy.futures"), **capability_kwargs)
+                          "segment.nfo_options", "strategy.options"), **capability_kwargs)
     today = today or date.today()
     contracts = store.list_instruments(market=Market.INDIA, exchange="NFO", active_only=True)
     stock_contracts = [x for x in contracts if x.asset_class == AssetClass.EQUITY
@@ -147,8 +146,7 @@ def scan_fno_universe(store: InstrumentStore, *, horizon="INTRADAY",
                 futures = [x for x in stock_contracts if x.underlying_symbol == underlying
                            and x.instrument_type == InstrumentType.FUTURE and x.expiry and x.expiry >= today]
                 row["future_contract"] = min(futures, key=lambda x: x.expiry) if futures else None
-                if row["future_contract"]:
-                    future_jobs.append((row, row["future_contract"], signal["atr14"]))
+                # Futures remain research-only; no futures quote collection or entry.
                 row["status"] = "DIRECTIONAL_SETUP" if option else "NO_OPTION_CONTRACT"
                 if option:
                     option_jobs.append((row, option))
@@ -157,37 +155,6 @@ def scan_fno_universe(store: InstrumentStore, *, horizon="INTRADAY",
             errors.append({"underlying": underlying, "error": str(exc)})
         if progress_callback:
             progress_callback({"completed": i, "total": len(underlyings), "underlying": underlying})
-
-    for offset in range(0, len(future_jobs), 100):
-        batch = future_jobs[offset:offset + 100]
-        symbols = [f"NFO:{x.provider_symbol or x.symbol}" for _, x, _ in batch]
-        try:
-            quotes = quote_fetcher(symbols, "segment.nfo_futures")
-        except Exception as exc:
-            for row, _, _ in batch:
-                row["future_quote_status"] = f"UNAVAILABLE: {exc}"
-            continue
-        for row, contract, underlying_atr in batch:
-            symbol = f"NFO:{contract.provider_symbol or contract.symbol}"
-            last, volume, oi, bid, ask, spread = _quote_metrics(quotes.get(symbol) or {})
-            if last is None or volume <= 0 or oi <= 0 or spread is None or spread > MAX_OPTION_SPREAD_PCT:
-                row["future_quote_status"] = "MISSING_OR_ILLIQUID_QUOTE"
-                continue
-            distance = 1.5 * underlying_atr
-            stop = last - distance if row["direction"] == "BULLISH" else last + distance
-            target = last + 2 * distance if row["direction"] == "BULLISH" else last - 2 * distance
-            if stop <= 0 or (row["direction"] == "BEARISH" and target <= 0):
-                row["future_quote_status"] = "INVALID_RISK_LEVELS"
-                continue
-            row.update({
-                "future_quote_status": "QUOTED",
-                "future_entry": round(last, 2),
-                "future_stop_loss": round(stop, 2),
-                "future_target": round(target, 2),
-                "future_bid": bid, "future_ask": ask,
-                "future_spread_pct": round(spread, 3),
-                "future_volume": int(volume), "future_open_interest": int(oi),
-            })
 
     for offset in range(0, len(option_jobs), 100):
         batch = option_jobs[offset:offset + 100]
@@ -219,6 +186,8 @@ def scan_fno_universe(store: InstrumentStore, *, horizon="INTRADAY",
                 row.update({"status": "RESEARCH_CANDIDATE",
                             "recommendation": "BUY CALL" if instrument.option_type == OptionType.CALL else "BUY PUT",
                             "contract_symbol": instrument.provider_symbol or instrument.symbol,
+                            "option_contract": instrument,
+                            "quote_timestamp": (quotes.get(symbol) or {}).get("timestamp"),
                             "option_type": instrument.option_type.value, "expiry": instrument.expiry.isoformat(),
                             "strike": float(instrument.strike), "lot_size": instrument.lot_size,
                             "entry_premium": round(entry, 2), "bid": bid, "ask": ask,
