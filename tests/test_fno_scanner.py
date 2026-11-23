@@ -108,9 +108,10 @@ def test_full_fno_scan_selects_liquid_atm_option_and_calculates_premium_risk(tmp
     assert candidate["premium_stop_loss"] < candidate["entry_premium"]
     assert candidate["premium_target"] > candidate["entry_premium"]
     assert candidate["future_contract"].symbol == "ABC26DECFUT"
-    assert candidate["future_entry"] == 10.0
-    assert candidate["future_stop_loss"] < candidate["future_entry"]
-    assert candidate["future_target"] > candidate["future_entry"]
+    # Futures remain metadata/research only while the futures capability is PLANNED.
+    assert "future_entry" not in candidate
+    assert "future_stop_loss" not in candidate
+    assert "future_target" not in candidate
     assert result["research_only"] is True
 
 
