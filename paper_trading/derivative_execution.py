@@ -42,7 +42,15 @@ def _authorize_derivative_entry(*, side, entry_path, authorization_token, runtim
         raise OperatingModeError(
             "Automated derivative entries must use the trusted approval or autonomous execution workflow."
         )
-    return {"authorized": True, "mode": mode, "entry_path": entry_path.value}
+    if entry_path is EntryPath.APPROVAL:
+        return authorize_new_entry(
+            mode=mode, entry_path=EntryPath.APPROVAL, approval_verified=True,
+        )
+    if entry_path is EntryPath.AUTONOMOUS:
+        raise OperatingModeError(
+            "Autonomous derivative entries are locked until the trusted autonomous pipeline is implemented."
+        )
+    raise OperatingModeError("Unsupported automated derivative entry path; entry blocked.")
 
 
 def _decimal(value, name):
