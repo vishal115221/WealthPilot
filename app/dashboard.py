@@ -3866,7 +3866,11 @@ def render_fno_scanner():
                             from trading_modes.derivative_trade_approval import DerivativeTradeProposal, create_derivative_trade_proposal
                             quote_time = stamp.isoformat() if hasattr(stamp, "isoformat") else str(stamp)
                             instrument = PaperInstrument(symbol=contract.provider_symbol or contract.symbol, exchange="NFO", kind="OPTION", strategy="OPTIONS", lot_size=int(contract.lot_size), tick_size=Decimal(str(contract.tick_size)), underlying=str(contract.underlying_symbol), expiry=contract.expiry, strike=Decimal(str(contract.strike)), option_right=contract.option_type.value, holding_style=horizon)
-                            proposal = DerivativeTradeProposal(instrument=instrument, lots=int(lots), stop_price=str(candidate["premium_stop_loss"]), data_source="Zerodha Kite NFO options quote", data_as_of=quote_time, rationale=(candidate["reason"], f'{horizon} trend and option premium ATR confluence'), risk_flags=("Paper trading only", "Long option premium; maximum loss is premium paid plus fees"))
+                            from decimal import ROUND_FLOOR
+                            raw_stop = Decimal(str(candidate["premium_stop_loss"]))
+                            tick = Decimal(str(contract.tick_size))
+                            aligned_stop = (raw_stop / tick).to_integral_value(rounding=ROUND_FLOOR) * tick
+                            proposal = DerivativeTradeProposal(instrument=instrument, lots=int(lots), stop_price=str(aligned_stop), data_source="Zerodha Kite NFO options quote", data_as_of=quote_time, rationale=(candidate["reason"], f'{horizon} trend and option premium ATR confluence'), risk_flags=("Paper trading only", "Long option premium; maximum loss is premium paid plus fees"))
                             created = create_derivative_trade_proposal(proposal)
                             st.success(f'Proposal {created["proposal_id"][:12]} created. Review it in F&O Approval Inbox.')
                         except Exception as exc:
