@@ -106,10 +106,17 @@ def _quote_check(quote, *, market_open):
         return "FAIL", "Traded volume field is missing or invalid.", metrics
     if bid is None or ask is None or ask < bid:
         return "FAIL", "Usable best bid/ask depth is unavailable or crossed.", metrics
-    spread_pct = ((ask - bid) / last) * 100
-    metrics.update({"bid": bid, "ask": ask, "spread_pct": round(spread_pct, 4)})
+    midpoint = (bid + ask) / 2
+    spread_pct = ((ask - bid) / midpoint) * 100
+    metrics.update({
+        "bid": bid,
+        "ask": ask,
+        "midpoint": round(midpoint, 4),
+        "spread_pct": round(spread_pct, 4),
+        "ltp_within_bid_ask": bid <= last <= ask,
+    })
     if spread_pct > 3:
-        return "FAIL", f"Bid/ask spread {spread_pct:.2f}% exceeds the 3% diagnostic threshold.", metrics
+        return "FAIL", f"Bid/ask spread {spread_pct:.2f}% exceeds the 3% midpoint-based diagnostic threshold.", metrics
     if volume == 0:
         if market_open:
             return "FAIL", "Traded volume is zero during the approximate NSE regular session.", metrics
