@@ -239,6 +239,8 @@ def execute_approved_derivative_paper_proposal(
         result = execute_derivative_paper_order(
             instrument, side="BUY", lots=payload["lots"], quote=quote, now=now,
             fee_rate=fee_rate, stop_price=payload["stop_price"],
+            max_quote_age_seconds=max_quote_age_seconds,
+            max_spread_fraction=max_spread_fraction,
             futures_margin_per_lot=payload["futures_margin_per_lot"],
             strategy_version=payload["strategy_version"],
             entry_path=EntryPath.APPROVAL,
