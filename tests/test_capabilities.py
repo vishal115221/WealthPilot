@@ -22,7 +22,10 @@ def test_registry_seeds_safe_defaults(tmp_path):
     assert by_id["trading.paper"]["enabled"] is True
     assert by_id["research.backtesting"]["enabled"] is True
     assert by_id["trading.live"]["enabled"] is False
-    assert by_id["segment.nfo_options"]["enabled"] is False
+    assert by_id["segment.nfo_options"]["enabled"] is True
+    assert by_id["strategy.options"]["enabled"] is True
+    assert by_id["segment.nfo_futures"]["enabled"] is False
+    assert by_id["strategy.futures"]["enabled"] is False
     assert by_id["market.us"]["enabled"] is False
 
 
@@ -42,9 +45,8 @@ def test_user_can_disable_and_reenable_ready_feature(tmp_path):
 @pytest.mark.parametrize("capability_id", [
     "trading.live",
     "segment.nfo_futures",
-    "segment.nfo_options",
+    "segment.nfo_futures",
     "strategy.futures",
-    "strategy.options",
     "exchange.bse",
     "exchange.mcx",
     "market.us",
