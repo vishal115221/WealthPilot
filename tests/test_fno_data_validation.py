@@ -46,8 +46,9 @@ class FakeStore:
 
 
 class FakeKite:
-    def __init__(self, contracts, *, bad_quote=False, short_history=False, zero_volume=False, missing_oi=False, empty_history_tokens=None):
+    def __init__(self, contracts, *, bad_quote=False, short_history=False, zero_volume=False, missing_oi=False, empty_history_tokens=None, last_price=100.0):
         self.contracts = contracts
+        self.last_price = last_price
         self.bad_quote = bad_quote
         self.short_history = short_history
         self.zero_volume = zero_volume
@@ -61,7 +62,7 @@ class FakeKite:
         result = {}
         for symbol in symbols:
             result[symbol] = {
-                "last_price": 100.0,
+                "last_price": self.last_price,
                 "volume": 0 if self.zero_volume else 10000,
                 "oi": None if self.missing_oi else 50000,
                 "depth": {
@@ -115,7 +116,9 @@ def test_fno_diagnostics_passes_with_valid_quotes_and_history():
     assert result["capability_readiness_changed"] is False
     assert result["summary"]["sampled_futures"] == 1
     assert result["summary"]["sampled_options"] == 1
-    assert len(kite.quote_calls) == 1
+    assert len(kite.quote_calls) == 2
+    assert kite.quote_calls[0] == ["NFO:NIFTY26DECFUT"]
+    assert kite.quote_calls[1] == ["NFO:NIFTY26DEC25000CE"]
     assert len(kite.history_calls) == 2
     assert all(call["oi"] is True for call in kite.history_calls)
 
@@ -248,14 +251,14 @@ def test_option_sampling_covers_both_sides_near_chain_midpoint():
                 provider_symbol="NIFTY26DEC26000PE", provider_token="306",
                 strike=Decimal("26000"), option_type=OptionType.PUT),
     ]
-    kite = FakeKite([])
+    kite = FakeKite([], last_price=25000.0)
     result = validate_zerodha_fno_data(
         kite, FakeStore([store.contracts[0], *options]),
         now=datetime(2026, 11, 22, 12, 0, tzinfo=IST),
         max_option_samples=3,
     )
-    selected = kite.quote_calls[0]
-    assert len(selected) == 4  # one future plus three options
+    selected = kite.quote_calls[1]
+    assert len(selected) == 3
     assert "NFO:NIFTY26DEC25000CE" in selected
     assert "NFO:NIFTY26DEC25000PE" in selected
     assert result["summary"]["sampled_options"] == 3
