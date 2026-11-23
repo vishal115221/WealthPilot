@@ -200,7 +200,7 @@ def test_index_contracts_are_prioritized_over_earlier_expiring_stock_contracts()
         now=datetime(2026, 11, 22, 12, 0, tzinfo=IST),
     )
     assert kite.quote_calls[0] == ["NFO:NIFTY26DECFUT"]
-    assert kite.quote_calls[1] == ["NFO:NIFTY26DEC25000CE"]
+    assert set(kite.quote_calls[1]) == {"NFO:NIFTY26DEC25000CE", "NFO:NIFTY26DEC25000PE"}
 
 
 def test_zero_volume_outside_session_is_warning_not_failure():
@@ -261,7 +261,7 @@ def test_option_sampling_covers_both_sides_near_chain_midpoint():
         max_option_samples=3,
     )
     selected = kite.quote_calls[1]
-    assert len(selected) == 3
+    assert len(selected) == 2
     assert "NFO:NIFTY26DEC25000CE" in selected
     assert "NFO:NIFTY26DEC25000PE" in selected
     assert result["summary"]["sampled_options"] == 2
