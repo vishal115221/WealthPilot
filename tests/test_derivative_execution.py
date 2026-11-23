@@ -180,19 +180,33 @@ def test_orders_and_trades_are_audited(tmp_path):
 
 
 
-def test_real_fno_capability_gate_blocks_execution_before_any_fill(tmp_path, monkeypatch):
+def test_options_paper_capability_is_ready_while_futures_remain_locked(tmp_path, monkeypatch):
     from paper_trading import derivative_execution
     db = setup_db(tmp_path)
+    capability_db = tmp_path / "capabilities.db"
     monkeypatch.setattr(
         derivative_execution, "require_capabilities", real_require_capabilities
     )
+
+    result = execute_derivative_paper_order(
+        option(), side="BUY", lots=1, quote=quote(), now=NOW, stop_price=90,
+        fee_rate=0, db_path=db, capability_db_path=capability_db,
+    )
+    assert result["status"] == "FILLED"
+    assert get_derivative_account(db)["available_cash"] == 493500
+    assert len(get_derivative_positions(db)) == 1
+
+    future_db = tmp_path / "futures.db"
+    initialize_derivative_ledger(500000, future_db)
     with pytest.raises(CapabilityNotReadyError, match="PAPER_READY"):
         execute_derivative_paper_order(
-            option(), side="BUY", lots=1, quote=quote(), now=NOW, stop_price=90,
-            db_path=db, capability_db_path=tmp_path / "capabilities.db",
+            future(), side="BUY", lots=1,
+            quote=quote("24999.95", "25000.00"), now=NOW,
+            stop_price=24950, futures_margin_per_lot=50000,
+            db_path=future_db, capability_db_path=capability_db,
         )
-    assert get_derivative_account(db)["available_cash"] == 500000
-    assert get_derivative_positions(db) == []
+    assert get_derivative_account(future_db)["available_cash"] == 500000
+    assert get_derivative_positions(future_db) == []
 
 
 def test_futures_entry_fee_is_debited_in_addition_to_reserved_margin(tmp_path):
