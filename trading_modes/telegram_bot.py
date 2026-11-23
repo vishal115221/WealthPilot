@@ -154,6 +154,46 @@ def _store_callback(proposal_type: str, proposal_id: str, decision: str) -> str:
     return token
 
 
+def _claim_callback(data: str) -> dict:
+    """Validate and atomically consume a one-time Telegram callback token."""
+    if len(data) < 4 or data[1] != ":" or data[0] not in {"a", "r", "e"}:
+        raise BotError("Invalid approval button.")
+
+    token = data[2:]
+    expected_action = {"a": "APPROVE", "r": "REJECT", "e": "EXECUTE"}[data[0]]
+    expired = False
+    with _connect() as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT * FROM telegram_callbacks WHERE token=?", (token,)
+        ).fetchone()
+        if row is None or row["consumed_at"] is not None:
+            raise BotError("This approval link is invalid or already used.")
+        if row["decision"] != expected_action:
+            raise BotError("Button action does not match its server record.")
+        if int(time.time()) - row["created_at"] > CALLBACK_TTL_SECONDS:
+            conn.execute(
+                "UPDATE telegram_callbacks SET consumed_at=? "
+                "WHERE token=? AND consumed_at IS NULL",
+                (int(time.time()), token),
+            )
+            expired = True
+        else:
+            claimed = conn.execute(
+                "UPDATE telegram_callbacks SET consumed_at=? "
+                "WHERE token=? AND consumed_at IS NULL",
+                (int(time.time()), token),
+            )
+            if claimed.rowcount != 1:
+                raise BotError("This proposal decision was already processed.")
+        conn.commit()
+
+    if expired:
+        raise BotError("This proposal button has expired.")
+    return dict(row)
+
+
 def _send_proposal(proposal_type: str, item: dict) -> None:
     text, keyboard = _proposal_message(proposal_type, item)
     _api(
@@ -287,33 +327,8 @@ def _handle_callback(update: dict) -> None:
             _api("answerCallbackQuery", callback_query_id=callback_id,
                  text="Unauthorized Telegram account.", show_alert=True)
             return
-        if len(data) < 4 or data[1] != ":" or data[0] not in {"a", "r", "e"}:
-            raise BotError("Invalid approval button.")
-        token = data[2:]
-        with _connect() as conn:
-            conn.row_factory = sqlite3.Row
-            row = conn.execute(
-                "SELECT * FROM telegram_callbacks WHERE token=?", (token,)
-            ).fetchone()
-            if row is None or row["consumed_at"] is not None:
-                raise BotError("This approval link is invalid or already used.")
-            if int(time.time()) - row["created_at"] > CALLBACK_TTL_SECONDS:
-                conn.execute(
-                    "UPDATE telegram_callbacks SET consumed_at=? WHERE token=?",
-                    (int(time.time()), token),
-                )
-                raise BotError("This proposal button has expired.")
-            conn.execute(
-                "UPDATE telegram_callbacks SET consumed_at=? WHERE token=? AND consumed_at IS NULL",
-                (int(time.time()), token),
-            )
-            if conn.total_changes < 1:
-                raise BotError("This proposal decision was already processed.")
-
+        row = _claim_callback(data)
         action = row["decision"]
-        expected_action = {"a": "APPROVE", "r": "REJECT", "e": "EXECUTE"}[data[0]]
-        if action != expected_action:
-            raise BotError("Button action does not match its server record.")
         msg = callback.get("message") or {}
         chat_id = (msg.get("chat") or {}).get("id")
         message_id = msg.get("message_id")
@@ -387,7 +402,7 @@ def _handle_message(update: dict) -> None:
                 "WealthPilot bot is connected.\n"
                 "/pending - show pending Paper proposals\n"
                 "Use the inline Approve/Reject buttons to record your decision. "
-                "Approval does not itself execute a trade."
+                "Approval immediately attempts Paper execution after fresh quote and risk checks."
             ),
         )
     elif text.casefold() == "/pending":
