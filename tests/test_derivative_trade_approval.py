@@ -136,3 +136,97 @@ def test_futures_proposal_requires_margin_estimate(tmp_path):
     )
     with pytest.raises(ValueError, match="margin per lot"):
         candidate.to_record()
+
+
+def test_options_approval_to_paper_fill_full_integration(tmp_path):
+    """Exercise persisted mode, real capability gates, fresh quote and ledger."""
+    import sqlite3
+    from paper_trading.derivative_ledger import get_derivative_positions
+    from trading_modes.runtime_settings import set_operating_mode
+
+    approval_db = tmp_path / "approvals.db"
+    ledger_db = tmp_path / "ledger.db"
+    capability_db = tmp_path / "capabilities.db"
+    runtime_db = tmp_path / "runtime.db"
+    initialize_derivative_ledger(500000, ledger_db)
+    set_operating_mode("SEMI_AUTOMATED", db_path=runtime_db)
+
+    created = create_derivative_trade_proposal(proposal(), approval_db)
+    approved = decide_derivative_trade_proposal(
+        created["proposal_id"], "APPROVE", decided_by="integration-test",
+        db_path=approval_db,
+    )
+    assert approved == {
+        "proposal_id": created["proposal_id"],
+        "state": "APPROVED",
+        "execution_performed": False,
+    }
+    assert get_derivative_account(ledger_db)["available_cash"] == 500000
+
+    # Deliberately differs from the scanner's 100.00 indicative premium:
+    # the fill must use the fresh ask of 100.05.
+    result = execute_approved_derivative_paper_proposal(
+        created["proposal_id"],
+        quote={"bid": "100.00", "ask": "100.05", "timestamp": NOW.isoformat()},
+        now=NOW, db_path=approval_db, ledger_db_path=ledger_db,
+        capability_db_path=capability_db, runtime_db_path=runtime_db,
+    )
+
+    assert result["status"] == "FILLED"
+    assert result["fill_source"] == "ASK"
+    assert result["fill_price"] == 100.05
+    assert result["fees"] == 6.5
+    assert result["execution_status"] == "EXECUTED"
+    assert get_derivative_account(ledger_db)["available_cash"] == 493490.25
+    positions = get_derivative_positions(ledger_db)
+    assert len(positions) == 1
+    assert positions[0]["lots"] == 1
+    assert positions[0]["quantity"] == 65
+    assert positions[0]["stop_price_paise"] == 9000
+    assert positions[0]["execution_managed"] == 1
+
+    with sqlite3.connect(ledger_db) as conn:
+        order = conn.execute(
+            "SELECT side, lots, quantity, price_paise, fees_paise, status "
+            "FROM paper_derivative_orders"
+        ).fetchone()
+        trade_count = conn.execute(
+            "SELECT COUNT(*) FROM paper_derivative_trades"
+        ).fetchone()[0]
+    assert order == ("BUY", 1, 65, 10005, 650, "FILLED")
+    assert trade_count == 1
+    saved = list_derivative_trade_proposals(state="APPROVED", db_path=approval_db)[0]
+    assert saved["execution_status"] == "EXECUTED"
+    assert saved["execution_order_id"] == result["order_id"]
+
+
+@pytest.mark.parametrize(
+    "quote, message",
+    [
+        ({"bid": "99.95", "ask": "100.00", "timestamp": "2026-11-23T09:59:00+00:00"}, "stale"),
+        ({"bid": "95.00", "ask": "105.00", "timestamp": NOW.isoformat()}, "spread"),
+        ({"bid": "99.95", "ask": "100.00", "timestamp": "2026-11-23T10:00:00"}, "timezone"),
+    ],
+)
+def test_invalid_fresh_quote_does_not_mutate_ledger_and_proposal_can_retry(
+    tmp_path, monkeypatch, quote, message,
+):
+    from paper_trading import derivative_execution
+
+    approval_db = tmp_path / "approvals.db"
+    ledger_db = tmp_path / "ledger.db"
+    initialize_derivative_ledger(500000, ledger_db)
+    created = create_derivative_trade_proposal(proposal(), approval_db)
+    decide_derivative_trade_proposal(
+        created["proposal_id"], "APPROVE", decided_by="user", db_path=approval_db,
+    )
+    monkeypatch.setattr(derivative_execution, "require_capabilities", lambda *a, **k: None)
+    monkeypatch.setattr(derivative_execution, "get_operating_mode", lambda **kwargs: "SEMI_AUTOMATED")
+
+    with pytest.raises(ValueError, match=message):
+        execute_approved_derivative_paper_proposal(
+            created["proposal_id"], quote=quote, now=NOW,
+            fee_rate=0, db_path=approval_db, ledger_db_path=ledger_db,
+        )
+    assert get_derivative_account(ledger_db)["available_cash"] == 500000
+    assert list_derivative_trade_proposals(state="APPROVED", db_path=approval_db)[0]["execution_status"] == "NOT_EXECUTED"
