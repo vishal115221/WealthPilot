@@ -56,7 +56,7 @@ def test_rejected_proposal_cannot_execute(tmp_path):
         execute_approved_derivative_paper_proposal(
             created["proposal_id"], quote={}, now=NOW, db_path=db,
         )
-    assert list_derivative_trade_proposals(db_path=db)[0]["execution_status"] == "NOT_EXECUTED"
+    assert list_derivative_trade_proposals(state="REJECTED", db_path=db)[0]["execution_status"] == "NOT_EXECUTED"
 
 
 def test_approval_is_consent_only_and_execution_revalidates_capabilities(tmp_path, monkeypatch):
