@@ -12,7 +12,14 @@ from trading_modes.operating_policy import (
 
 def test_operating_mode_is_separate_from_paper_live_portfolio_mode():
     assert settings.trading_mode == "PAPER"
-    assert settings.operating_mode == "MANUAL"
+    # OPERATING_MODE is intentionally configurable via the user's .env.
+    # The entry mode must be a supported authorization mode, not the
+    # independent PAPER/LIVE portfolio selector.
+    assert settings.operating_mode in {
+        "MANUAL",
+        "SEMI_AUTOMATED",
+        "FULLY_AUTOMATED",
+    }
 
 
 @pytest.mark.parametrize("mode", [
