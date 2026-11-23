@@ -46,7 +46,7 @@ class FakeStore:
 
 
 class FakeKite:
-    def __init__(self, contracts, *, bad_quote=False, short_history=False, zero_volume=False, missing_oi=False, empty_history_tokens=None, last_price=100.0):
+    def __init__(self, contracts, *, bad_quote=False, short_history=False, zero_volume=False, missing_oi=False, empty_history_tokens=None, last_price=25000.0):
         self.contracts = contracts
         self.last_price = last_price
         self.bad_quote = bad_quote
@@ -99,6 +99,10 @@ def _fixtures():
     contracts = [
         _contract(InstrumentType.FUTURE, "NIFTY26DECFUT", "101"),
         _contract(InstrumentType.OPTION, "NIFTY26DEC25000CE", "202", option=True),
+        replace(
+            _contract(InstrumentType.OPTION, "NIFTY26DEC25000PE", "203", option=True),
+            option_type=OptionType.PUT,
+        ),
     ]
     return contracts, FakeStore(contracts)
 
@@ -115,11 +119,11 @@ def test_fno_diagnostics_passes_with_valid_quotes_and_history():
     assert result["read_only"] is True
     assert result["capability_readiness_changed"] is False
     assert result["summary"]["sampled_futures"] == 1
-    assert result["summary"]["sampled_options"] == 1
+    assert result["summary"]["sampled_options"] == 2
     assert len(kite.quote_calls) == 2
     assert kite.quote_calls[0] == ["NFO:NIFTY26DECFUT"]
-    assert kite.quote_calls[1] == ["NFO:NIFTY26DEC25000CE"]
-    assert len(kite.history_calls) == 2
+    assert set(kite.quote_calls[1]) == {"NFO:NIFTY26DEC25000CE", "NFO:NIFTY26DEC25000PE"}
+    assert len(kite.history_calls) == 3
     assert all(call["oi"] is True for call in kite.history_calls)
 
 
@@ -260,7 +264,7 @@ def test_option_sampling_covers_both_sides_near_chain_midpoint():
     assert len(selected) == 3
     assert "NFO:NIFTY26DEC25000CE" in selected
     assert "NFO:NIFTY26DEC25000PE" in selected
-    assert result["summary"]["sampled_options"] == 3
+    assert result["summary"]["sampled_options"] == 2
 
 
 
@@ -291,6 +295,17 @@ def test_option_samples_are_selected_near_live_future_price():
     assert {float(item.strike) for item in selected} == {63500.0, 63600.0}
     assert {item.option_type for item in selected} == {OptionType.CALL, OptionType.PUT}
 
+
+
+def test_option_selector_rejects_distant_strikes_instead_of_falling_back():
+    from scanner.fno_data_validation import _select_option_samples
+
+    base = _contract(InstrumentType.OPTION, "BANKNIFTY26DEC57700CE", "601", option=True)
+    chain = [
+        replace(base, symbol="BANKNIFTY26DEC57700CE", provider_symbol="BANKNIFTY26DEC57700CE", underlying_symbol="BANKNIFTY", strike=Decimal("57700")),
+        replace(base, symbol="BANKNIFTY26DEC57700PE", provider_symbol="BANKNIFTY26DEC57700PE", underlying_symbol="BANKNIFTY", strike=Decimal("57700"), option_type=OptionType.PUT),
+    ]
+    assert _select_option_samples(chain, date(2026, 11, 23), 3, underlying_price=63549.4, underlying_symbol="BANKNIFTY") == []
 
 def test_option_sampling_is_skipped_without_valid_future_ltp():
     contracts, store = _fixtures()
