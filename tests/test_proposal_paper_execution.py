@@ -57,6 +57,10 @@ def execution_stores(tmp_path, monkeypatch):
         "settings",
         SimpleNamespace(operating_mode="SEMI_AUTOMATED"),
     )
+    monkeypatch.setattr(
+        safe_execution, "get_operating_mode",
+        lambda **kwargs: "SEMI_AUTOMATED",
+    )
     return paper_db, approval_db, capability_db
 
 
@@ -174,6 +178,9 @@ def test_approved_proposal_blocked_outside_semi_automated_mode(
     monkeypatch.setattr(
         safe_execution, "settings",
         SimpleNamespace(operating_mode=mode),
+    )
+    monkeypatch.setattr(
+        safe_execution, "get_operating_mode", lambda **kwargs: mode
     )
 
     with pytest.raises(RuntimeError, match=mode):
