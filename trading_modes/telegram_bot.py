@@ -222,7 +222,7 @@ def _handle_callback(update: dict) -> None:
             _api("answerCallbackQuery", callback_query_id=callback_id,
                  text="Unauthorized Telegram account.", show_alert=True)
             return
-        if len(data) < 4 or data[1] != ":" or data[0] not in {"a", "r"}:
+        if len(data) < 4 or data[1] != ":" or data[0] not in {"a", "r", "e"}:
             raise BotError("Invalid approval button.")
         token = data[2:]
         with _connect() as conn:
@@ -245,36 +245,58 @@ def _handle_callback(update: dict) -> None:
             if conn.total_changes < 1:
                 raise BotError("This proposal decision was already processed.")
 
-        decision = row["decision"]
-        actor = f"telegram:{ALLOWED_CHAT_ID}"
-        if row["proposal_type"] == "cash":
-            result = decide_trade_proposal(
-                row["proposal_id"], decision, decided_by=actor,
-                reason="Decision submitted through authorized Telegram bot.",
-            )
-        else:
-            result = decide_derivative_trade_proposal(
-                row["proposal_id"], decision, decided_by=actor,
-                reason="Decision submitted through authorized Telegram bot.",
-            )
-        state = result["state"]
-        _api("answerCallbackQuery", callback_query_id=callback_id,
-             text=f"Proposal {state.lower()}.")
+        action = row["decision"]
+        if (data[0] == "e") != (action == "EXECUTE"):
+            raise BotError("Button action does not match its server record.")
         msg = callback.get("message") or {}
         chat_id = (msg.get("chat") or {}).get("id")
         message_id = msg.get("message_id")
+
+        if action in {"APPROVE", "REJECT"}:
+            actor = f"telegram:{ALLOWED_CHAT_ID}"
+            if row["proposal_type"] == "cash":
+                result = decide_trade_proposal(
+                    row["proposal_id"], action, decided_by=actor,
+                    reason="Decision submitted through authorized Telegram bot.",
+                )
+            else:
+                result = decide_derivative_trade_proposal(
+                    row["proposal_id"], action, decided_by=actor,
+                    reason="Decision submitted through authorized Telegram bot.",
+                )
+            state = result["state"]
+            if state == "REJECTED":
+                _api("answerCallbackQuery", callback_query_id=callback_id,
+                     text="Proposal rejected.")
+                if chat_id and message_id:
+                    _api("editMessageReplyMarkup", chat_id=chat_id,
+                         message_id=message_id, reply_markup={"inline_keyboard": []})
+                    _api("sendMessage", chat_id=chat_id,
+                         text="Proposal REJECTED. No Paper order was created.")
+                return
+        else:
+            state = "APPROVED"
+
+        _api("answerCallbackQuery", callback_query_id=callback_id,
+             text="Approval recorded. Running Paper risk and execution checks.")
+        try:
+            execution = _execute_approved(row["proposal_type"], row["proposal_id"])
+            reply_text = _execution_summary(execution)
+            reply_markup = {"inline_keyboard": []}
+        except Exception as exc:
+            reply_text = (
+                "APPROVAL RECORDED — PAPER EXECUTION BLOCKED\\n"
+                f"Reason: {_short(exc, 700)}\\n\\n"
+                "No successful Paper fill was confirmed. Correct the issue, then "
+                "use the retry button. Live trading remains disabled."
+            )
+            reply_markup = _retry_button(row["proposal_type"], row["proposal_id"])
+
         if chat_id and message_id:
-            _api(
-                "editMessageReplyMarkup", chat_id=chat_id,
-                message_id=message_id, reply_markup={"inline_keyboard": []},
-            )
-            _api(
-                "sendMessage", chat_id=chat_id,
-                text=(
-                    f"Proposal {state}.\n"
-                    "No trade was executed by this approval action."
-                ),
-            )
+            _api("editMessageReplyMarkup", chat_id=chat_id,
+                 message_id=message_id, reply_markup={"inline_keyboard": []})
+            _api("sendMessage", chat_id=chat_id, text=reply_text,
+                 reply_markup=reply_markup)
     except Exception as exc:
         try:
             _api("answerCallbackQuery", callback_query_id=callback_id,
