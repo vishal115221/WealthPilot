@@ -1,0 +1,259 @@
+"""Dedicated human-approval workflow for NFO derivative Paper entries.
+
+This is intentionally separate from the NSE cash proposal factory. Approval is
+consent only; execution revalidates the quote, risk controls and capability gate.
+A claimed execution is fail-closed: a process crash after claim requires manual
+reconciliation rather than risking a duplicate fill.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+from datetime import date, datetime, timezone
+from decimal import Decimal, InvalidOperation
+import hashlib
+import json
+from pathlib import Path
+import sqlite3
+
+from paper_trading.instrument_models import PaperInstrument
+
+
+DEFAULT_DB_PATH = Path("data/derivative_trade_approval.db")
+_ALLOWED_KINDS = {"FUTURE", "OPTION"}
+_ALLOWED_STYLES = {"INTRADAY", "SWING"}
+_MAX_PAYLOAD_BYTES = 12000
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _canonical(payload):
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+@dataclass(frozen=True)
+class DerivativeTradeProposal:
+    instrument: PaperInstrument
+    lots: int
+    stop_price: str
+    data_source: str
+    data_as_of: str
+    rationale: tuple[str, ...]
+    risk_flags: tuple[str, ...] = ()
+    futures_margin_per_lot: str | None = None
+    strategy_version: str = "derivative-v1"
+    research_only: bool = True
+
+    def to_record(self):
+        item = self.instrument
+        if not isinstance(item, PaperInstrument) or item.kind not in _ALLOWED_KINDS:
+            raise ValueError("A validated NFO futures/options instrument is required.")
+        item.validate_lot_quantity(self.lots)
+        stop = item.validate_price(self.stop_price)
+        if not isinstance(self.data_source, str) or "zerodha" not in self.data_source.lower():
+            raise ValueError("Proposal data_source must identify Zerodha.")
+        if not isinstance(self.data_as_of, str) or not self.data_as_of.strip():
+            raise ValueError("A data_as_of timestamp is required.")
+        try:
+            stamp = datetime.fromisoformat(self.data_as_of.replace("Z", "+00:00"))
+        except ValueError:
+            raise ValueError("data_as_of must be an ISO timestamp.") from None
+        if stamp.tzinfo is None:
+            raise ValueError("data_as_of must include a timezone.")
+        if not isinstance(self.rationale, tuple) or not self.rationale or any(not isinstance(x, str) or not x.strip() for x in self.rationale):
+            raise ValueError("At least one rationale item is required.")
+        if not isinstance(self.risk_flags, tuple) or any(not isinstance(x, str) or not x.strip() for x in self.risk_flags):
+            raise ValueError("risk_flags must be a tuple of non-empty strings.")
+        if self.research_only is not True:
+            raise ValueError("Derivative proposals must remain research-only.")
+        margin = self.futures_margin_per_lot
+        if item.kind == "FUTURE":
+            if margin is None or Decimal(str(margin)) <= 0:
+                raise ValueError("Futures proposals require a positive estimated margin per lot.")
+        elif margin is not None:
+            raise ValueError("Options proposals must not specify futures margin.")
+        payload = {
+            "market": "NSE", "exchange": "NFO", "instrument_kind": item.kind,
+            "symbol": item.symbol, "strategy": item.strategy,
+            "holding_style": item.holding_style, "lot_size": item.lot_size,
+            "underlying": str(item.underlying).upper(), "expiry": item.expiry.isoformat(),
+            "strike": str(item.strike) if item.strike is not None else None,
+            "option_right": item.option_right, "lots": self.lots,
+            "stop_price": str(stop), "futures_margin_per_lot": str(margin) if margin is not None else None,
+            "data_source": self.data_source.strip(), "data_as_of": stamp.isoformat(),
+            "rationale": list(self.rationale), "risk_flags": list(self.risk_flags),
+            "strategy_version": self.strategy_version, "research_only": True,
+        }
+        encoded = _canonical(payload)
+        if len(encoded.encode("utf-8")) > _MAX_PAYLOAD_BYTES:
+            raise ValueError("Derivative proposal payload is too large.")
+        return payload
+
+
+def _connect(db_path):
+    path = Path(db_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path, timeout=10)
+    conn.execute("PRAGMA busy_timeout=10000")
+    return conn
+
+
+def initialize_derivative_approval_store(db_path=DEFAULT_DB_PATH):
+    with _connect(db_path) as conn:
+        conn.execute("""CREATE TABLE IF NOT EXISTS derivative_trade_proposals (
+            proposal_id TEXT PRIMARY KEY, payload_json TEXT NOT NULL,
+            state TEXT NOT NULL CHECK(state IN ('PENDING','APPROVED','REJECTED')),
+            execution_status TEXT NOT NULL DEFAULT 'NOT_EXECUTED'
+              CHECK(execution_status IN ('NOT_EXECUTED','EXECUTING','EXECUTED')),
+            execution_order_id INTEGER, created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL, decided_by TEXT, decision_reason TEXT
+        )""")
+        conn.execute("""CREATE TABLE IF NOT EXISTS derivative_proposal_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, proposal_id TEXT NOT NULL,
+            event_type TEXT NOT NULL, payload_json TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )""")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_derivative_proposals_state ON derivative_trade_proposals(state, created_at)")
+
+
+def create_derivative_trade_proposal(proposal: DerivativeTradeProposal, db_path=DEFAULT_DB_PATH):
+    payload = proposal.to_record()
+    encoded = _canonical(payload)
+    proposal_id = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+    now = _now()
+    initialize_derivative_approval_store(db_path)
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        cur = conn.execute(
+            "INSERT OR IGNORE INTO derivative_trade_proposals "
+            "(proposal_id,payload_json,state,created_at,updated_at) VALUES(?,?,'PENDING',?,?)",
+            (proposal_id, encoded, now, now),
+        )
+        if cur.rowcount:
+            conn.execute("INSERT INTO derivative_proposal_events(proposal_id,event_type,payload_json,created_at) VALUES(?,?,?,?)",
+                         (proposal_id, "PENDING", _canonical({"proposal_id": proposal_id}), now))
+        row = conn.execute("SELECT state,created_at FROM derivative_trade_proposals WHERE proposal_id=?", (proposal_id,)).fetchone()
+    return {"proposal_id": proposal_id, "state": row[0], "created_at": row[1],
+            "research_only": True, "execution_performed": False}
+
+
+def list_derivative_trade_proposals(*, state="PENDING", limit=100, db_path=DEFAULT_DB_PATH):
+    if state not in {None, "PENDING", "APPROVED", "REJECTED"}:
+        raise ValueError("Unsupported proposal state.")
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
+        raise ValueError("limit must be between 1 and 500.")
+    initialize_derivative_approval_store(db_path)
+    with _connect(db_path) as conn:
+        conn.row_factory = sqlite3.Row
+        query = "SELECT * FROM derivative_trade_proposals"
+        args = ()
+        if state is not None:
+            query += " WHERE state=?"
+            args = (state,)
+        rows = conn.execute(query + " ORDER BY created_at DESC LIMIT ?", (*args, limit)).fetchall()
+    return [{"proposal_id": r["proposal_id"], "proposal": json.loads(r["payload_json"]),
+             "state": r["state"], "execution_status": r["execution_status"],
+             "execution_order_id": r["execution_order_id"], "decided_by": r["decided_by"],
+             "decision_reason": r["decision_reason"], "created_at": r["created_at"]}
+            for r in rows]
+
+
+def decide_derivative_trade_proposal(proposal_id, decision, *, decided_by, reason="", db_path=DEFAULT_DB_PATH):
+    if not isinstance(proposal_id, str) or len(proposal_id) != 64:
+        raise ValueError("A valid proposal_id is required.")
+    decision = decision.strip().upper() if isinstance(decision, str) else ""
+    if decision not in {"APPROVE", "REJECT"}:
+        raise ValueError("decision must be APPROVE or REJECT.")
+    if not isinstance(decided_by, str) or not decided_by.strip():
+        raise ValueError("decided_by is required.")
+    if not isinstance(reason, str) or len(reason) > 1000:
+        raise ValueError("reason must be text up to 1000 characters.")
+    initialize_derivative_approval_store(db_path)
+    state = "APPROVED" if decision == "APPROVE" else "REJECTED"
+    now = _now()
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT state FROM derivative_trade_proposals WHERE proposal_id=?", (proposal_id,)).fetchone()
+        if row is None:
+            raise KeyError("Derivative proposal was not found.")
+        if row[0] != "PENDING":
+            raise RuntimeError(f"Proposal is already {row[0]} and cannot be changed.")
+        conn.execute("UPDATE derivative_trade_proposals SET state=?,updated_at=?,decided_by=?,decision_reason=? WHERE proposal_id=? AND state='PENDING'",
+                     (state, now, decided_by.strip(), reason.strip(), proposal_id))
+        conn.execute("INSERT INTO derivative_proposal_events(proposal_id,event_type,payload_json,created_at) VALUES(?,?,?,?)",
+                     (proposal_id, state, _canonical({"proposal_id": proposal_id, "state": state}), now))
+    return {"proposal_id": proposal_id, "state": state, "execution_performed": False}
+
+
+def _claim_approved_proposal(proposal_id, db_path):
+    initialize_derivative_approval_store(db_path)
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT * FROM derivative_trade_proposals WHERE proposal_id=?", (proposal_id,)).fetchone()
+        if row is None:
+            raise KeyError("Derivative proposal was not found.")
+        payload_json = row[1]
+        if hashlib.sha256(payload_json.encode("utf-8")).hexdigest() != proposal_id:
+            raise RuntimeError("Derivative proposal integrity check failed.")
+        if row[2] != "APPROVED":
+            raise RuntimeError(f"Proposal must be APPROVED; current state is {row[2]}.")
+        if row[3] != "NOT_EXECUTED":
+            raise RuntimeError(f"Proposal execution is already {row[3]}; duplicate execution blocked.")
+        conn.execute("UPDATE derivative_trade_proposals SET execution_status='EXECUTING',updated_at=? WHERE proposal_id=? AND execution_status='NOT_EXECUTED'",
+                     (_now(), proposal_id))
+    return json.loads(payload_json)
+
+
+def execute_approved_derivative_paper_proposal(
+    proposal_id, *, quote, now, fee_rate=0.001, max_quote_age_seconds=10,
+    max_spread_fraction=0.02, db_path=DEFAULT_DB_PATH,
+    ledger_db_path=None, capability_db_path=None, runtime_db_path=None,
+):
+    """Claim once, then revalidate and execute through the existing Paper engine.
+
+    If execution raises before a fill, the claim is reset to APPROVED for a
+    corrected quote/retry. A process crash leaves EXECUTING and blocks replay.
+    """
+    from datetime import date
+    from paper_trading.derivative_execution import (
+        execute_derivative_paper_order, _DERIVATIVE_ENTRY_AUTHORIZATION_TOKEN,
+    )
+    from trading_modes.operating_policy import EntryPath
+
+    payload = _claim_approved_proposal(proposal_id, db_path)
+    instrument = PaperInstrument(
+        symbol=payload["symbol"], exchange=payload["exchange"],
+        kind=payload["instrument_kind"], strategy=payload["strategy"],
+        lot_size=payload["lot_size"], underlying=payload["underlying"],
+        expiry=date.fromisoformat(payload["expiry"]),
+        strike=payload["strike"], option_right=payload["option_right"],
+        holding_style=payload["holding_style"],
+    )
+    kwargs = {"db_path": ledger_db_path} if ledger_db_path is not None else {}
+    if capability_db_path is not None:
+        kwargs["capability_db_path"] = capability_db_path
+    if runtime_db_path is not None:
+        kwargs["runtime_db_path"] = runtime_db_path
+    try:
+        result = execute_derivative_paper_order(
+            instrument, side="BUY", lots=payload["lots"], quote=quote, now=now,
+            fee_rate=fee_rate, stop_price=payload["stop_price"],
+            futures_margin_per_lot=payload["futures_margin_per_lot"],
+            strategy_version=payload["strategy_version"],
+            entry_path=EntryPath.APPROVAL,
+            authorization_token=_DERIVATIVE_ENTRY_AUTHORIZATION_TOKEN,
+            **kwargs,
+        )
+    except Exception:
+        with _connect(db_path) as conn:
+            conn.execute("UPDATE derivative_trade_proposals SET execution_status='NOT_EXECUTED',updated_at=? WHERE proposal_id=? AND execution_status='EXECUTING'",
+                         (_now(), proposal_id))
+        raise
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("UPDATE derivative_trade_proposals SET execution_status='EXECUTED',execution_order_id=?,updated_at=? WHERE proposal_id=? AND execution_status='EXECUTING'",
+                     (result["order_id"], _now(), proposal_id))
+        conn.execute("INSERT INTO derivative_proposal_events(proposal_id,event_type,payload_json,created_at) VALUES(?,?,?,?)",
+                     (proposal_id, "EXECUTED", _canonical({"proposal_id": proposal_id, "order_id": result["order_id"]}), _now()))
+    return {**result, "proposal_id": proposal_id, "execution_status": "EXECUTED"}
