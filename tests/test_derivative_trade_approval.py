@@ -1,0 +1,138 @@
+from datetime import date, datetime, timezone
+
+import pytest
+
+from paper_trading.instrument_models import PaperInstrument
+from paper_trading.derivative_ledger import initialize_derivative_ledger, get_derivative_account
+from trading_modes.derivative_trade_approval import (
+    DerivativeTradeProposal,
+    create_derivative_trade_proposal,
+    decide_derivative_trade_proposal,
+    execute_approved_derivative_paper_proposal,
+    list_derivative_trade_proposals,
+)
+
+
+NOW = datetime(2026, 11, 23, 10, 0, tzinfo=timezone.utc)
+
+
+def option():
+    return PaperInstrument(
+        "NIFTY26DEC25000CE", "NFO", "OPTION", "OPTIONS",
+        lot_size=65, underlying="NIFTY", expiry=date(2026, 12, 31),
+        strike=25000, option_right="CALL",
+    )
+
+
+def proposal():
+    return DerivativeTradeProposal(
+        instrument=option(), lots=1, stop_price="90.00",
+        data_source="Zerodha Kite market data",
+        data_as_of=NOW.isoformat(),
+        rationale=("Daily and intraday trend alignment",),
+        risk_flags=("Paper research only",),
+    )
+
+
+def test_proposal_is_persisted_immutable_and_deduplicated(tmp_path):
+    db = tmp_path / "approvals.db"
+    first = create_derivative_trade_proposal(proposal(), db)
+    second = create_derivative_trade_proposal(proposal(), db)
+    assert first["proposal_id"] == second["proposal_id"]
+    assert first["state"] == second["state"] == "PENDING"
+    rows = list_derivative_trade_proposals(db_path=db)
+    assert len(rows) == 1
+    assert rows[0]["proposal"]["instrument_kind"] == "OPTION"
+    assert rows[0]["execution_status"] == "NOT_EXECUTED"
+
+
+def test_rejected_proposal_cannot_execute(tmp_path):
+    db = tmp_path / "approvals.db"
+    created = create_derivative_trade_proposal(proposal(), db)
+    decide_derivative_trade_proposal(
+        created["proposal_id"], "REJECT", decided_by="user", db_path=db,
+    )
+    with pytest.raises(RuntimeError, match="APPROVED"):
+        execute_approved_derivative_paper_proposal(
+            created["proposal_id"], quote={}, now=NOW, db_path=db,
+        )
+    assert list_derivative_trade_proposals(db_path=db)[0]["execution_status"] == "NOT_EXECUTED"
+
+
+def test_approval_is_consent_only_and_execution_revalidates_capabilities(tmp_path, monkeypatch):
+    from paper_trading import derivative_execution
+
+    approval_db = tmp_path / "approvals.db"
+    ledger_db = tmp_path / "ledger.db"
+    initialize_derivative_ledger(500000, ledger_db)
+    created = create_derivative_trade_proposal(proposal(), approval_db)
+    decided = decide_derivative_trade_proposal(
+        created["proposal_id"], "APPROVE", decided_by="user", db_path=approval_db,
+    )
+    assert decided["execution_performed"] is False
+    monkeypatch.setattr(derivative_execution, "require_capabilities", lambda *a, **k: None)
+    monkeypatch.setattr(derivative_execution, "get_operating_mode", lambda **kwargs: "SEMI_AUTOMATED")
+    result = execute_approved_derivative_paper_proposal(
+        created["proposal_id"],
+        quote={"bid": "99.95", "ask": "100.00", "timestamp": NOW.isoformat()},
+        now=NOW, fee_rate=0, db_path=approval_db, ledger_db_path=ledger_db,
+    )
+    assert result["status"] == "FILLED"
+    assert result["execution_status"] == "EXECUTED"
+    assert get_derivative_account(ledger_db)["available_cash"] == 493500
+    row = list_derivative_trade_proposals(state="APPROVED", db_path=approval_db)[0]
+    assert row["execution_status"] == "EXECUTED"
+    assert row["execution_order_id"] == result["order_id"]
+
+
+def test_duplicate_execution_is_blocked(tmp_path, monkeypatch):
+    from paper_trading import derivative_execution
+
+    approval_db = tmp_path / "approvals.db"
+    ledger_db = tmp_path / "ledger.db"
+    initialize_derivative_ledger(500000, ledger_db)
+    created = create_derivative_trade_proposal(proposal(), approval_db)
+    decide_derivative_trade_proposal(created["proposal_id"], "APPROVE", decided_by="user", db_path=approval_db)
+    monkeypatch.setattr(derivative_execution, "require_capabilities", lambda *a, **k: None)
+    monkeypatch.setattr(derivative_execution, "get_operating_mode", lambda **kwargs: "SEMI_AUTOMATED")
+    args = dict(
+        quote={"bid": "99.95", "ask": "100.00", "timestamp": NOW.isoformat()},
+        now=NOW, fee_rate=0, db_path=approval_db, ledger_db_path=ledger_db,
+    )
+    execute_approved_derivative_paper_proposal(created["proposal_id"], **args)
+    with pytest.raises(RuntimeError, match="duplicate execution blocked"):
+        execute_approved_derivative_paper_proposal(created["proposal_id"], **args)
+
+
+def test_approved_proposal_still_requires_semi_automated_mode(tmp_path, monkeypatch):
+    from paper_trading import derivative_execution
+    from trading_modes.operating_policy import OperatingModeError
+
+    approval_db = tmp_path / "approvals.db"
+    ledger_db = tmp_path / "ledger.db"
+    initialize_derivative_ledger(500000, ledger_db)
+    created = create_derivative_trade_proposal(proposal(), approval_db)
+    decide_derivative_trade_proposal(created["proposal_id"], "APPROVE", decided_by="user", db_path=approval_db)
+    monkeypatch.setattr(derivative_execution, "require_capabilities", lambda *a, **k: None)
+    monkeypatch.setattr(derivative_execution, "get_operating_mode", lambda **kwargs: "MANUAL")
+    with pytest.raises(OperatingModeError):
+        execute_approved_derivative_paper_proposal(
+            created["proposal_id"],
+            quote={"bid": "99.95", "ask": "100.00", "timestamp": NOW.isoformat()},
+            now=NOW, fee_rate=0, db_path=approval_db, ledger_db_path=ledger_db,
+        )
+    assert get_derivative_account(ledger_db)["available_cash"] == 500000
+
+
+def test_futures_proposal_requires_margin_estimate(tmp_path):
+    future = PaperInstrument(
+        "NIFTY26DEC", "NFO", "FUTURE", "FUTURES",
+        lot_size=65, underlying="NIFTY", expiry=date(2026, 12, 31),
+    )
+    candidate = DerivativeTradeProposal(
+        instrument=future, lots=1, stop_price="24950",
+        data_source="Zerodha", data_as_of=NOW.isoformat(),
+        rationale=("Trend continuation",),
+    )
+    with pytest.raises(ValueError, match="margin per lot"):
+        candidate.to_record()
