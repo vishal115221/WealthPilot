@@ -134,7 +134,7 @@ def _proposal_message(proposal_type: str, item: dict) -> tuple[str, list]:
     text = (
         f"WEALTHPILOT PAPER PROPOSAL\n\n{title}\n{detail}\n\n"
         f"Proposal: {proposal_id[:12]}…\n"
-        "Research proposal only. Approval records consent; it does not execute."
+        "Research proposal only. Approval attempts Paper execution after fresh quote and risk checks; rejection creates no order."
     )
     keyboard = [[
         {"text": "Approve", "callback_data": f"a:{token_approve}"},
