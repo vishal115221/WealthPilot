@@ -13,6 +13,15 @@ from config.capabilities import set_capability_enabled, CapabilityDisabledError
 
 IST = ZoneInfo("Asia/Kolkata")
 
+
+@pytest.fixture(autouse=True)
+def manual_runtime_mode(monkeypatch):
+    import paper_trading.safe_execution as safe_execution
+
+    monkeypatch.setattr(
+        safe_execution, "get_operating_mode", lambda **kwargs: "MANUAL"
+    )
+
 TEST_BASELINE_TIME = datetime(
     2026, 11, 13, 9, 15, 30, tzinfo=IST
 )
@@ -401,6 +410,9 @@ def test_non_manual_modes_block_manual_cash_entry_even_after_confirmation(
     monkeypatch.setattr(
         safe_execution, "settings",
         SimpleNamespace(operating_mode=mode),
+    )
+    monkeypatch.setattr(
+        safe_execution, "get_operating_mode", lambda **kwargs: mode
     )
 
     class CountingQuoteClient(FakeKiteClient):
