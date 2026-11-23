@@ -1,4 +1,4 @@
-"""WealthPilot Telegram approval bot (approval/rejection only; Paper execution is separate).
+"""WealthPilot Telegram approval bot with explicit Paper-only execution.
 
 Configuration in the repository-root .env:
     WEALTHPILOT_TELEGRAM_BOT_TOKEN=...
@@ -8,9 +8,10 @@ Configuration in the repository-root .env:
 Run:
     python -m trading_modes.telegram_bot
 
-This process records proposal decisions only. It does not place broker orders or
-execute Paper trades. Existing execution services remain responsible for their
-own fresh-quote, risk, capability and duplicate-execution checks.
+Approving a proposal records consent and immediately attempts execution through
+the existing Paper-only execution services. Fresh quotes, risk, capabilities,
+operating mode, kill switches and duplicate-execution checks remain mandatory.
+This bot never places, modifies or cancels live broker orders.
 """
 from __future__ import annotations
 
@@ -310,7 +311,8 @@ def _handle_callback(update: dict) -> None:
                 raise BotError("This proposal decision was already processed.")
 
         action = row["decision"]
-        if (data[0] == "e") != (action == "EXECUTE"):
+        expected_action = {"a": "APPROVE", "r": "REJECT", "e": "EXECUTE"}[data[0]]
+        if action != expected_action:
             raise BotError("Button action does not match its server record.")
         msg = callback.get("message") or {}
         chat_id = (msg.get("chat") or {}).get("id")
