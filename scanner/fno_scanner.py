@@ -5,7 +5,8 @@ No broker order API is called from this module.
 """
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 from math import isfinite
 
 import pandas as pd
@@ -17,6 +18,29 @@ from instruments.store import InstrumentStore
 HORIZONS = {"INTRADAY": {"period": "5d", "interval": "5m"},
             "SWING": {"period": "6mo", "interval": "1d"}}
 MAX_OPTION_SPREAD_PCT = 3.0
+IST = ZoneInfo("Asia/Kolkata")
+
+
+def _quote_timestamp_as_ist(value):
+    """Normalize Kite exchange-local quote timestamps to an aware IST ISO string.
+
+    Kite quote timestamps are exchange-local. A naive datetime/string is therefore
+    interpreted as IST, never as the workstation timezone. Missing or malformed
+    timestamps remain unavailable so proposal creation fails closed.
+    """
+    if value is None:
+        return None
+    try:
+        stamp = value if isinstance(value, datetime) else datetime.fromisoformat(
+            str(value).strip().replace("Z", "+00:00")
+        )
+    except (TypeError, ValueError):
+        return None
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=IST)
+    else:
+        stamp = stamp.astimezone(IST)
+    return stamp.isoformat()
 
 
 def _number(value, default=None):
@@ -187,7 +211,7 @@ def scan_fno_universe(store: InstrumentStore, *, horizon="INTRADAY",
                             "recommendation": "BUY CALL" if instrument.option_type == OptionType.CALL else "BUY PUT",
                             "contract_symbol": instrument.provider_symbol or instrument.symbol,
                             "option_contract": instrument,
-                            "quote_timestamp": (quotes.get(symbol) or {}).get("timestamp"),
+                            "quote_timestamp": _quote_timestamp_as_ist((quotes.get(symbol) or {}).get("timestamp")),
                             "option_type": instrument.option_type.value, "expiry": instrument.expiry.isoformat(),
                             "strike": float(instrument.strike), "lot_size": instrument.lot_size,
                             "entry_premium": round(entry, 2), "bid": bid, "ask": ask,
