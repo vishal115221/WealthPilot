@@ -257,49 +257,29 @@ def _notify_pending() -> None:
 
 
 def _execute_approved(proposal_type: str, proposal_id: str) -> dict:
-    """Execute an approved proposal through existing Paper-only execution services."""
+    """Execute an approved proposal through the shared Paper-only gateway."""
     from datetime import datetime
     from zoneinfo import ZoneInfo
     from data.providers.zerodha_provider import ZerodhaMarketDataProvider
+    from trading_modes.execution_gateway import (
+        ExecutionGateway,
+        ExecutionMode,
+        ExecutionRequest,
+    )
+    from trading_modes.paper_proposal_adapter import PaperProposalAdapter
+
+    if proposal_type not in {"cash", "derivative"}:
+        raise RuntimeError("Unsupported proposal type; Paper execution blocked.")
 
     provider = ZerodhaMarketDataProvider()
     now = datetime.now(ZoneInfo("Asia/Kolkata"))
-
-    if proposal_type == "cash":
-        from config.settings import settings
-        from paper_trading.safe_execution import execute_approved_proposal_paper_order
-
-        if settings.operating_mode != "SEMI_AUTOMATED":
-            raise RuntimeError(
-                "Cash proposal execution requires OPERATING_MODE=SEMI_AUTOMATED "
-                "in .env and SEMI_AUTOMATED in WealthPilot runtime settings."
-            )
-        return execute_approved_proposal_paper_order(proposal_id, provider.kite, now=now)
-
-    rows = list_derivative_trade_proposals(state="APPROVED", limit=500)
-    item = next((row for row in rows if row["proposal_id"] == proposal_id), None)
-    if item is None:
-        raise RuntimeError("Approved derivative proposal was not found.")
-    p = item["proposal"]
-    segment = "segment.nfo_futures" if p["instrument_kind"] == "FUTURE" else "segment.nfo_options"
-    symbol = f"NFO:{p['symbol']}"
-    raw = provider.get_quote([symbol], exchange="NFO", segment_id=segment).get(symbol)
-    if not isinstance(raw, dict):
-        raise RuntimeError(f"Fresh Zerodha quote unavailable for {symbol}.")
-    depth = raw.get("depth") or {}
-    buys, sells = depth.get("buy") or [], depth.get("sell") or []
-    if not buys or not sells:
-        raise RuntimeError("Derivative quote has no usable bid/ask depth.")
-    stamp = raw.get("timestamp")
-    if hasattr(stamp, "isoformat"):
-        stamp = stamp.isoformat()
-    if not stamp:
-        raise RuntimeError("Derivative quote timestamp is missing.")
-    return execute_approved_derivative_paper_proposal(
-        proposal_id,
-        quote={"bid": buys[0].get("price"), "ask": sells[0].get("price"), "timestamp": stamp},
-        now=now,
+    request = ExecutionRequest(
+        proposal_id=proposal_id,
+        asset_class="CASH" if proposal_type == "cash" else "DERIVATIVE",
+        context={"provider": provider, "now": now},
     )
+    gateway = ExecutionGateway(paper_adapter=PaperProposalAdapter())
+    return gateway.execute(ExecutionMode.PAPER, request)
 
 
 def _retry_button(proposal_type: str, proposal_id: str) -> dict:
