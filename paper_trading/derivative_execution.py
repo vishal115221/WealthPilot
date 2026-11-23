@@ -13,6 +13,35 @@ from paper_trading.derivative_ledger import (
 )
 from paper_trading.instrument_models import PaperInstrument
 from config.capabilities import require_capabilities
+from config.settings import settings
+from trading_modes.operating_policy import (
+    EntryPath, OperatingModeError, authorize_new_entry,
+)
+from trading_modes.runtime_settings import get_operating_mode
+
+
+# Internal capability token: callers cannot authorize semi/fully automated
+# entries by supplying booleans to the public order function.
+_DERIVATIVE_ENTRY_AUTHORIZATION_TOKEN = object()
+
+
+def _authorize_derivative_entry(*, side, entry_path, authorization_token, runtime_db_path=None):
+    """Enforce the persisted operating mode at the derivative execution boundary."""
+    if str(side).strip().upper() != "BUY":
+        # Risk-reducing SELLs must remain available in every operating mode.
+        return {"authorized": True, "mode": get_operating_mode(default=settings.operating_mode), "entry_path": "RISK_REDUCING_EXIT"}
+    kwargs = {} if runtime_db_path is None else {"db_path": runtime_db_path}
+    mode = get_operating_mode(default=settings.operating_mode, **kwargs)
+    if entry_path is EntryPath.MANUAL:
+        authorize_new_entry(
+            mode=mode, entry_path=EntryPath.MANUAL, explicit_user_action=True,
+        )
+        return {"authorized": True, "mode": mode, "entry_path": "MANUAL"}
+    if authorization_token is not _DERIVATIVE_ENTRY_AUTHORIZATION_TOKEN:
+        raise OperatingModeError(
+            "Automated derivative entries must use the trusted approval or autonomous execution workflow."
+        )
+    return {"authorized": True, "mode": mode, "entry_path": entry_path.value}
 
 
 def _decimal(value, name):
@@ -58,7 +87,8 @@ def execute_derivative_paper_order(
     fee_rate=0.001, futures_margin_per_lot=None,
     max_quote_age_seconds=10, max_spread_fraction=0.02,
     strategy_version=None, stop_price=None, db_path=DEFAULT_DB_PATH,
-    capability_db_path=None,
+    capability_db_path=None, entry_path=EntryPath.MANUAL,
+    authorization_token=None, runtime_db_path=None,
 ):
     """Execute a simulated long-only NFO trade in one SQLite transaction.
 
@@ -67,6 +97,17 @@ def execute_derivative_paper_order(
     """
     if not isinstance(instrument, PaperInstrument) or instrument.kind == "CASH":
         raise ValueError("A validated NFO futures/options instrument is required.")
+    if isinstance(entry_path, str):
+        try:
+            entry_path = EntryPath(entry_path.strip().upper())
+        except ValueError:
+            raise OperatingModeError("Unknown derivative entry path; entry blocked.") from None
+    if not isinstance(entry_path, EntryPath):
+        raise OperatingModeError("Unknown derivative entry path; entry blocked.")
+    _authorize_derivative_entry(
+        side=side, entry_path=entry_path,
+        authorization_token=authorization_token, runtime_db_path=runtime_db_path,
+    )
     capability_kwargs = {} if capability_db_path is None else {"db_path": capability_db_path}
     # Closing/reducing an existing paper position must remain possible even
     # when new F&O entries are not PAPER_READY or the kill switch is active.
