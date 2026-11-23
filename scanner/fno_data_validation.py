@@ -137,57 +137,50 @@ def _sample_sort_key(item):
     )
 
 
-def _select_option_samples(items, today, limit, *, underlying_price=None, underlying_symbol=None):
-    """Select near-ATM CALL/PUT contracts for the sampled future's underlying."""
+def _select_option_samples(
+    items, today, limit, *, underlying_price=None, underlying_symbol=None,
+    max_distance_pct=1.0,
+):
+    """Return near-ATM CALL and PUT from one expiry, or no samples.
+
+    A contract must be within max_distance_pct of the live underlying price.
+    The selector never falls back to distant strikes when the chain is sparse.
+    """
+    if underlying_price is None or underlying_price <= 0 or limit < 2:
+        return []
     eligible = [
         item for item in items
         if item.expiry is not None and item.expiry >= today
         and item.provider_symbol and item.provider_token
         and str(item.provider_token).isdigit() and item.strike is not None
+        and (not underlying_symbol or
+             (item.underlying_symbol or "").upper() == underlying_symbol.upper())
     ]
     if not eligible:
         return []
-    eligible.sort(key=_sample_sort_key)
-    if underlying_symbol:
-        matching = [
-            item for item in eligible
-            if (item.underlying_symbol or "").upper() == underlying_symbol.upper()
-        ]
-        eligible = matching
-        if not eligible:
-            return []
-    else:
-        index_items = [
-            item for item in eligible
-            if (item.underlying_symbol or "").upper() in INDEX_UNDERLYINGS
-        ]
-        eligible = index_items or eligible
-    nearest_expiry = min(item.expiry for item in eligible)
-    pool = [item for item in eligible if item.expiry == nearest_expiry]
-    if underlying_price is None:
-        # No reliable future reference: do not pretend the chain midpoint is ATM.
-        return []
-    pool.sort(key=lambda item: (
-        abs(float(item.strike) - underlying_price),
-        0 if getattr(item.option_type, "value", item.option_type) == "CALL" else 1,
-        float(item.strike),
-        item.symbol,
-    ))
-    selected = []
-    seen_types = set()
-    for item in pool:
-        option_type = getattr(item.option_type, "value", item.option_type)
-        if option_type not in seen_types:
-            selected.append(item)
-            seen_types.add(option_type)
-            if len(selected) >= limit:
-                return selected
-    for item in pool:
-        if item not in selected:
-            selected.append(item)
-        if len(selected) >= limit:
-            break
-    return selected
+    tolerance = underlying_price * (max_distance_pct / 100.0)
+    expiries = sorted({item.expiry for item in eligible})
+    for expiry in expiries:
+        pool = [item for item in eligible if item.expiry == expiry]
+        selected = []
+        for option_type in ("CALL", "PUT"):
+            side = [
+                item for item in pool
+                if getattr(item.option_type, "value", item.option_type) == option_type
+                and abs(float(item.strike) - underlying_price) <= tolerance
+            ]
+            if not side:
+                selected = []
+                break
+            side.sort(key=lambda item: (
+                abs(float(item.strike) - underlying_price),
+                float(item.strike),
+                item.symbol,
+            ))
+            selected.append(side[0])
+        if len(selected) == 2:
+            return selected
+    return []
 
 
 def _quote_ltp(quote):
@@ -323,7 +316,10 @@ def validate_zerodha_fno_data(
     if reference_future and underlying_price is None:
         quote_failures.append("Sampled future returned no valid LTP; near-ATM option sampling was skipped.")
     if not option_samples:
-        quote_failures.append("No option contracts matched the sampled future's underlying and expiry.")
+        quote_failures.append(
+            "NO_NEAR_ATM_CONTRACTS: no same-expiry CALL and PUT were found "
+            "within 1.0% of the sampled futures LTP for the same underlying."
+        )
     endpoint_failed = bool(quote_failures or missing)
     endpoint_details = "; ".join(quote_failures)
     if missing:
