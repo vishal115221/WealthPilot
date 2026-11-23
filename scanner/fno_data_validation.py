@@ -130,8 +130,8 @@ def _sample_sort_key(item):
     )
 
 
-def _select_option_samples(items, today, limit):
-    """Choose a small strike-diverse sample from the nearest index option chain."""
+def _select_option_samples(items, today, limit, *, underlying_price=None, underlying_symbol=None):
+    """Select near-ATM CALL/PUT contracts for the sampled future's underlying."""
     eligible = [
         item for item in items
         if item.expiry is not None and item.expiry >= today
@@ -141,16 +141,27 @@ def _select_option_samples(items, today, limit):
     if not eligible:
         return []
     eligible.sort(key=_sample_sort_key)
-    index_items = [item for item in eligible if (item.underlying_symbol or "").upper() in INDEX_UNDERLYINGS]
-    pool = index_items or eligible
-    nearest_expiry = min(item.expiry for item in pool)
-    pool = [item for item in pool if item.expiry == nearest_expiry]
-    underlying = sorted({(item.underlying_symbol or "").upper() for item in pool})[0]
-    pool = [item for item in pool if (item.underlying_symbol or "").upper() == underlying]
-    strikes = sorted({float(item.strike) for item in pool})
-    center = strikes[len(strikes) // 2]
+    if underlying_symbol:
+        matching = [
+            item for item in eligible
+            if (item.underlying_symbol or "").upper() == underlying_symbol.upper()
+        ]
+        eligible = matching
+        if not eligible:
+            return []
+    else:
+        index_items = [
+            item for item in eligible
+            if (item.underlying_symbol or "").upper() in INDEX_UNDERLYINGS
+        ]
+        eligible = index_items or eligible
+    nearest_expiry = min(item.expiry for item in eligible)
+    pool = [item for item in eligible if item.expiry == nearest_expiry]
+    if underlying_price is None:
+        # No reliable future reference: do not pretend the chain midpoint is ATM.
+        return []
     pool.sort(key=lambda item: (
-        abs(float(item.strike) - center),
+        abs(float(item.strike) - underlying_price),
         0 if getattr(item.option_type, "value", item.option_type) == "CALL" else 1,
         float(item.strike),
         item.symbol,
@@ -171,6 +182,9 @@ def _select_option_samples(items, today, limit):
             break
     return selected
 
+
+def _quote_ltp(quote):
+    return _positive_number(quote.get("last_price")) if isinstance(quote, dict) else None
 
 def validate_zerodha_fno_data(
     kite_client,
@@ -243,28 +257,81 @@ def validate_zerodha_fno_data(
         and str(item.provider_token).isdigit()
     ]
     eligible_futures.sort(key=_sample_sort_key)
-    samples.extend(("FUTURE", item) for item in eligible_futures[:max_samples_per_type])
-    option_samples = _select_option_samples(options, today, max_option_samples)
+    future_samples = eligible_futures[:max_samples_per_type]
+    samples.extend(("FUTURE", item) for item in future_samples)
+
+    # Quote the first sampled index future first; its LTP anchors option strikes.
+    future_quotes = {}
+    future_quote_error = None
+    reference_future = future_samples[0] if future_samples else None
+    if reference_future is not None:
+        future_key = f"NFO:{reference_future.provider_symbol}"
+        try:
+            response = kite_client.quote([future_key]) or {}
+            if not isinstance(response, dict):
+                raise TypeError("Kite quote() did not return a mapping.")
+            future_quotes = response
+        except Exception as exc:
+            future_quote_error = str(exc)
+
+    reference_quote = future_quotes.get(
+        f"NFO:{reference_future.provider_symbol}"
+    ) if reference_future is not None else None
+    underlying_price = _quote_ltp(reference_quote)
+    underlying_symbol = (
+        (reference_future.underlying_symbol or "").upper()
+        if reference_future is not None else None
+    )
+    option_samples = _select_option_samples(
+        options, today, max_option_samples,
+        underlying_price=underlying_price,
+        underlying_symbol=underlying_symbol,
+    )
     samples.extend(("OPTION", item) for item in option_samples)
 
-    quote_results = {}
-    if samples:
-        symbols = [f"NFO:{item.provider_symbol}" for _, item in samples]
+    quote_results = dict(future_quotes)
+    option_quote_error = None
+    if option_samples:
+        option_keys = [f"NFO:{item.provider_symbol}" for item in option_samples]
         try:
-            quote_results = kite_client.quote(symbols) or {}
-            if not isinstance(quote_results, dict):
+            response = kite_client.quote(option_keys) or {}
+            if not isinstance(response, dict):
                 raise TypeError("Kite quote() did not return a mapping.")
-            missing = [symbol for symbol in symbols if symbol not in quote_results]
-            checks.append(_check(
-                "quote_endpoint", "PASS" if not missing else "FAIL",
-                f"Kite returned {len(symbols) - len(missing)} of {len(symbols)} requested contract quote(s)."
-                if not missing else f"Kite response omitted {len(missing)} requested contract quote(s): {', '.join(missing)}",
-                requested=len(symbols), returned=len(symbols) - len(missing),
-            ))
+            quote_results.update(response)
         except Exception as exc:
-            checks.append(_check("quote_endpoint", "FAIL", f"Kite quote request failed: {exc}"))
-    else:
-        checks.append(_check("quote_endpoint", "FAIL", "No eligible unexpired contracts available to quote."))
+            option_quote_error = str(exc)
+
+    requested_symbols = (
+        ([f"NFO:{item.provider_symbol}" for item in future_samples])
+        + ([f"NFO:{item.provider_symbol}" for item in option_samples])
+    )
+    missing = [symbol for symbol in requested_symbols if symbol not in quote_results]
+    quote_failures = []
+    if future_quote_error:
+        quote_failures.append(f"Future quote request failed: {future_quote_error}")
+    if option_quote_error:
+        quote_failures.append(f"Option quote request failed: {option_quote_error}")
+    if not reference_future:
+        quote_failures.append("No eligible unexpired futures contract available.")
+    if reference_future and underlying_price is None:
+        quote_failures.append("Sampled future returned no valid LTP; near-ATM option sampling was skipped.")
+    if not option_samples:
+        quote_failures.append("No option contracts matched the sampled future's underlying and expiry.")
+    endpoint_failed = bool(quote_failures or missing)
+    endpoint_details = "; ".join(quote_failures)
+    if missing:
+        endpoint_details += ("; " if endpoint_details else "") + (
+            f"Kite response omitted {len(missing)} requested quote(s): {', '.join(missing)}"
+        )
+    returned_count = len(requested_symbols) - len(missing)
+    checks.append(_check(
+        "quote_endpoint", "FAIL" if endpoint_failed else "PASS",
+        endpoint_details or f"Kite returned {returned_count} of {len(requested_symbols)} requested contract quote(s).",
+        requested=len(requested_symbols), returned=returned_count,
+        underlying_symbol=underlying_symbol,
+        underlying_price=underlying_price,
+        option_sampling="NEAR_ATM" if option_samples else "SKIPPED",
+    ))
 
     market_open = _is_regular_nse_session(local_now)
     for kind, item in samples:
