@@ -56,6 +56,7 @@ def initialize_derivative_ledger(allocation, db_path=DEFAULT_DB_PATH):
                 mark_price_paise INTEGER,
                 mark_updated_at TEXT,
                 stop_price_paise INTEGER,
+                target_price_paise INTEGER,
                 margin_reserved_paise INTEGER NOT NULL DEFAULT 0 CHECK (margin_reserved_paise >= 0),
                 strategy_version TEXT,
                 execution_managed INTEGER NOT NULL DEFAULT 0 CHECK (execution_managed IN (0, 1)),
@@ -67,6 +68,8 @@ def initialize_derivative_ledger(allocation, db_path=DEFAULT_DB_PATH):
             connection.execute("ALTER TABLE paper_derivative_positions ADD COLUMN holding_style TEXT NOT NULL DEFAULT 'SWING'")
         if "mark_updated_at" not in position_columns:
             connection.execute("ALTER TABLE paper_derivative_positions ADD COLUMN mark_updated_at TEXT")
+        if "target_price_paise" not in position_columns:
+            connection.execute("ALTER TABLE paper_derivative_positions ADD COLUMN target_price_paise INTEGER")
         if "execution_managed" not in position_columns:
             connection.execute("ALTER TABLE paper_derivative_positions ADD COLUMN execution_managed INTEGER NOT NULL DEFAULT 0")
         connection.execute("""
