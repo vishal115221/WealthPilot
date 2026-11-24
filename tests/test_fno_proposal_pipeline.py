@@ -15,10 +15,11 @@ from scanner.fno_proposal_pipeline import create_option_proposals_from_scan
 from trading_modes.derivative_trade_approval import list_derivative_trade_proposals
 
 
-def _instrument(today):
+def _instrument(today, *, underlying="ABC", symbol=None):
+    symbol = symbol or f"{underlying}26DEC100CE"
     return Instrument(
-        instrument_id="TEST:ABC_OPTION",
-        symbol="ABC26DEC100CE",
+        instrument_id=f"TEST:{underlying}_OPTION",
+        symbol=symbol,
         market=Market.INDIA,
         exchange="NFO",
         segment="STOCK_OPTIONS",
@@ -31,8 +32,8 @@ def _instrument(today):
         expiry=today + timedelta(days=30),
         strike=Decimal("100"),
         option_type=OptionType.CALL,
-        underlying_symbol="ABC",
-        provider_symbol="ABC26DEC100CE",
+        underlying_symbol=underlying,
+        provider_symbol=symbol,
         provider_token="123",
     )
 
@@ -102,6 +103,87 @@ def test_option_scan_creates_deduplicated_pending_approval(tmp_path):
     assert proposal["stop_price"] == "8"
     assert proposal["target_price"] == "14"
     assert proposal["research_only"] is True
+
+
+def test_active_proposals_reserve_position_capacity_within_same_scan(tmp_path):
+    from paper_trading.derivative_ledger import configure_derivative_risk_limits
+
+    now, today, ledger, approvals, capabilities, daily_risk, scan = _setup(tmp_path)
+    configure_derivative_risk_limits(max_open_positions=1, db_path=ledger)
+    second_contract = _instrument(today, underlying="XYZ")
+    second = dict(scan["results"][0])
+    second.update({
+        "underlying": "XYZ",
+        "contract_symbol": second_contract.provider_symbol,
+        "option_contract": second_contract,
+    })
+    scan["results"].append(second)
+
+    result = create_option_proposals_from_scan(
+        scan, now=now, daily_risk=daily_risk,
+        approval_db_path=approvals, derivative_db_path=ledger,
+        capability_db_path=capabilities,
+    )
+
+    assert result["created_count"] == 1
+    assert result["created"][0]["state"] == "PENDING"
+    assert len(result["skipped"]) == 1
+    assert "including active proposals" in result["skipped"][0]["reason"]
+    assert len(list_derivative_trade_proposals(db_path=approvals)) == 1
+
+
+def test_active_proposals_reserve_estimated_premium_cash_within_same_scan(tmp_path):
+    now, today, ledger, approvals, capabilities, daily_risk, scan = _setup(tmp_path)
+    first = scan["results"][0]
+    first.update({
+        "entry_premium": 100,
+        "bid": 99.5,
+        "ask": 100.5,
+        "premium_stop_loss": 99.9,
+        "premium_target": 110,
+    })
+    second_contract = _instrument(today, underlying="XYZ")
+    second = dict(first)
+    second.update({
+        "underlying": "XYZ",
+        "contract_symbol": second_contract.provider_symbol,
+        "option_contract": second_contract,
+        "entry_premium": 10,
+        "bid": 9.95,
+        "ask": 10.05,
+        "premium_stop_loss": 8,
+        "premium_target": 14,
+    })
+    scan["results"] = [first, second]
+
+    result = create_option_proposals_from_scan(
+        scan, now=now, daily_risk=daily_risk,
+        approval_db_path=approvals, derivative_db_path=ledger,
+        capability_db_path=capabilities,
+    )
+
+    assert result["created_count"] == 2
+    proposals = list_derivative_trade_proposals(db_path=approvals)
+    by_symbol = {item["proposal"]["symbol"]: item["proposal"] for item in proposals}
+    assert by_symbol[first["contract_symbol"]]["lots"] == 199
+    assert by_symbol[second["contract_symbol"]]["lots"] == 10
+    assert by_symbol[first["contract_symbol"]]["estimated_entry_price"] == "100"
+    assert by_symbol[second["contract_symbol"]]["estimated_entry_price"] == "10"
+
+
+def test_existing_active_proposal_is_reused_without_second_reservation(tmp_path):
+    now, _, ledger, approvals, capabilities, daily_risk, scan = _setup(tmp_path)
+    kwargs = {
+        "now": now, "daily_risk": daily_risk,
+        "approval_db_path": approvals, "derivative_db_path": ledger,
+        "capability_db_path": capabilities,
+    }
+    first = create_option_proposals_from_scan(scan, **kwargs)
+    second = create_option_proposals_from_scan(scan, **kwargs)
+
+    assert first["created"][0]["proposal_id"] == second["created"][0]["proposal_id"]
+    assert second["created"][0]["reused"] is True
+    assert len(list_derivative_trade_proposals(db_path=approvals)) == 1
 
 
 def test_option_proposal_fails_closed_for_stale_quote(tmp_path):
