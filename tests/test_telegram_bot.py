@@ -178,3 +178,37 @@ def test_telegram_decision_retry_does_not_accept_opposite_persisted_decision(
 
     with pytest.raises(RuntimeError, match="already decided"):
         bot._record_telegram_decision("cash", "p" * 64, "APPROVE")
+
+
+
+def test_notification_delivery_claim_blocks_concurrent_duplicate_and_marks_done(
+    isolated_state_db, monkeypatch
+):
+    now = [1_000_000]
+    monkeypatch.setattr(bot.time, "time", lambda: now[0])
+
+    assert bot._claim_notification("cash:123") is True
+    assert bot._claim_notification("cash:123") is False
+
+    bot._mark_notification_delivered("cash:123")
+    now[0] += 10_000
+    assert bot._claim_notification("cash:123") is False
+
+
+def test_notification_delivery_claim_can_be_recovered_after_lease_expiry(
+    isolated_state_db, monkeypatch
+):
+    now = [1_000_000]
+    monkeypatch.setattr(bot.time, "time", lambda: now[0])
+
+    assert bot._claim_notification("derivative:proposal-1", lease_seconds=60) is True
+    now[0] += 59
+    assert bot._claim_notification("derivative:proposal-1", lease_seconds=60) is False
+    now[0] += 1
+    assert bot._claim_notification("derivative:proposal-1", lease_seconds=60) is True
+
+
+def test_notification_delivery_claims_are_independent(isolated_state_db):
+    assert bot._claim_notification("cash:1") is True
+    assert bot._claim_notification("cash:2") is True
+    assert bot._claim_notification("derivative:1") is True
