@@ -137,3 +137,46 @@ def test_reconciliation_never_updates_approval_or_ledger_rows(tmp_path):
             "SELECT state, execution_status, execution_order_id FROM trade_proposals"
         ).fetchone()
     assert row == ("APPROVED", "EXECUTING", None)
+
+
+def test_reconciliation_reports_ledger_markers_without_visible_approval(tmp_path):
+    cash = tmp_path / "cash.db"
+    ledger = tmp_path / "ledger.db"
+    make_db(cash, [
+        """CREATE TABLE trade_proposals (
+            proposal_id TEXT PRIMARY KEY, state TEXT, execution_status TEXT,
+            execution_order_id INTEGER, created_at TEXT
+        )"""
+    ], [
+        ("INSERT INTO trade_proposals VALUES(?,?,?,?,?)",
+         ("a" * 64, "APPROVED", "EXECUTED", 31, "2026-11-24")),
+    ])
+    make_db(ledger, [
+        """CREATE TABLE paper_proposal_executions (
+            proposal_id TEXT PRIMARY KEY, order_id INTEGER
+        )""",
+        """CREATE TABLE paper_derivative_proposal_executions (
+            proposal_id TEXT PRIMARY KEY, order_id INTEGER
+        )""",
+    ], [
+        ("INSERT INTO paper_proposal_executions VALUES(?,?)", ("a" * 64, 31)),
+        ("INSERT INTO paper_proposal_executions VALUES(?,?)", ("b" * 64, 32)),
+        ("INSERT INTO paper_derivative_proposal_executions VALUES(?,?)", ("c" * 64, 33)),
+    ])
+
+    result = reconcile_paper_executions(
+        cash_approval_db_path=cash,
+        derivative_approval_db_path=tmp_path / "missing-derivative.db",
+        paper_ledger_db_path=ledger,
+    )
+
+    orphan_rows = {
+        row["proposal_id"]: row for row in result["records"]
+        if row["reconciliation_status"] == "LEDGER_MARKER_WITHOUT_VISIBLE_APPROVAL"
+    }
+    assert set(orphan_rows) == {"b" * 64, "c" * 64}
+    assert orphan_rows["b" * 64]["approval_store_available"] is True
+    assert orphan_rows["c" * 64]["approval_store_available"] is False
+    assert orphan_rows["b" * 64]["ledger_order_id"] == 32
+    assert orphan_rows["c" * 64]["ledger_order_id"] == 33
+    assert result["total_proposals"] == 3
