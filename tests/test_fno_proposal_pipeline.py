@@ -171,6 +171,50 @@ def test_active_proposals_reserve_estimated_premium_cash_within_same_scan(tmp_pa
     assert by_symbol[second["contract_symbol"]]["estimated_entry_price"] == "10"
 
 
+def test_active_proposal_cash_reservation_persists_across_scans(tmp_path):
+    now, today, ledger, approvals, capabilities, daily_risk, scan = _setup(tmp_path)
+    first = scan["results"][0]
+    first.update({
+        "entry_premium": 100,
+        "bid": 99.5,
+        "ask": 100.5,
+        "premium_stop_loss": 99.9,
+        "premium_target": 110,
+    })
+    first_result = create_option_proposals_from_scan(
+        scan, now=now, daily_risk=daily_risk,
+        approval_db_path=approvals, derivative_db_path=ledger,
+        capability_db_path=capabilities,
+    )
+    assert first_result["created_count"] == 1
+
+    second_contract = _instrument(today, underlying="XYZ")
+    second = dict(first)
+    second.update({
+        "underlying": "XYZ",
+        "contract_symbol": second_contract.provider_symbol,
+        "option_contract": second_contract,
+        "entry_premium": 10,
+        "bid": 9.95,
+        "ask": 10.05,
+        "premium_stop_loss": 8,
+        "premium_target": 14,
+    })
+    scan["results"] = [second]
+    second_result = create_option_proposals_from_scan(
+        scan, now=now, daily_risk=daily_risk,
+        approval_db_path=approvals, derivative_db_path=ledger,
+        capability_db_path=capabilities,
+    )
+
+    assert second_result["created_count"] == 1
+    saved = {
+        item["proposal"]["symbol"]: item["proposal"]
+        for item in list_derivative_trade_proposals(db_path=approvals)
+    }
+    assert saved[second_contract.provider_symbol]["lots"] == 10
+
+
 def test_existing_active_proposal_is_reused_without_second_reservation(tmp_path):
     now, _, ledger, approvals, capabilities, daily_risk, scan = _setup(tmp_path)
     kwargs = {
