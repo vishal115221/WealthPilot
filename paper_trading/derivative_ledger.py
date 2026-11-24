@@ -1,8 +1,8 @@
 """Contract-aware derivative paper ledger.
 
 This is a storage/accounting foundation only. It intentionally does not expose
-order execution or broker APIs. Derivative capital is explicitly allocated to
-a separate sub-account so cash-equity buying power cannot be double-counted.
+order execution or broker APIs. Cash equity and derivatives use one shared Paper account and one portfolio-wide
+entry kill switch.
 """
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
@@ -353,14 +353,16 @@ def update_derivative_daily_loss(
                 updated_at=CURRENT_TIMESTAMP
         """, (day.isoformat(), pnl_paise, limit_paise, int(breached)))
         if breached:
+            # Daily loss is a portfolio-wide control: cash and F&O entries
+            # share paper_safety_controls, so halt both segments atomically.
             connection.execute("""
-                UPDATE paper_derivative_safety_controls
+                UPDATE paper_safety_controls
                 SET entries_halted=1,
                     reason=?,
                     updated_at=CURRENT_TIMESTAMP
                 WHERE id=1
             """, (
-                f"Daily loss limit breached on {day.isoformat()}: "
+                f"Combined daily loss limit breached on {day.isoformat()}: "
                 f"{pnl_paise / 100:.2f} <= -{limit_paise / 100:.2f}",
             ))
     return {
