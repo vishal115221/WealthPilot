@@ -98,6 +98,7 @@ def execute_derivative_paper_order(
     strategy_version=None, stop_price=None, db_path=DEFAULT_DB_PATH,
     capability_db_path=None, entry_path=EntryPath.MANUAL,
     authorization_token=None, runtime_db_path=None, proposal_id=None,
+    target_price=None,
 ):
     """Execute a simulated long-only NFO trade in one SQLite transaction.
 
@@ -180,7 +181,12 @@ def execute_derivative_paper_order(
         margin_per_lot_paise = _money_paise(futures_margin_per_lot, "futures_margin_per_lot")
 
     stop = instrument.validate_price(stop_price) if stop_price is not None else None
+    target = instrument.validate_price(target_price) if target_price is not None else None
     if side == "BUY":
+        if target is not None and instrument.kind != "OPTION":
+            raise ValueError("Target prices are currently supported for long options only.")
+        if target is not None and target <= fill:
+            raise ValueError("Long-option target must be above the simulated entry fill.")
         if stop is None:
             raise ValueError("A protective stop price is mandatory for derivative paper entries.")
         if stop >= fill:
@@ -278,9 +284,9 @@ def execute_derivative_paper_order(
                 INSERT INTO paper_derivative_positions (
                     contract_key, symbol, exchange, instrument_kind, strategy, holding_style,
                     underlying, expiry, strike, option_right, lot_size, lots,
-                    quantity, average_price_paise, stop_price_paise,
+                    quantity, average_price_paise, stop_price_paise, target_price_paise,
                     margin_reserved_paise, strategy_version, execution_managed
-                ) VALUES (?, ?, 'NFO', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+                ) VALUES (?, ?, 'NFO', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
                 ON CONFLICT(contract_key) DO UPDATE SET
                     lots=excluded.lots, quantity=excluded.quantity,
                     average_price_paise=excluded.average_price_paise,
@@ -288,6 +294,7 @@ def execute_derivative_paper_order(
                     strategy_version=excluded.strategy_version,
                     holding_style=excluded.holding_style,
                     stop_price_paise=excluded.stop_price_paise,
+                    target_price_paise=excluded.target_price_paise,
                     execution_managed=1,
                     updated_at=CURRENT_TIMESTAMP
             """, (
@@ -296,7 +303,7 @@ def execute_derivative_paper_order(
                 instrument.expiry.isoformat(),
                 str(instrument.strike) if instrument.strike is not None else None,
                 instrument.option_right, instrument.lot_size, new_lots, new_qty,
-                new_avg, _paise(stop), new_margin, strategy_version,
+                new_avg, _paise(stop), _paise(target) if target is not None else None, new_margin, strategy_version,
             ))
         else:
             if position is None:
