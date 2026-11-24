@@ -220,6 +220,29 @@ def run_monitoring_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None, atr_
         current = current.replace(tzinfo=IST)
     current = current.astimezone(IST)
 
+    # Run derivative marks, stop/target checks and daily-risk updates as part
+    # of the same opt-in monitor service. Only activate when its sub-ledger
+    # exists; never initialize an account implicitly.
+    derivative_risk_result = {"status": "IDLE", "marked": 0, "closed": [],
+                              "failed": [], "broker_orders_placed": 0}
+    with _connect(db_path) as connection:
+        derivative_account_exists = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='paper_derivative_account'"
+        ).fetchone()
+    if derivative_account_exists and _market_session_open(current):
+        try:
+            from paper_trading.derivative_risk_worker import run_derivative_risk_cycle
+            derivative_risk_result = run_derivative_risk_cycle(
+                db_path=db_path, now=current, client=client,
+                max_quote_age_seconds=DERIVATIVE_MAX_QUOTE_AGE_SECONDS,
+            )
+        except Exception as exc:
+            derivative_risk_result = {
+                "status": "ERROR", "marked": 0, "closed": [],
+                "failed": [{"reason": f"{type(exc).__name__}: {str(exc)[:250]}"}],
+                "entries_must_remain_blocked": True, "broker_orders_placed": 0,
+            }
+
     try:
         derivative_result = _run_derivative_squareoff_cycle(
             db_path=db_path,
@@ -263,7 +286,7 @@ def run_monitoring_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None, atr_
     if not _market_session_open(current):
         _audit("WORKER_HEARTBEAT", "MARKET_SESSION_CLOSED", db_path,
                {"open_positions": len(positions)})
-        return {"status": "OUTSIDE_MARKET_HOURS", "positions": len(positions), "derivative_squareoff": derivative_result, "paper_only": True, "broker_orders_placed": 0}
+        return {"status": "OUTSIDE_MARKET_HOURS", "positions": len(positions), "derivative_squareoff": derivative_result, "derivative_risk": derivative_risk_result, "paper_only": True, "broker_orders_placed": 0}
 
     if client is None:
         from brokers.zerodha.client import get_authenticated_client
