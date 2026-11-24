@@ -279,6 +279,7 @@ def run_monitoring_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None, atr_
             "status": status,
             "positions": 0,
             "derivative_squareoff": derivative_result,
+            "derivative_risk": derivative_risk_result,
             "paper_only": True,
             "broker_orders_placed": 0,
         }
@@ -343,6 +344,7 @@ def run_monitoring_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None, atr_
         "paper_only": True,
         "broker_orders_placed": 0,
         "derivative_squareoff": derivative_result,
+        "derivative_risk": derivative_risk_result,
     }
 
 
