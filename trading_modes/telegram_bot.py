@@ -154,8 +154,12 @@ def _store_callback(proposal_type: str, proposal_id: str, decision: str) -> str:
     return token
 
 
-def _claim_callback(data: str) -> dict:
-    """Validate and atomically consume a one-time Telegram callback token."""
+def _claim_callback(data: str, *, consume: bool = True) -> dict:
+    """Validate a callback and optionally consume its one-time token.
+
+    Decision callbacks defer consumption until the approval database confirms
+    the decision. Execution-retry callbacks remain consumed before execution.
+    """
     if len(data) < 4 or data[1] != ":" or data[0] not in {"a", "r", "e"}:
         raise BotError("Invalid approval button.")
 
@@ -179,7 +183,7 @@ def _claim_callback(data: str) -> dict:
                 (int(time.time()), token),
             )
             expired = True
-        else:
+        elif consume:
             claimed = conn.execute(
                 "UPDATE telegram_callbacks SET consumed_at=? "
                 "WHERE token=? AND consumed_at IS NULL",
@@ -192,6 +196,52 @@ def _claim_callback(data: str) -> dict:
     if expired:
         raise BotError("This proposal button has expired.")
     return dict(row)
+
+
+def _consume_callback(token: str) -> None:
+    """Consume a validated decision callback after its decision is durable."""
+    with _connect() as conn:
+        claimed = conn.execute(
+            "UPDATE telegram_callbacks SET consumed_at=? "
+            "WHERE token=? AND consumed_at IS NULL",
+            (int(time.time()), token),
+        )
+        if claimed.rowcount != 1:
+            raise BotError("This proposal decision was already processed.")
+
+
+def _record_telegram_decision(proposal_type: str, proposal_id: str, decision: str) -> dict:
+    """Persist a decision, treating an identical prior decision as success."""
+    actor = f"telegram:{ALLOWED_CHAT_ID}"
+    reason = "Decision submitted through authorized Telegram bot."
+    expected_state = "APPROVED" if decision == "APPROVE" else "REJECTED"
+    decide = (
+        decide_trade_proposal if proposal_type == "cash"
+        else decide_derivative_trade_proposal if proposal_type == "derivative"
+        else None
+    )
+    if decide is None:
+        raise BotError("Unsupported proposal type.")
+
+    try:
+        return decide(
+            proposal_id, decision, decided_by=actor, reason=reason,
+        )
+    except RuntimeError:
+        # A callback may be replayed after the database committed but before
+        # Telegram received the acknowledgement. Only the same stored decision
+        # is idempotently accepted; an opposite decision remains rejected.
+        if proposal_type == "cash":
+            rows = list_trade_proposals(state=None, limit=500)
+        else:
+            rows = list_derivative_trade_proposals(state=None, limit=500)
+        existing = next(
+            (item for item in rows if item["proposal_id"] == proposal_id), None
+        )
+        if existing and existing["state"] == expected_state:
+            return {"proposal_id": proposal_id, "state": expected_state,
+                    "execution_performed": False, "idempotent": True}
+        raise
 
 
 def _send_proposal(proposal_type: str, item: dict) -> None:
@@ -307,24 +357,18 @@ def _handle_callback(update: dict) -> None:
             _api("answerCallbackQuery", callback_query_id=callback_id,
                  text="Unauthorized Telegram account.", show_alert=True)
             return
-        row = _claim_callback(data)
+        action_hint = data[:1] if isinstance(data, str) else ""
+        row = _claim_callback(data, consume=action_hint == "e")
         action = row["decision"]
         msg = callback.get("message") or {}
         chat_id = (msg.get("chat") or {}).get("id")
         message_id = msg.get("message_id")
 
         if action in {"APPROVE", "REJECT"}:
-            actor = f"telegram:{ALLOWED_CHAT_ID}"
-            if row["proposal_type"] == "cash":
-                result = decide_trade_proposal(
-                    row["proposal_id"], action, decided_by=actor,
-                    reason="Decision submitted through authorized Telegram bot.",
-                )
-            else:
-                result = decide_derivative_trade_proposal(
-                    row["proposal_id"], action, decided_by=actor,
-                    reason="Decision submitted through authorized Telegram bot.",
-                )
+            result = _record_telegram_decision(
+                row["proposal_type"], row["proposal_id"], action
+            )
+            _consume_callback(row["token"])
             state = result["state"]
             if state == "REJECTED":
                 _api("answerCallbackQuery", callback_query_id=callback_id,
