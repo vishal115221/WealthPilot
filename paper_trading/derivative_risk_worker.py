@@ -205,6 +205,10 @@ def run_derivative_risk_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None,
         except Exception as exc:
             failed.append({"contract_key": row["contract_key"],
                            "reason": f"{type(exc).__name__}: {str(exc)[:220]}"})
+    if failed:
+        _halt_entries_for_risk_failure(
+            db_path, "One or more derivative monitoring/exit actions failed; manual risk review required."
+        )
     try:
         risk = update_derivative_daily_pnl_from_marks(
             trading_day=day, now=current, loss_limit=daily_loss_limit,
@@ -217,7 +221,7 @@ def run_derivative_risk_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None,
         raise
     return {"status": "COMPLETED", "marked": len(marked), "closed": closed,
             "failed": failed, "baseline": baseline_result, "daily_risk": risk,
-            "entries_must_remain_blocked": bool(risk.get("breached")),
+            "entries_must_remain_blocked": bool(risk.get("breached")) or bool(failed),
             "paper_only": True, "broker_orders_placed": 0}
 
 
