@@ -272,6 +272,45 @@ def initialize_ledger(
         """, (capital_paise, capital_paise))
 
 
+
+def update_paper_position_market_marks(quotes, db_path=DEFAULT_DB_PATH):
+    """Persist validated cash-position quote marks without changing trade balances."""
+    if not isinstance(quotes, dict):
+        raise ValueError("quotes must be a mapping.")
+    from datetime import datetime
+    updates = []
+    for key, quote in quotes.items():
+        if not isinstance(quote, dict):
+            raise ValueError("Each quote must be a mapping.")
+        instrument = str(key).strip().upper()
+        if ":" not in instrument:
+            raise ValueError("Quote keys must use EXCHANGE:SYMBOL format.")
+        exchange, symbol = instrument.split(":", 1)
+        price = _to_paise(quote.get("last_price"))
+        stamp = quote.get("quote_timestamp")
+        if price <= 0 or not stamp:
+            raise ValueError(f"Invalid mark for {instrument}.")
+        try:
+            parsed = datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+        except ValueError:
+            raise ValueError(f"Invalid quote timestamp for {instrument}.") from None
+        if parsed.tzinfo is None:
+            raise ValueError(f"Quote timestamp for {instrument} must include a timezone.")
+        updates.append((price, parsed.isoformat(), symbol, exchange))
+    with _connect(db_path) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        for price, stamp, symbol, exchange in updates:
+            cursor = connection.execute("""
+                UPDATE paper_positions
+                SET mark_price_paise=?, mark_updated_at=?
+                WHERE symbol=? AND exchange=?
+            """, (price, stamp, symbol, exchange))
+            if cursor.rowcount != 1:
+                raise ValueError(f"No open cash position exists for {exchange}:{symbol}.")
+    return {"marked": len(updates), "instruments": [f"{e}:{s}" for _, _, s, e in updates]}
+
+
+
 def get_account(db_path=DEFAULT_DB_PATH):
     """Return the paper account balance in rupees.
 
