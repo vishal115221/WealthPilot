@@ -96,14 +96,13 @@ def run_derivative_risk_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None,
     current = current.astimezone(IST)
     day = current.date().isoformat()
     positions = _positions(db_path)
-    if not positions:
-        return {"status": "IDLE", "marked": 0, "closed": [], "failed": [],
-                "daily_risk": None, "paper_only": True, "broker_orders_placed": 0}
-
-    if client is None:
-        from brokers.zerodha.client import get_authenticated_client
-        client = get_authenticated_client()
-    quotes = _quotes(client, positions)
+    if positions:
+        if client is None:
+            from brokers.zerodha.client import get_authenticated_client
+            client = get_authenticated_client()
+        quotes = _quotes(client, positions)
+    else:
+        quotes = {}
 
     from paper_trading.derivative_performance import (
         capture_derivative_daily_baseline, mark_derivative_position,
