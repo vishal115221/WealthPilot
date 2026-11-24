@@ -174,6 +174,16 @@ def initialize_ledger(
                 ALTER TABLE paper_positions
                 ADD COLUMN strategy TEXT NOT NULL DEFAULT 'UNATTRIBUTED'
             """)
+        if "mark_price_paise" not in position_columns:
+            connection.execute("""
+                ALTER TABLE paper_positions
+                ADD COLUMN mark_price_paise INTEGER
+            """)
+        if "mark_updated_at" not in position_columns:
+            connection.execute("""
+                ALTER TABLE paper_positions
+                ADD COLUMN mark_updated_at TEXT
+            """)
 
         # A unique proposal key links an approved proposal to exactly one
         # simulated paper order. This table is additive and does not alter history.
