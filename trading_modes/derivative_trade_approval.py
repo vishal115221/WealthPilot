@@ -45,6 +45,7 @@ class DerivativeTradeProposal:
     futures_margin_per_lot: str | None = None
     strategy_version: str = "derivative-v1"
     research_only: bool = True
+    target_price: str | None = None
 
     def to_record(self):
         item = self.instrument
@@ -52,6 +53,14 @@ class DerivativeTradeProposal:
             raise ValueError("A validated NFO futures/options instrument is required.")
         item.validate_lot_quantity(self.lots)
         stop = item.validate_price(self.stop_price)
+        target = item.validate_price(self.target_price) if self.target_price is not None else None
+        if item.kind == "OPTION":
+            if target is None:
+                raise ValueError("Long-option proposals require a target price.")
+            if target <= stop:
+                raise ValueError("Long-option target must be above the protective stop.")
+        elif target is not None:
+            raise ValueError("Target price is currently supported for option proposals only.")
         if not isinstance(self.data_source, str) or "zerodha" not in self.data_source.lower():
             raise ValueError("Proposal data_source must identify Zerodha.")
         if not isinstance(self.data_as_of, str) or not self.data_as_of.strip():
@@ -81,7 +90,8 @@ class DerivativeTradeProposal:
             "underlying": str(item.underlying).upper(), "expiry": item.expiry.isoformat(),
             "strike": str(item.strike) if item.strike is not None else None,
             "option_right": item.option_right, "lots": self.lots,
-            "stop_price": str(stop), "futures_margin_per_lot": str(margin) if margin is not None else None,
+            "stop_price": str(stop), "target_price": str(target) if target is not None else None,
+            "futures_margin_per_lot": str(margin) if margin is not None else None,
             "data_source": self.data_source.strip(), "data_as_of": stamp.isoformat(),
             "rationale": list(self.rationale), "risk_flags": list(self.risk_flags),
             "strategy_version": self.strategy_version, "research_only": True,
@@ -274,6 +284,7 @@ def execute_approved_derivative_paper_proposal(
         result = execute_derivative_paper_order(
             instrument, side="BUY", lots=payload["lots"], quote=quote, now=now,
             fee_rate=fee_rate, stop_price=payload["stop_price"],
+            target_price=payload.get("target_price"),
             max_quote_age_seconds=max_quote_age_seconds,
             max_spread_fraction=max_spread_fraction,
             futures_margin_per_lot=payload["futures_margin_per_lot"],
