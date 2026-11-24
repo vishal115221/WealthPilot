@@ -112,6 +112,16 @@ def test_risk_sized_candidates_create_pending_approval_proposals(tmp_path):
     paper_db = tmp_path / "paper.db"
     approval_db = tmp_path / "approvals.db"
     initialize_ledger(50_000, db_path=paper_db)
+    preview_context = {
+        "daily_pnl": {
+            "trading_day": "2026-11-20",
+            "baseline_at": "2026-11-20T03:45:00+00:00",
+            "realized_pnl": 0.0,
+            "daily_mark_to_market_pnl": 0.0,
+            "updated_at": "2026-11-20T04:59:00+00:00",
+        },
+        "now": __import__("datetime").datetime.fromisoformat("2026-11-20T10:00:00+05:30"),
+    }
     signal = type("Signal", (), {
         "direction": "LONG",
         "research_only": True,
@@ -132,14 +142,15 @@ def test_risk_sized_candidates_create_pending_approval_proposals(tmp_path):
         "candidates": [{"signal": signal, "strategy_id": "swing.trend_following"}],
     }
     result = create_proposals_from_scan(
-        scan, approval_db_path=approval_db, paper_db_path=paper_db
+        scan, preview_context=preview_context,
+        approval_db_path=approval_db, paper_db_path=paper_db
     )
     assert result["created_count"] == 1
     assert result["execution_performed"] is False
     assert result["created"][0]["state"] == "PENDING"
     stored = list_trade_proposals(db_path=approval_db)
     assert stored[0]["proposal"]["quantity"] == 50
-    assert stored[0]["proposal"]["max_loss_inr"] == 250
+    assert stored[0]["proposal"]["max_loss_inr"] == 300
     assert len(list_pending_notifications(db_path=approval_db)) == 1
 
 
@@ -155,6 +166,9 @@ def test_proposal_builder_rejects_non_zerodha_scan(tmp_path):
             "horizon": "SWING",
             "data_source": "Yahoo Finance",
             "candidates": [],
+        }, preview_context={
+            "daily_pnl": {},
+            "now": __import__("datetime").datetime.fromisoformat("2026-11-20T10:00:00+05:30"),
         }, paper_db_path=paper_db)
 
 
@@ -176,6 +190,7 @@ def test_proposal_builder_skips_candidates_that_cannot_fit_one_share(tmp_path):
         "research_only": True, "horizon": "SWING",
         "data_source": "Zerodha Kite historical candles",
         "candidates": [{"signal": signal, "strategy_id": "swing.trend_following"}],
-    }, approval_db_path=approval_db, paper_db_path=paper_db)
+    }, preview_context=preview_context,
+       approval_db_path=approval_db, paper_db_path=paper_db)
     assert result["created_count"] == 0
     assert result["skipped"][0]["symbol"] == "EXPENSIVE"
