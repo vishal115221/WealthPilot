@@ -120,7 +120,7 @@ def test_risk_sized_candidates_create_pending_approval_proposals(tmp_path):
             "daily_mark_to_market_pnl": 0.0,
             "updated_at": "2026-11-20T04:59:00+00:00",
         },
-        "now": __import__("datetime").datetime.fromisoformat("2026-11-20T10:00:00+05:30"),
+        "now": __import__("datetime").datetime.fromisoformat("2026-11-20T10:30:00+05:30"),
     }
     signal = type("Signal", (), {
         "direction": "LONG",
@@ -168,7 +168,7 @@ def test_proposal_builder_rejects_non_zerodha_scan(tmp_path):
             "candidates": [],
         }, preview_context={
             "daily_pnl": {},
-            "now": __import__("datetime").datetime.fromisoformat("2026-11-20T10:00:00+05:30"),
+            "now": __import__("datetime").datetime.fromisoformat("2026-11-20T10:30:00+05:30"),
         }, paper_db_path=paper_db)
 
 
