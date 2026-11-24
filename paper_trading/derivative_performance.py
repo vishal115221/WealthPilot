@@ -68,7 +68,7 @@ def get_derivative_performance(*, db_path=DEFAULT_DB_PATH):
     """
     with _connect(db_path) as connection:
         account = connection.execute(
-            "SELECT * FROM paper_derivative_account WHERE id=1"
+            "SELECT * FROM paper_account WHERE id=1"
         ).fetchone()
         if account is None:
             return {"available": False, "strategies": {}, "open_positions": []}
@@ -218,7 +218,7 @@ def capture_derivative_daily_baseline(
     with _connect(db_path) as connection:
         connection.execute("BEGIN IMMEDIATE")
         account = connection.execute(
-            "SELECT * FROM paper_derivative_account WHERE id=1"
+            "SELECT * FROM paper_account WHERE id=1"
         ).fetchone()
         if account is None:
             raise RuntimeError("Derivative paper account is not initialized.")
@@ -278,7 +278,7 @@ def update_derivative_daily_pnl_from_marks(
             WHERE trading_day=?
         """, (day,)).fetchone()
         account = connection.execute(
-            "SELECT * FROM paper_derivative_account WHERE id=1"
+            "SELECT * FROM paper_account WHERE id=1"
         ).fetchone()
         positions = connection.execute(
             "SELECT * FROM paper_derivative_positions"
