@@ -240,6 +240,17 @@ def initialize_ledger(
             )
         """)
 
+        account_columns = {
+            row["name"] for row in connection.execute(
+                "PRAGMA table_info(paper_account)"
+            ).fetchall()
+        }
+        if "reserved_margin_paise" not in account_columns:
+            connection.execute("""
+                ALTER TABLE paper_account
+                ADD COLUMN reserved_margin_paise INTEGER NOT NULL DEFAULT 0
+            """)
+
         connection.execute("""
             INSERT OR IGNORE INTO paper_account (
                 id,
@@ -277,9 +288,11 @@ def get_account(db_path=DEFAULT_DB_PATH):
     if row is None:
         return None
 
+    reserved = row["reserved_margin_paise"] if "reserved_margin_paise" in row.keys() else 0
     return {
         "initial_capital": row["initial_capital_paise"] / 100,
         "available_cash": row["available_cash_paise"] / 100,
+        "reserved_margin": reserved / 100,
         "realized_pnl": row["realized_pnl_paise"] / 100,
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
