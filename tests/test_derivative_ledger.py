@@ -45,7 +45,7 @@ def test_reinitialization_never_resets_derivative_account(tmp_path):
         connection.execute(
             "UPDATE paper_account SET available_cash_paise=1000000 WHERE id=1"
         )
-    account = initialize_derivative_ledger(50000, db)
+    account = initialize_derivative_ledger(None, db)
     assert account["initial_capital"] == 25000
     assert account["available_cash"] == 10000
 
