@@ -23,6 +23,7 @@ DEFAULT_DB_PATH = Path("data/derivative_trade_approval.db")
 _ALLOWED_KINDS = {"FUTURE", "OPTION"}
 _ALLOWED_STYLES = {"INTRADAY", "SWING"}
 _MAX_PAYLOAD_BYTES = 12000
+DEFAULT_PROPOSAL_MAX_AGE_SECONDS = 900
 
 
 def _now():
@@ -122,18 +123,87 @@ def initialize_derivative_approval_store(db_path=DEFAULT_DB_PATH):
     with _connect(db_path) as conn:
         conn.execute("""CREATE TABLE IF NOT EXISTS derivative_trade_proposals (
             proposal_id TEXT PRIMARY KEY, payload_json TEXT NOT NULL,
-            state TEXT NOT NULL CHECK(state IN ('PENDING','APPROVED','REJECTED')),
+            state TEXT NOT NULL CHECK(state IN ('PENDING','APPROVED','REJECTED','EXPIRED')),
             execution_status TEXT NOT NULL DEFAULT 'NOT_EXECUTED'
               CHECK(execution_status IN ('NOT_EXECUTED','EXECUTING','EXECUTED')),
             execution_order_id INTEGER, created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL, decided_by TEXT, decision_reason TEXT
         )""")
+        # Existing databases have a CHECK constraint that predates EXPIRED.
+        # Rebuild the table transactionally while preserving all proposal rows.
+        schema = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='derivative_trade_proposals'"
+        ).fetchone()[0]
+        if "'EXPIRED'" not in schema:
+            conn.execute("ALTER TABLE derivative_trade_proposals RENAME TO derivative_trade_proposals_legacy")
+            conn.execute("""CREATE TABLE derivative_trade_proposals (
+                proposal_id TEXT PRIMARY KEY, payload_json TEXT NOT NULL,
+                state TEXT NOT NULL CHECK(state IN ('PENDING','APPROVED','REJECTED','EXPIRED')),
+                execution_status TEXT NOT NULL DEFAULT 'NOT_EXECUTED'
+                  CHECK(execution_status IN ('NOT_EXECUTED','EXECUTING','EXECUTED')),
+                execution_order_id INTEGER, created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL, decided_by TEXT, decision_reason TEXT
+            )""")
+            conn.execute("""INSERT INTO derivative_trade_proposals
+                (proposal_id,payload_json,state,execution_status,execution_order_id,
+                 created_at,updated_at,decided_by,decision_reason)
+                SELECT proposal_id,payload_json,state,execution_status,execution_order_id,
+                       created_at,updated_at,decided_by,decision_reason
+                FROM derivative_trade_proposals_legacy""")
+            conn.execute("DROP TABLE derivative_trade_proposals_legacy")
         conn.execute("""CREATE TABLE IF NOT EXISTS derivative_proposal_events (
             id INTEGER PRIMARY KEY AUTOINCREMENT, proposal_id TEXT NOT NULL,
             event_type TEXT NOT NULL, payload_json TEXT NOT NULL,
             created_at TEXT NOT NULL
         )""")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_derivative_proposals_state ON derivative_trade_proposals(state, created_at)")
+
+
+def _proposal_expiration_reason(payload, now, max_age_seconds):
+    from zoneinfo import ZoneInfo
+
+    if not isinstance(now, datetime) or now.tzinfo is None:
+        raise ValueError("now must be a timezone-aware datetime.")
+    if isinstance(max_age_seconds, bool) or not isinstance(max_age_seconds, int) or max_age_seconds < 1:
+        raise ValueError("max_proposal_age_seconds must be a positive integer.")
+    try:
+        data_as_of = datetime.fromisoformat(str(payload["data_as_of"]).replace("Z", "+00:00"))
+    except (KeyError, TypeError, ValueError):
+        return "Proposal market-data timestamp is missing or invalid."
+    if data_as_of.tzinfo is None:
+        return "Proposal market-data timestamp has no timezone."
+    age = (now.astimezone(timezone.utc) - data_as_of.astimezone(timezone.utc)).total_seconds()
+    if age < -5:
+        return "Proposal market-data timestamp is future-dated."
+    if age > max_age_seconds:
+        return f"Proposal expired: market data is older than {max_age_seconds} seconds."
+    try:
+        expiry = date.fromisoformat(str(payload["expiry"]))
+    except (KeyError, TypeError, ValueError):
+        return "Proposal contract expiry is missing or invalid."
+    if expiry < now.astimezone(ZoneInfo("Asia/Kolkata")).date():
+        return "Proposal expired: NFO contract expiry date has passed."
+    return None
+
+
+def _expire_proposal_row(conn, row, now, max_age_seconds):
+    payload = json.loads(row["payload_json"])
+    reason = _proposal_expiration_reason(payload, now, max_age_seconds)
+    if reason is None:
+        return None
+    conn.execute(
+        "UPDATE derivative_trade_proposals SET state='EXPIRED',updated_at=?,"
+        "decided_by='SYSTEM',decision_reason=? WHERE proposal_id=? AND state IN ('PENDING','APPROVED')",
+        (now.astimezone(timezone.utc).isoformat(), reason, row["proposal_id"]),
+    )
+    conn.execute(
+        "INSERT INTO derivative_proposal_events(proposal_id,event_type,payload_json,created_at) "
+        "VALUES(?,?,?,?)",
+        (row["proposal_id"], "EXPIRED",
+         _canonical({"proposal_id": row["proposal_id"], "reason": reason}),
+         now.astimezone(timezone.utc).isoformat()),
+    )
+    return reason
 
 
 def create_derivative_trade_proposal(proposal: DerivativeTradeProposal, db_path=DEFAULT_DB_PATH):
