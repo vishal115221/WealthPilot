@@ -110,7 +110,7 @@ def run_derivative_risk_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None,
     )
     from paper_trading.derivative_execution import execute_derivative_paper_order
 
-    marked, closed, failed = [], [], []
+    marked, closed, failed, exit_jobs = [], [], [], []
     for row in positions:
         key = row["contract_key"]
         quote = quotes.get(key)
@@ -123,7 +123,8 @@ def run_derivative_risk_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None,
             ask = instrument.validate_price(quote["ask"])
             if ask < bid:
                 raise ValueError("Ask is below bid.")
-            mark = (bid + ask) / 2
+            # Long positions are liquidated at bid; use executable price for equity and triggers.
+            mark = bid
             mark_derivative_position(
                 instrument, mark_price=mark, quote_timestamp=quote["timestamp"],
                 now=current, max_quote_age_seconds=max_quote_age_seconds, db_path=db_path,
@@ -137,12 +138,7 @@ def run_derivative_risk_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None,
                 else None
             )
             if trigger:
-                result = execute_derivative_paper_order(
-                    instrument, side="SELL", lots=int(row["lots"]), quote=quote,
-                    now=current, fee_rate=0.001, db_path=db_path,
-                    max_quote_age_seconds=max_quote_age_seconds,
-                )
-                closed.append({"contract_key": key, "trigger": trigger, "execution": result})
+                exit_jobs.append((row, instrument, quote, trigger))
         except Exception as exc:
             failed.append({"contract_key": key, "reason": f"{type(exc).__name__}: {str(exc)[:220]}"})
 
@@ -161,7 +157,8 @@ def run_derivative_risk_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None,
         account = get_derivative_account(db_path)
         if account is None:
             raise RuntimeError("Derivative Paper account is not initialized.")
-        daily_loss_limit = float(account["initial_capital"]) * 0.01
+        from config.settings import settings
+        daily_loss_limit = float(account["initial_capital"]) * float(settings.max_daily_loss)
 
     # Baseline is immutable per day. The first baseline must be established
     # close to the opening bell; later cycles only update the daily P&L.
@@ -184,6 +181,19 @@ def run_derivative_risk_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None,
         )
     else:
         baseline_result = None
+    # Capture opening equity before exits change cash or reserved margin.
+    for row, instrument, quote, trigger in exit_jobs:
+        try:
+            execution = execute_derivative_paper_order(
+                instrument, side="SELL", lots=int(row["lots"]), quote=quote,
+                now=current, fee_rate=0.001, db_path=db_path,
+                max_quote_age_seconds=max_quote_age_seconds,
+            )
+            closed.append({"contract_key": row["contract_key"],
+                           "trigger": trigger, "execution": execution})
+        except Exception as exc:
+            failed.append({"contract_key": row["contract_key"],
+                           "reason": f"{type(exc).__name__}: {str(exc)[:220]}"})
     risk = update_derivative_daily_pnl_from_marks(
         trading_day=day, now=current, loss_limit=daily_loss_limit,
         db_path=db_path, max_mark_age_seconds=max_quote_age_seconds,
