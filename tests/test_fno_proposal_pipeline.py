@@ -1,0 +1,184 @@
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
+
+import pytest
+
+from config.capabilities import initialize_registry
+from instruments.models import AssetClass, Instrument, InstrumentType, Market, OptionType
+from paper_trading.derivative_ledger import (
+    initialize_derivative_ledger,
+    get_derivative_daily_risk,
+    set_derivative_kill_switch,
+    update_derivative_daily_loss,
+)
+from scanner.fno_proposal_pipeline import create_option_proposals_from_scan
+from trading_modes.derivative_trade_approval import list_derivative_trade_proposals
+
+
+def _instrument(today):
+    return Instrument(
+        instrument_id="TEST:ABC_OPTION",
+        symbol="ABC26DEC100CE",
+        market=Market.INDIA,
+        exchange="NFO",
+        segment="STOCK_OPTIONS",
+        asset_class=AssetClass.EQUITY,
+        instrument_type=InstrumentType.OPTION,
+        currency="INR",
+        timezone="Asia/Kolkata",
+        tick_size=Decimal("0.05"),
+        lot_size=25,
+        expiry=today + timedelta(days=30),
+        strike=Decimal("100"),
+        option_type=OptionType.CALL,
+        underlying_symbol="ABC",
+        provider_symbol="ABC26DEC100CE",
+        provider_token="123",
+    )
+
+
+def _setup(tmp_path):
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    today = now.astimezone(__import__("zoneinfo").ZoneInfo("Asia/Kolkata")).date()
+    ledger = tmp_path / "derivatives.db"
+    approvals = tmp_path / "approvals.db"
+    capabilities = tmp_path / "capabilities.db"
+    initialize_derivative_ledger(500_000, ledger)
+    initialize_registry(capabilities)
+    update_derivative_daily_loss(
+        trading_day=today.isoformat(), daily_pnl=0,
+        loss_limit=5_000, db_path=ledger,
+    )
+    daily_risk = get_derivative_daily_risk(today.isoformat(), ledger)
+    contract = _instrument(today)
+    stamp = now.isoformat()
+    scan = {
+        "research_only": True,
+        "horizon": "SWING",
+        "data_source": "Zerodha Kite; NSE underlying + NFO contract data",
+        "results": [{
+            "status": "RESEARCH_CANDIDATE",
+            "underlying": "ABC",
+            "recommendation": "BUY CALL",
+            "contract_symbol": contract.provider_symbol,
+            "option_contract": contract,
+            "quote_timestamp": stamp,
+            "option_type": "CALL",
+            "expiry": contract.expiry.isoformat(),
+            "strike": 100,
+            "lot_size": 25,
+            "entry_premium": 10,
+            "bid": 9.95,
+            "ask": 10.05,
+            "premium_stop_loss": 8,
+            "premium_target": 14,
+            "premium_candle_timestamp": stamp,
+            "reason": "Bullish trend and momentum alignment",
+        }],
+    }
+    return now, today, ledger, approvals, capabilities, daily_risk, scan
+
+
+def test_option_scan_creates_deduplicated_pending_approval(tmp_path):
+    now, _, ledger, approvals, capabilities, daily_risk, scan = _setup(tmp_path)
+    kwargs = {
+        "now": now, "daily_risk": daily_risk,
+        "approval_db_path": approvals, "derivative_db_path": ledger,
+        "capability_db_path": capabilities,
+    }
+    first = create_option_proposals_from_scan(scan, **kwargs)
+    second = create_option_proposals_from_scan(scan, **kwargs)
+
+    assert first["created_count"] == 1
+    assert second["created_count"] == 1
+    assert first["created"][0]["proposal_id"] == second["created"][0]["proposal_id"]
+    assert first["created"][0]["state"] == "PENDING"
+    assert first["execution_performed"] is False
+    rows = list_derivative_trade_proposals(db_path=approvals)
+    assert len(rows) == 1
+    proposal = rows[0]["proposal"]
+    assert proposal["instrument_kind"] == "OPTION"
+    assert proposal["lots"] > 0
+    assert proposal["stop_price"] == "8"
+    assert proposal["research_only"] is True
+
+
+def test_option_proposal_fails_closed_for_stale_quote(tmp_path):
+    now, _, ledger, approvals, capabilities, daily_risk, scan = _setup(tmp_path)
+    scan["results"][0]["quote_timestamp"] = (now - timedelta(seconds=30)).isoformat()
+    result = create_option_proposals_from_scan(
+        scan, now=now, daily_risk=daily_risk,
+        approval_db_path=approvals, derivative_db_path=ledger,
+        capability_db_path=capabilities,
+    )
+    assert result["created_count"] == 0
+    assert "stale" in result["skipped"][0]["reason"].lower()
+    assert list_derivative_trade_proposals(db_path=approvals) == []
+
+
+def test_option_proposal_requires_persisted_current_daily_risk(tmp_path):
+    now, _, ledger, approvals, capabilities, daily_risk, scan = _setup(tmp_path)
+    forged = dict(daily_risk, daily_pnl=123.45)
+    with pytest.raises(ValueError, match="persisted Paper ledger"):
+        create_option_proposals_from_scan(
+            scan, now=now, daily_risk=forged,
+            approval_db_path=approvals, derivative_db_path=ledger,
+            capability_db_path=capabilities,
+        )
+    with pytest.raises(ValueError, match="stale or future-dated"):
+        create_option_proposals_from_scan(
+            scan, now=now + timedelta(seconds=180),
+            daily_risk=daily_risk, approval_db_path=approvals,
+            derivative_db_path=ledger, capability_db_path=capabilities,
+        )
+
+
+def test_option_proposal_obeys_derivative_kill_switch(tmp_path):
+    now, _, ledger, approvals, capabilities, daily_risk, scan = _setup(tmp_path)
+    set_derivative_kill_switch(True, "test halt", db_path=ledger)
+    with pytest.raises(RuntimeError, match="entries are halted"):
+        create_option_proposals_from_scan(
+            scan, now=now, daily_risk=daily_risk,
+            approval_db_path=approvals, derivative_db_path=ledger,
+            capability_db_path=capabilities,
+        )
+    assert list_derivative_trade_proposals(db_path=approvals) == []
+
+
+def test_option_proposal_rejects_missing_quote_timestamp_and_wide_spread(tmp_path):
+    now, _, ledger, approvals, capabilities, daily_risk, scan = _setup(tmp_path)
+    scan["results"][0]["quote_timestamp"] = None
+    result = create_option_proposals_from_scan(
+        scan, now=now, daily_risk=daily_risk,
+        approval_db_path=approvals, derivative_db_path=ledger,
+        capability_db_path=capabilities,
+    )
+    assert result["created_count"] == 0
+    assert "timestamp" in result["skipped"][0]["reason"].lower()
+
+    scan["results"][0]["quote_timestamp"] = now.isoformat()
+    scan["results"][0]["ask"] = 10.50
+    result = create_option_proposals_from_scan(
+        scan, now=now, daily_risk=daily_risk,
+        approval_db_path=approvals, derivative_db_path=ledger,
+        capability_db_path=capabilities,
+    )
+    assert result["created_count"] == 0
+    assert "spread" in result["skipped"][0]["reason"].lower()
+
+
+def test_futures_and_non_candidate_rows_never_create_proposals(tmp_path):
+    now, _, ledger, approvals, capabilities, daily_risk, scan = _setup(tmp_path)
+    scan["results"] = [
+        {"status": "RESEARCH_CANDIDATE", "recommendation": "BUY FUTURE",
+         "contract_symbol": "ABCFUT"},
+        {"status": "NO_SETUP", "recommendation": "BUY CALL"},
+    ]
+    result = create_option_proposals_from_scan(
+        scan, now=now, daily_risk=daily_risk,
+        approval_db_path=approvals, derivative_db_path=ledger,
+        capability_db_path=capabilities,
+    )
+    assert result["created_count"] == 0
+    assert result["execution_performed"] is False
+    assert list_derivative_trade_proposals(db_path=approvals) == []
