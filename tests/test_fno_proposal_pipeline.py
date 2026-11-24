@@ -100,6 +100,7 @@ def test_option_scan_creates_deduplicated_pending_approval(tmp_path):
     assert proposal["instrument_kind"] == "OPTION"
     assert proposal["lots"] > 0
     assert proposal["stop_price"] == "8"
+    assert proposal["target_price"] == "14"
     assert proposal["research_only"] is True
 
 
