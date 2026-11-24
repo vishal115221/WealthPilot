@@ -356,11 +356,11 @@ def run_zerodha_fno_scan_to_approval_inbox(
     max_quote_age_seconds=10,
     max_daily_risk_age_seconds=120,
 ):
-    """Run one serialized Zerodha F&O scan-to-inbox workflow.
+    """Run the Zerodha F&O scan and serialize its reservation/inbox phase.
 
-    A database-backed lease serializes the complete scan and proposal creation
-    across processes. It never approves or executes. A crashed process releases
-    the lease automatically after its bounded expiry.
+    The market scan may run concurrently, but cash/slot sizing and proposal
+    persistence are serialized by a database-backed lease. This never approves
+    or executes. An abandoned lease expires after its bounded TTL.
     """
     if not isinstance(now, datetime) or now.tzinfo is None:
         raise ValueError("now must be a timezone-aware datetime.")
