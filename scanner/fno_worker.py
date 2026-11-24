@@ -61,20 +61,26 @@ def run_worker(*, interval_seconds=300, once=False,
                approval_db_path=None, derivative_db_path=DEFAULT_DB_PATH):
     if not isinstance(interval_seconds, int) or not 60 <= interval_seconds <= 1800:
         raise ValueError("F&O scan interval must be between 60 and 1800 seconds.")
-    while True:
-        try:
-            result = run_fno_scan_cycle(
-                approval_db_path=approval_db_path,
-                derivative_db_path=derivative_db_path,
-            )
-            print(f"[{datetime.now(IST).isoformat()}] F&O {result['status']} "
-                  f"runs={len(result['runs'])}")
-        except Exception as exc:
-            print(f"[{datetime.now(IST).isoformat()}] F&O SCAN ERROR: "
-                  f"{type(exc).__name__}: {str(exc)[:300]}")
-        if once:
-            return
-        time.sleep(interval_seconds)
+    from pathlib import Path
+    from paper_trading.monitor_worker import _ProcessLock
+    lock_path = Path(derivative_db_path).with_suffix(
+        Path(derivative_db_path).suffix + ".fno.lock"
+    )
+    with _ProcessLock(lock_path):
+        while True:
+            try:
+                result = run_fno_scan_cycle(
+                    approval_db_path=approval_db_path,
+                    derivative_db_path=derivative_db_path,
+                )
+                print(f"[{datetime.now(IST).isoformat()}] F&O {result['status']} "
+                      f"runs={len(result['runs'])}")
+            except Exception as exc:
+                print(f"[{datetime.now(IST).isoformat()}] F&O SCAN ERROR: "
+                      f"{type(exc).__name__}: {str(exc)[:300]}")
+            if once:
+                return
+            time.sleep(interval_seconds)
 
 
 def main():
