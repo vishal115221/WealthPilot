@@ -200,6 +200,7 @@ def create_option_proposals_from_scan(
                 instrument=paper_instrument,
                 lots=lots,
                 stop_price=str(stop),
+                target_price=str(target),
                 data_source=source,
                 data_as_of=quote_at.isoformat(),
                 rationale=(
