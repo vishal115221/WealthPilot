@@ -103,24 +103,33 @@ def scan_candle_batch(
 def create_proposals_from_scan(
     scan_result: dict,
     *,
+    preview_context: dict,
     approval_db_path=None,
     paper_db_path=None,
     capability_db_path=None,
 ) -> dict:
-    """Risk-size long NSE cash candidates and place eligible proposals in the inbox.
+    """Create inbox proposals only after the central Paper risk preview passes.
 
-    This is a proposal-generation step only. It does not fetch live quotes,
-    execute orders, or treat an approval as execution consent.
+    preview_context must contain a current daily P&L snapshot and timezone-aware
+    now value. This function never approves or executes a proposal.
     """
-    from pathlib import Path
     from config.capabilities import require_capability
-    from config.settings import settings
-    from paper_trading.ledger import DEFAULT_DB_PATH, get_account
-    from risk_manager.position_sizing import calculate_quantity
+    from paper_trading.ledger import DEFAULT_DB_PATH, get_account, get_paper_kill_switch
+    from paper_trading.execution import get_paper_positions
+    from paper_trading.trade_preview import build_paper_trade_preview
     from trading_modes.trade_approval import TradeProposal, create_trade_proposal
 
     if not isinstance(scan_result, dict) or scan_result.get("research_only") is not True:
         raise ValueError("A research-only strategy scan result is required.")
+    if not isinstance(preview_context, dict):
+        raise ValueError("A complete central Paper preview_context is required.")
+    required_context = {"daily_pnl", "now"}
+    missing_context = sorted(required_context - set(preview_context))
+    if missing_context:
+        raise ValueError(
+            "preview_context is missing required fields: " + ", ".join(missing_context)
+        )
+
     horizon = str(scan_result.get("horizon", "")).strip().upper()
     if horizon not in {"SWING", "INTRADAY"}:
         raise ValueError("Only SWING and INTRADAY NSE cash proposals are supported.")
@@ -137,52 +146,75 @@ def create_proposals_from_scan(
     account = get_account(ledger_path)
     if account is None:
         raise RuntimeError("Paper account is not initialized. Initialize the Paper ledger before sizing proposals.")
-    available_cash = float(account["available_cash"])
-    if available_cash <= 0:
-        raise RuntimeError("Paper account has no available cash for new proposals.")
+    positions = get_paper_positions(ledger_path)
+    safety = get_paper_kill_switch(ledger_path)
 
     created = []
     skipped = []
+    previewed = 0
     for candidate in scan_result.get("candidates", []):
         signal = candidate.get("signal") if isinstance(candidate, dict) else None
         strategy_id = candidate.get("strategy_id") if isinstance(candidate, dict) else None
         if signal is None or not strategy_id:
             skipped.append({"reason": "Candidate is missing its signal or strategy identifier."})
             continue
+        symbol = str(getattr(signal, "symbol", "")).strip().upper().removesuffix(".NS")
         if getattr(signal, "direction", None) != "LONG" or getattr(signal, "research_only", None) is not True:
-            skipped.append({"symbol": getattr(signal, "symbol", "UNKNOWN"), "reason": "Only research-only LONG signals are supported."})
+            skipped.append({"symbol": symbol or "UNKNOWN", "reason": "Only research-only LONG signals are supported."})
             continue
         if getattr(signal, "strategy", None) != horizon:
-            skipped.append({"symbol": signal.symbol, "reason": "Candidate horizon does not match scan horizon."})
+            skipped.append({"symbol": symbol, "reason": "Candidate horizon does not match scan horizon."})
             continue
         entry = getattr(signal, "entry_price", None)
         stop = getattr(signal, "stop_loss", None)
         target = getattr(signal, "target_1", None)
+        target_2 = getattr(signal, "target_2", None)
         if entry is None or stop is None or target is None or not (0 < stop < entry < target):
-            skipped.append({"symbol": signal.symbol, "reason": "Valid entry, stop and target references are required."})
+            skipped.append({"symbol": symbol, "reason": "Valid entry, stop and target references are required."})
             continue
-        quantity = calculate_quantity(
-            capital=available_cash,
-            entry_price=float(entry),
-            stop_price=float(stop),
-            risk_fraction=settings.risk_per_trade,
+
+        setup = {
+            "setup_status": "ELIGIBLE_FOR_PAPER_RISK_REVIEW",
+            "entry_reference": entry,
+            "stop_loss": stop,
+            "target_1": target,
+            "target_2": target_2,
+            "research_only": True,
+        }
+        preview = build_paper_trade_preview(
+            setup,
+            symbol=symbol,
+            account=account,
+            positions=positions,
+            daily_pnl=preview_context["daily_pnl"],
+            safety=safety,
+            now=preview_context["now"],
+            strategy=horizon,
+            capability_db_path=capability_db_path,
         )
-        if quantity <= 0:
-            skipped.append({"symbol": signal.symbol, "strategy_id": strategy_id, "reason": "Available cash and configured risk budget cannot support one whole share."})
+        previewed += 1
+        if preview.get("preview_status") != "READY_FOR_EXPLICIT_PAPER_APPROVAL":
+            skipped.append({
+                "symbol": symbol,
+                "strategy_id": strategy_id,
+                "reason": preview.get("reason") or "Central Paper risk preview blocked this candidate.",
+                "preview_status": preview.get("preview_status", "BLOCKED"),
+            })
             continue
+
         proposal = TradeProposal(
-            symbol=str(signal.symbol).strip().upper(),
+            symbol=symbol,
             strategy_id=str(strategy_id),
             market="NSE",
             instrument_type="CASH",
             horizon=horizon,
             direction="LONG",
             score=int(signal.score),
-            entry=float(entry),
-            stop_loss=float(stop),
-            target=float(target),
-            quantity=int(quantity),
-            max_loss_inr=round((float(entry) - float(stop)) * quantity, 2),
+            entry=float(preview["entry_price"]),
+            stop_loss=float(preview["stop_loss"]),
+            target=float(preview["target_1"]),
+            quantity=int(preview["quantity"]),
+            max_loss_inr=float(preview["estimated_total_risk"]),
             data_source=data_source,
             data_as_of=str(signal.as_of),
             rationale=tuple(signal.rationale),
@@ -195,11 +227,11 @@ def create_proposals_from_scan(
         "created_count": len(created),
         "created": created,
         "skipped": skipped,
-        "sizing_capital_inr": available_cash,
-        "risk_fraction": settings.risk_per_trade,
+        "previewed_count": previewed,
+        "sizing_capital_inr": float(account["available_cash"]),
         "research_only": True,
         "execution_performed": False,
-        "note": "Sizing is preliminary. Fresh quote, daily-loss, portfolio, capability and kill-switch checks are required again before any Paper execution.",
+        "note": "Every created proposal passed the central Paper risk preview. Fresh quote, risk, daily-loss, portfolio, capability and kill-switch checks run again before Paper execution.",
     }
 
 
