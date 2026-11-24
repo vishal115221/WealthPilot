@@ -210,16 +210,50 @@ def execute_approved_derivative_paper_proposal(
     max_spread_fraction=0.02, db_path=DEFAULT_DB_PATH,
     ledger_db_path=None, capability_db_path=None, runtime_db_path=None,
 ):
-    """Claim once, then revalidate and execute through the existing Paper engine.
+    """Claim and execute once, recovering an already-committed Paper fill on retry.
 
-    If execution raises before a fill, the claim is reset to APPROVED for a
-    corrected quote/retry. A process crash leaves EXECUTING and blocks replay.
+    The derivative ledger and approval store are separate databases. The ledger's
+    proposal marker is authoritative for whether a Paper fill committed; this
+    function repairs the approval state after a crash between those commits.
     """
     from datetime import date
     from paper_trading.derivative_execution import (
-        execute_derivative_paper_order, _DERIVATIVE_ENTRY_AUTHORIZATION_TOKEN,
+        execute_derivative_paper_order,
+        get_derivative_proposal_execution,
+        _DERIVATIVE_ENTRY_AUTHORIZATION_TOKEN,
     )
     from trading_modes.operating_policy import EntryPath
+
+    # If the Paper ledger committed before a process crash, recover that exact
+    # fill and repair the approval record instead of creating a second order.
+    prior = get_derivative_proposal_execution(proposal_id, ledger_db_path or DEFAULT_DB_PATH)
+    if prior is not None:
+        initialize_derivative_approval_store(db_path)
+        with _connect(db_path) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT state, execution_status, execution_order_id "
+                "FROM derivative_trade_proposals WHERE proposal_id=?",
+                (proposal_id,),
+            ).fetchone()
+            if row is None:
+                raise KeyError("Derivative proposal was not found.")
+            if row[0] != "APPROVED":
+                raise RuntimeError(f"Proposal must be APPROVED; current state is {row[0]}.")
+            if row[1] == "EXECUTED" and row[2] != prior["order_id"]:
+                raise RuntimeError("Approval order ID does not match the committed Paper fill.")
+            conn.execute(
+                "UPDATE derivative_trade_proposals SET execution_status='EXECUTED', "
+                "execution_order_id=?, updated_at=? WHERE proposal_id=?",
+                (prior["order_id"], _now(), proposal_id),
+            )
+            conn.execute(
+                "INSERT INTO derivative_proposal_events(proposal_id,event_type,payload_json,created_at) "
+                "VALUES(?,?,?,?)",
+                (proposal_id, "EXECUTION_RECOVERED",
+                 _canonical({"proposal_id": proposal_id, "order_id": prior["order_id"]}), _now()),
+            )
+        return {**prior, "proposal_id": proposal_id, "execution_status": "EXECUTED"}
 
     payload = _claim_approved_proposal(proposal_id, db_path)
     instrument = PaperInstrument(
@@ -245,6 +279,7 @@ def execute_approved_derivative_paper_proposal(
             strategy_version=payload["strategy_version"],
             entry_path=EntryPath.APPROVAL,
             authorization_token=_DERIVATIVE_ENTRY_AUTHORIZATION_TOKEN,
+            proposal_id=proposal_id,
             **kwargs,
         )
     except Exception:
