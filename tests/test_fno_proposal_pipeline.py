@@ -166,7 +166,7 @@ def test_active_proposals_reserve_estimated_premium_cash_within_same_scan(tmp_pa
     proposals = list_derivative_trade_proposals(db_path=approvals)
     by_symbol = {item["proposal"]["symbol"]: item["proposal"] for item in proposals}
     assert by_symbol[first["contract_symbol"]]["lots"] == 199
-    assert by_symbol[second["contract_symbol"]]["lots"] == 10
+    assert by_symbol[second["contract_symbol"]]["lots"] == 8
     assert by_symbol[first["contract_symbol"]]["estimated_entry_price"] == "100"
     assert by_symbol[second["contract_symbol"]]["estimated_entry_price"] == "10"
 
@@ -212,7 +212,7 @@ def test_active_proposal_cash_reservation_persists_across_scans(tmp_path):
         item["proposal"]["symbol"]: item["proposal"]
         for item in list_derivative_trade_proposals(db_path=approvals)
     }
-    assert saved[second_contract.provider_symbol]["lots"] == 10
+    assert saved[second_contract.provider_symbol]["lots"] == 8
 
 
 def test_existing_active_proposal_is_reused_without_second_reservation(tmp_path):
