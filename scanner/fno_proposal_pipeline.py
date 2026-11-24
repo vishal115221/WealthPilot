@@ -27,7 +27,7 @@ def _aware_timestamp(value, field):
     return stamp.astimezone(UTC)
 
 
-def create_option_proposals_from_scan(
+def _create_option_proposals_from_scan_unlocked(
     scan_result: dict,
     *,
     now: datetime,
@@ -306,6 +306,42 @@ def create_option_proposals_from_scan(
     }
 
 
+def create_option_proposals_from_scan(
+    scan_result: dict,
+    *,
+    now: datetime,
+    daily_risk: dict,
+    approval_db_path=None,
+    derivative_db_path=None,
+    capability_db_path=None,
+    max_quote_age_seconds: int = 10,
+    max_daily_risk_age_seconds: int = 120,
+) -> dict:
+    """Serialize reservation calculation and proposal persistence.
+
+    The lock covers reading active reservations, sizing candidates and writing
+    proposals, preventing two independent callers from spending the same cash
+    or consuming the same contract slots.
+    """
+    from trading_modes.derivative_trade_approval import (
+        DEFAULT_DB_PATH,
+        derivative_proposal_pipeline_lock,
+    )
+
+    lock_db = DEFAULT_DB_PATH if approval_db_path is None else approval_db_path
+    with derivative_proposal_pipeline_lock(lock_db, lease_seconds=1800):
+        return _create_option_proposals_from_scan_unlocked(
+            scan_result,
+            now=now,
+            daily_risk=daily_risk,
+            approval_db_path=approval_db_path,
+            derivative_db_path=derivative_db_path,
+            capability_db_path=capability_db_path,
+            max_quote_age_seconds=max_quote_age_seconds,
+            max_daily_risk_age_seconds=max_daily_risk_age_seconds,
+        )
+
+
 
 def run_zerodha_fno_scan_to_approval_inbox(
     *,
@@ -330,39 +366,32 @@ def run_zerodha_fno_scan_to_approval_inbox(
         raise ValueError("now must be a timezone-aware datetime.")
 
     from scanner.fno_scanner import scan_zerodha_fno_universe
-    from trading_modes.derivative_trade_approval import (
-        DEFAULT_DB_PATH,
-        derivative_proposal_pipeline_lock,
+    scan_result = scan_zerodha_fno_universe(
+        horizon=horizon,
+        store=store,
+        progress_callback=progress_callback,
     )
-
-    lock_db = DEFAULT_DB_PATH if approval_db_path is None else approval_db_path
-    with derivative_proposal_pipeline_lock(lock_db):
-        scan_result = scan_zerodha_fno_universe(
-            horizon=horizon,
-            store=store,
-            progress_callback=progress_callback,
-        )
-        proposals = create_option_proposals_from_scan(
-            scan_result,
-            now=now,
-            daily_risk=daily_risk,
-            approval_db_path=approval_db_path,
-            derivative_db_path=derivative_db_path,
-            capability_db_path=capability_db_path,
-            max_quote_age_seconds=max_quote_age_seconds,
-            max_daily_risk_age_seconds=max_daily_risk_age_seconds,
-        )
-        return {
-            "scan": {
-                "horizon": scan_result.get("horizon"),
-                "universe_count": scan_result.get("universe_count", 0),
-                "setup_count": scan_result.get("setup_count", 0),
-                "candidate_count": scan_result.get("candidate_count", 0),
-                "error_count": len(scan_result.get("errors", [])),
-                "errors": scan_result.get("errors", []),
-                "research_only": scan_result.get("research_only") is True,
-            },
-            "proposals": proposals,
-            "approval_required": True,
-            "execution_performed": False,
-        }
+    proposals = create_option_proposals_from_scan(
+        scan_result,
+        now=now,
+        daily_risk=daily_risk,
+        approval_db_path=approval_db_path,
+        derivative_db_path=derivative_db_path,
+        capability_db_path=capability_db_path,
+        max_quote_age_seconds=max_quote_age_seconds,
+        max_daily_risk_age_seconds=max_daily_risk_age_seconds,
+    )
+    return {
+        "scan": {
+            "horizon": scan_result.get("horizon"),
+            "universe_count": scan_result.get("universe_count", 0),
+            "setup_count": scan_result.get("setup_count", 0),
+            "candidate_count": scan_result.get("candidate_count", 0),
+            "error_count": len(scan_result.get("errors", [])),
+            "errors": scan_result.get("errors", []),
+            "research_only": scan_result.get("research_only") is True,
+        },
+        "proposals": proposals,
+        "approval_required": True,
+        "execution_performed": False,
+    }
