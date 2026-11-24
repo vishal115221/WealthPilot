@@ -56,6 +56,7 @@ def create_option_proposals_from_scan(
     from trading_modes.derivative_trade_approval import (
         DerivativeTradeProposal,
         create_derivative_trade_proposal,
+        list_derivative_trade_proposals,
     )
 
     if not isinstance(scan_result, dict) or scan_result.get("research_only") is not True:
@@ -125,6 +126,38 @@ def create_option_proposals_from_scan(
     if cash <= 0:
         raise RuntimeError("Derivative Paper account has no available cash.")
 
+    # Active proposals reserve estimated premium cash and a contract slot.
+    active_proposals = [
+        item for item in list_derivative_trade_proposals(state=None, db_path=approval_db_path)
+        if item.get("state") in {"PENDING", "APPROVED"}
+        or item.get("execution_status") == "EXECUTING"
+    ]
+    open_symbols = {str(p.get("symbol") or "").upper() for p in positions}
+    active_by_symbol = {}
+    reserved_cash = Decimal("0")
+    unknown_cash_reservation = False
+    for item in active_proposals:
+        payload = item.get("proposal") or {}
+        active_symbol = str(payload.get("symbol") or "").upper()
+        if active_symbol:
+            active_by_symbol.setdefault(active_symbol, item)
+        try:
+            estimated = payload.get("estimated_entry_price")
+            if payload.get("instrument_kind") != "OPTION" or estimated is None:
+                raise ValueError("missing reservation inputs")
+            reserved_cash += (
+                Decimal(str(estimated)) * int(payload["lot_size"])
+                * int(payload["lots"]) * Decimal("1.001")
+            )
+        except (TypeError, ValueError, ArithmeticError, KeyError):
+            # Legacy active proposals without estimates conservatively reserve
+            # all remaining cash rather than allowing over-allocation.
+            unknown_cash_reservation = True
+    occupied_slots = len(positions) + len(set(active_by_symbol) - open_symbols)
+    cash = max(Decimal("0"), cash - reserved_cash)
+    if unknown_cash_reservation:
+        cash = Decimal("0")
+
     created, skipped = [], []
     for row in scan_result.get("results", []):
         if not isinstance(row, dict) or row.get("status") != "RESEARCH_CANDIDATE":
@@ -186,6 +219,35 @@ def create_option_proposals_from_scan(
                 holding_style=horizon,
             )
             paper_instrument.validate_price(stop)
+
+            active = active_by_symbol.get(symbol)
+            if active is not None:
+                active_payload = active.get("proposal") or {}
+                if active_payload.get("holding_style") != horizon:
+                    raise ValueError("An active proposal already exists for this contract with a different holding style.")
+                created.append({
+                    "proposal_id": active["proposal_id"],
+                    "state": active["state"],
+                    "created_at": active["created_at"],
+                    "research_only": True,
+                    "execution_performed": False,
+                    "reused": True,
+                })
+                continue
+
+            existing_position = next(
+                (p for p in positions if str(p.get("symbol") or "").upper() == symbol),
+                None,
+            )
+            if existing_position is not None and existing_position.get("holding_style") != horizon:
+                raise ValueError("An open Paper position already exists for this contract with a different holding style.")
+            if occupied_slots >= safety["max_open_positions"] and existing_position is None:
+                raise ValueError("Maximum concurrent derivative Paper positions including active proposals reached.")
+            if unknown_cash_reservation:
+                raise ValueError("An existing active proposal has no estimated entry price; available cash is conservatively reserved.")
+            if cash <= 0:
+                raise ValueError("Available cash is fully reserved by existing active proposals.")
+
             per_lot_risk = (entry - stop) * lot_size
             risk_budget = Decimal(str(account["initial_capital"])) * Decimal(str(safety["max_risk_fraction"]))
             lots_by_risk = int((risk_budget / per_lot_risk).to_integral_value(rounding=ROUND_FLOOR))
@@ -201,6 +263,7 @@ def create_option_proposals_from_scan(
                 lots=lots,
                 stop_price=str(stop),
                 target_price=str(target),
+                estimated_entry_price=str(entry),
                 data_source=source,
                 data_as_of=quote_at.isoformat(),
                 rationale=(
@@ -213,7 +276,19 @@ def create_option_proposals_from_scan(
                 ),
             )
             kwargs = {} if approval_db_path is None else {"db_path": approval_db_path}
-            created.append(create_derivative_trade_proposal(proposal, **kwargs))
+            result = create_derivative_trade_proposal(proposal, **kwargs)
+            created.append(result)
+            active_by_symbol[symbol] = {
+                "proposal_id": result["proposal_id"],
+                "state": result["state"],
+                "created_at": result["created_at"],
+                "proposal": proposal.to_record(),
+            }
+            debit_reserved = per_lot_debit * lots
+            reserved_cash += debit_reserved
+            cash = max(Decimal("0"), cash - debit_reserved)
+            if existing_position is None:
+                occupied_slots += 1
         except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
             skipped.append({"symbol": symbol or "UNKNOWN", "reason": str(exc)})
 
