@@ -13,7 +13,7 @@ from trading_modes.derivative_trade_approval import (
 )
 
 
-NOW = datetime(2026, 11, 23, 10, 0, tzinfo=timezone.utc)
+NOW = datetime.now(timezone.utc).replace(microsecond=0)
 
 
 def option():
@@ -44,6 +44,64 @@ def test_proposal_is_persisted_immutable_and_deduplicated(tmp_path):
     assert len(rows) == 1
     assert rows[0]["proposal"]["instrument_kind"] == "OPTION"
     assert rows[0]["execution_status"] == "NOT_EXECUTED"
+
+
+def test_stale_pending_proposal_expires_when_listed(tmp_path):
+    from datetime import timedelta
+
+    db = tmp_path / "approvals.db"
+    created = create_derivative_trade_proposal(proposal(), db)
+    stale_now = NOW + timedelta(seconds=901)
+
+    rows = list_derivative_trade_proposals(
+        state="EXPIRED", db_path=db, now=stale_now,
+    )
+
+    assert len(rows) == 1
+    assert rows[0]["proposal_id"] == created["proposal_id"]
+    assert rows[0]["state"] == "EXPIRED"
+    assert "older than 900 seconds" in rows[0]["decision_reason"]
+
+
+def test_stale_pending_proposal_cannot_be_approved(tmp_path):
+    from datetime import timedelta
+
+    db = tmp_path / "approvals.db"
+    created = create_derivative_trade_proposal(proposal(), db)
+    with pytest.raises(RuntimeError, match="Proposal expired"):
+        decide_derivative_trade_proposal(
+            created["proposal_id"], "APPROVE", decided_by="user",
+            db_path=db, now=NOW + timedelta(seconds=901),
+        )
+    row = list_derivative_trade_proposals(
+        state="EXPIRED", db_path=db, now=NOW + timedelta(seconds=901),
+    )[0]
+    assert row["execution_status"] == "NOT_EXECUTED"
+
+
+def test_stale_approved_proposal_cannot_execute(tmp_path):
+    from datetime import timedelta
+
+    db = tmp_path / "approvals.db"
+    ledger = tmp_path / "ledger.db"
+    initialize_derivative_ledger(500000, ledger)
+    created = create_derivative_trade_proposal(proposal(), db)
+    decide_derivative_trade_proposal(
+        created["proposal_id"], "APPROVE", decided_by="user",
+        db_path=db, now=NOW,
+    )
+    with pytest.raises(RuntimeError, match="Proposal expired"):
+        execute_approved_derivative_paper_proposal(
+            created["proposal_id"],
+            quote={"bid": "99.95", "ask": "100.00", "timestamp": NOW.isoformat()},
+            now=NOW + timedelta(seconds=901),
+            db_path=db, ledger_db_path=ledger,
+        )
+    row = list_derivative_trade_proposals(
+        state="EXPIRED", db_path=db, now=NOW + timedelta(seconds=901),
+    )[0]
+    assert row["execution_status"] == "NOT_EXECUTED"
+    assert get_derivative_account(ledger)["available_cash"] == 500000
 
 
 def test_rejected_proposal_cannot_execute(tmp_path):
