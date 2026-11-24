@@ -210,7 +210,7 @@ def _expire_proposal_row(conn, row, now, max_age_seconds):
 
 
 @contextmanager
-def derivative_proposal_pipeline_lock(db_path=DEFAULT_DB_PATH, *, lease_seconds=300):
+def derivative_proposal_pipeline_lock(db_path=DEFAULT_DB_PATH, *, lease_seconds=1800):
     """Serialize scanner-to-inbox runs across processes using a SQLite lease.
 
     The lease is acquired with BEGIN IMMEDIATE, so competing processes cannot
