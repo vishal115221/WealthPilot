@@ -339,6 +339,12 @@ def get_derivative_daily_risk(trading_day, db_path=DEFAULT_DB_PATH):
     except (TypeError, ValueError):
         raise ValueError("trading_day must be an ISO date.") from None
     with _connect(db_path) as connection:
+        table = connection.execute("""
+            SELECT 1 FROM sqlite_master
+            WHERE type='table' AND name='paper_derivative_daily_risk'
+        """).fetchone()
+        if table is None:
+            return None
         row = connection.execute("""
             SELECT * FROM paper_derivative_daily_risk WHERE trading_day=?
         """, (day.isoformat(),)).fetchone()
