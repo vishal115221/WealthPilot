@@ -99,9 +99,11 @@ def test_duplicate_execution_is_blocked(tmp_path, monkeypatch):
         quote={"bid": "99.95", "ask": "100.00", "timestamp": NOW.isoformat()},
         now=NOW, fee_rate=0, db_path=approval_db, ledger_db_path=ledger_db,
     )
-    execute_approved_derivative_paper_proposal(created["proposal_id"], **args)
-    with pytest.raises(RuntimeError, match="duplicate execution blocked"):
-        execute_approved_derivative_paper_proposal(created["proposal_id"], **args)
+    first = execute_approved_derivative_paper_proposal(created["proposal_id"], **args)
+    second = execute_approved_derivative_paper_proposal(created["proposal_id"], **args)
+    assert second["order_id"] == first["order_id"]
+    assert second["duplicate"] is True
+    assert get_derivative_account(ledger_db)["available_cash"] == 493500
 
 
 def test_approved_proposal_still_requires_semi_automated_mode(tmp_path, monkeypatch):
@@ -230,3 +232,56 @@ def test_invalid_fresh_quote_does_not_mutate_ledger_and_proposal_can_retry(
         )
     assert get_derivative_account(ledger_db)["available_cash"] == 500000
     assert list_derivative_trade_proposals(state="APPROVED", db_path=approval_db)[0]["execution_status"] == "NOT_EXECUTED"
+
+
+
+def test_crash_after_ledger_commit_recovers_same_fill_without_duplicate(tmp_path, monkeypatch):
+    import sqlite3
+    from paper_trading import derivative_execution
+    from paper_trading.derivative_execution import (
+        _DERIVATIVE_ENTRY_AUTHORIZATION_TOKEN,
+        execute_derivative_paper_order,
+    )
+    from trading_modes.operating_policy import EntryPath
+
+    approval_db = tmp_path / "approvals.db"
+    ledger_db = tmp_path / "ledger.db"
+    initialize_derivative_ledger(500000, ledger_db)
+    created = create_derivative_trade_proposal(proposal(), approval_db)
+    decide_derivative_trade_proposal(
+        created["proposal_id"], "APPROVE", decided_by="user", db_path=approval_db,
+    )
+    monkeypatch.setattr(derivative_execution, "require_capabilities", lambda *a, **k: None)
+    monkeypatch.setattr(derivative_execution, "get_operating_mode", lambda **kwargs: "SEMI_AUTOMATED")
+
+    # Simulate a process that committed the Paper order but died before
+    # updating the separate approval database.
+    committed = execute_derivative_paper_order(
+        option(), side="BUY", lots=1,
+        quote={"bid": "99.95", "ask": "100.00", "timestamp": NOW.isoformat()},
+        now=NOW, stop_price=90, fee_rate=0, db_path=ledger_db,
+        entry_path=EntryPath.APPROVAL,
+        authorization_token=_DERIVATIVE_ENTRY_AUTHORIZATION_TOKEN,
+        proposal_id=created["proposal_id"],
+    )
+    with sqlite3.connect(approval_db) as conn:
+        conn.execute(
+            "UPDATE derivative_trade_proposals SET execution_status='EXECUTING' WHERE proposal_id=?",
+            (created["proposal_id"],),
+        )
+
+    recovered = execute_approved_derivative_paper_proposal(
+        created["proposal_id"],
+        quote={"bid": "98.00", "ask": "98.05", "timestamp": NOW.isoformat()},
+        now=NOW, fee_rate=0, db_path=approval_db, ledger_db_path=ledger_db,
+    )
+
+    assert recovered["order_id"] == committed["order_id"]
+    assert recovered["duplicate"] is True
+    assert recovered["execution_status"] == "EXECUTED"
+    assert get_derivative_account(ledger_db)["available_cash"] == 493500
+    with sqlite3.connect(ledger_db) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM paper_derivative_orders").fetchone()[0] == 1
+    row = list_derivative_trade_proposals(state="APPROVED", db_path=approval_db)[0]
+    assert row["execution_status"] == "EXECUTED"
+    assert row["execution_order_id"] == committed["order_id"]
