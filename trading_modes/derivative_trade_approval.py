@@ -55,9 +55,7 @@ class DerivativeTradeProposal:
         stop = item.validate_price(self.stop_price)
         target = item.validate_price(self.target_price) if self.target_price is not None else None
         if item.kind == "OPTION":
-            if target is None:
-                raise ValueError("Long-option proposals require a target price.")
-            if target <= stop:
+            if target is not None and target <= stop:
                 raise ValueError("Long-option target must be above the protective stop.")
         elif target is not None:
             raise ValueError("Target price is currently supported for option proposals only.")
