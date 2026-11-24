@@ -367,3 +367,43 @@ def test_production_orchestrator_rejects_naive_timestamp():
             now=datetime(2026, 11, 24, 10, 0),
             daily_risk={},
         )
+
+def test_pipeline_lease_blocks_concurrent_runs_and_releases(tmp_path):
+    from trading_modes.derivative_trade_approval import derivative_proposal_pipeline_lock
+
+    db = tmp_path / "approvals.db"
+    with derivative_proposal_pipeline_lock(db):
+        with pytest.raises(RuntimeError, match="already in progress"):
+            with derivative_proposal_pipeline_lock(db):
+                pass
+
+    # A completed run releases its lease, so the next run can acquire it.
+    with derivative_proposal_pipeline_lock(db):
+        pass
+
+
+def test_pipeline_lease_recovers_after_expiry(tmp_path):
+    import sqlite3
+    from datetime import datetime, timedelta, timezone
+    from trading_modes.derivative_trade_approval import derivative_proposal_pipeline_lock
+
+    db = tmp_path / "approvals.db"
+    with derivative_proposal_pipeline_lock(db):
+        pass
+
+    expired = (datetime.now(timezone.utc) - timedelta(seconds=60)).isoformat()
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO derivative_pipeline_locks(lock_name,owner,expires_at) "
+            "VALUES('fno_scan_to_approval_inbox','abandoned-owner',?)",
+            (expired,),
+        )
+
+    with derivative_proposal_pipeline_lock(db):
+        with sqlite3.connect(db) as conn:
+            owner = conn.execute(
+                "SELECT owner FROM derivative_pipeline_locks "
+                "WHERE lock_name='fno_scan_to_approval_inbox'"
+            ).fetchone()[0]
+            assert owner != "abandoned-owner"
+
