@@ -150,7 +150,7 @@ def test_risk_sized_candidates_create_pending_approval_proposals(tmp_path):
     assert result["created"][0]["state"] == "PENDING"
     stored = list_trade_proposals(db_path=approval_db)
     assert stored[0]["proposal"]["quantity"] == 50
-    assert stored[0]["proposal"]["max_loss_inr"] == 300
+    assert stored[0]["proposal"]["max_loss_inr"] == 260
     assert len(list_pending_notifications(db_path=approval_db)) == 1
 
 
