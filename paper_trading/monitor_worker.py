@@ -221,15 +221,15 @@ def run_monitoring_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None, atr_
     current = current.astimezone(IST)
 
     # Run derivative marks, stop/target checks and daily-risk updates as part
-    # of the same opt-in monitor service. Only activate when its sub-ledger
-    # exists; never initialize an account implicitly.
+    # of the same opt-in monitor service. The shared cash account is authoritative;
+    # activate the derivative cycle only after derivative position schema exists.
     derivative_risk_result = {"status": "IDLE", "marked": 0, "closed": [],
                               "failed": [], "broker_orders_placed": 0}
     with _connect(db_path) as connection:
-        derivative_account_exists = connection.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='paper_derivative_account'"
+        derivative_positions_schema_exists = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='paper_derivative_positions'"
         ).fetchone()
-    if derivative_account_exists and _market_session_open(current):
+    if derivative_positions_schema_exists and _market_session_open(current):
         try:
             from paper_trading.derivative_risk_worker import run_derivative_risk_cycle
             derivative_risk_result = run_derivative_risk_cycle(
