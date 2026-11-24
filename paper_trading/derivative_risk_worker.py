@@ -82,6 +82,11 @@ def _instrument(row):
     )
 
 
+def _halt_entries_for_risk_failure(db_path, reason):
+    from paper_trading.derivative_ledger import set_derivative_kill_switch
+    set_derivative_kill_switch(True, reason[:250], db_path=db_path)
+
+
 def run_derivative_risk_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None,
                               daily_loss_limit=None, max_quote_age_seconds=MAX_QUOTE_AGE_SECONDS):
     """Refresh every open contract, process long-position exits and update daily risk.
@@ -146,6 +151,9 @@ def run_derivative_risk_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None,
     still_open = _positions(db_path)
     missing = [p["contract_key"] for p in still_open if p["contract_key"] not in marked]
     if missing:
+        _halt_entries_for_risk_failure(
+            db_path, "Derivative risk marks incomplete; refresh all open positions before re-enabling entries."
+        )
         return {"status": "PARTIAL", "marked": len(marked), "closed": closed,
                 "failed": failed, "unmarked_open_positions": missing,
                 "daily_risk": None, "entries_must_remain_blocked": True,
@@ -171,6 +179,9 @@ def run_derivative_risk_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None,
         ).fetchone() if table else None
     if baseline is None:
         if current.time().replace(tzinfo=None) > clock_time(9, 30):
+            _halt_entries_for_risk_failure(
+                db_path, "Derivative opening-equity baseline missed; manual risk review required."
+            )
             return {"status": "RISK_BASELINE_MISSING", "marked": len(marked),
                     "closed": closed, "failed": failed, "daily_risk": None,
                     "entries_must_remain_blocked": True, "paper_only": True,
@@ -194,10 +205,16 @@ def run_derivative_risk_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None,
         except Exception as exc:
             failed.append({"contract_key": row["contract_key"],
                            "reason": f"{type(exc).__name__}: {str(exc)[:220]}"})
-    risk = update_derivative_daily_pnl_from_marks(
-        trading_day=day, now=current, loss_limit=daily_loss_limit,
-        db_path=db_path, max_mark_age_seconds=max_quote_age_seconds,
-    )
+    try:
+        risk = update_derivative_daily_pnl_from_marks(
+            trading_day=day, now=current, loss_limit=daily_loss_limit,
+            db_path=db_path, max_mark_age_seconds=max_quote_age_seconds,
+        )
+    except Exception:
+        _halt_entries_for_risk_failure(
+            db_path, "Derivative daily-risk calculation failed; manual risk review required."
+        )
+        raise
     return {"status": "COMPLETED", "marked": len(marked), "closed": closed,
             "failed": failed, "baseline": baseline_result, "daily_risk": risk,
             "entries_must_remain_blocked": bool(risk.get("breached")),
