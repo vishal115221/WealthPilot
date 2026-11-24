@@ -246,21 +246,28 @@ def ensure_derivative_safety_schema(db_path=DEFAULT_DB_PATH):
 
 
 def get_derivative_kill_switch(db_path=DEFAULT_DB_PATH):
+    """Compatibility view of the global Paper entry kill switch."""
     ensure_derivative_safety_schema(db_path)
     with _connect(db_path) as connection:
         row = connection.execute(
-            "SELECT * FROM paper_derivative_safety_controls WHERE id=1"
+            "SELECT entries_halted, reason, updated_at FROM paper_safety_controls WHERE id=1"
         ).fetchone()
+        limits = connection.execute(
+            "SELECT max_risk_fraction, max_open_positions FROM paper_derivative_safety_controls WHERE id=1"
+        ).fetchone()
+    if row is None:
+        raise RuntimeError("Shared Paper safety controls are not initialized.")
     return {
         "entries_halted": bool(row["entries_halted"]),
         "reason": row["reason"],
-        "max_risk_fraction": float(row["max_risk_fraction"]),
-        "max_open_positions": int(row["max_open_positions"]),
+        "max_risk_fraction": float(limits["max_risk_fraction"]),
+        "max_open_positions": int(limits["max_open_positions"]),
         "updated_at": row["updated_at"],
     }
 
 
 def set_derivative_kill_switch(enabled, reason=None, db_path=DEFAULT_DB_PATH):
+    """Set the global Paper entry kill switch for cash and derivatives together."""
     if not isinstance(enabled, bool):
         raise ValueError("enabled must be a boolean.")
     reason = str(reason).strip() if reason is not None else None
@@ -271,9 +278,12 @@ def set_derivative_kill_switch(enabled, reason=None, db_path=DEFAULT_DB_PATH):
     ensure_derivative_safety_schema(db_path)
     with _connect(db_path) as connection:
         connection.execute("""
-            UPDATE paper_derivative_safety_controls
-            SET entries_halted=?, reason=?, updated_at=CURRENT_TIMESTAMP
-            WHERE id=1
+            INSERT INTO paper_safety_controls (id, entries_halted, reason)
+            VALUES (1, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                entries_halted=excluded.entries_halted,
+                reason=excluded.reason,
+                updated_at=CURRENT_TIMESTAMP
         """, (int(enabled), reason if enabled else None))
     return get_derivative_kill_switch(db_path)
 
