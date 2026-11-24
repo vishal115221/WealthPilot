@@ -179,6 +179,16 @@ def test_proposal_builder_skips_candidates_that_cannot_fit_one_share(tmp_path):
     paper_db = tmp_path / "paper.db"
     approval_db = tmp_path / "approvals.db"
     initialize_ledger(100, db_path=paper_db)
+    preview_context = {
+        "daily_pnl": {
+            "trading_day": "2026-11-20",
+            "baseline_at": "2026-11-20T03:45:00+00:00",
+            "realized_pnl": 0.0,
+            "daily_mark_to_market_pnl": 0.0,
+            "updated_at": "2026-11-20T04:59:00+00:00",
+        },
+        "now": __import__("datetime").datetime.fromisoformat("2026-11-20T10:30:00+05:30"),
+    }
     signal = type("Signal", (), {
         "direction": "LONG", "research_only": True, "strategy": "SWING",
         "symbol": "EXPENSIVE", "score": 80, "entry_price": 500.0,
