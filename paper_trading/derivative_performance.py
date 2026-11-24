@@ -166,32 +166,49 @@ def get_derivative_performance(*, db_path=DEFAULT_DB_PATH):
 
 
 
-def _derivative_equity_paise(account, positions, now, max_mark_age_seconds):
+def _derivative_equity_paise(account, positions, cash_positions, now, max_mark_age_seconds):
+    """Calculate shared cash + cash-equity + derivative portfolio equity."""
     equity = int(account["available_cash_paise"]) + int(account["reserved_margin_paise"])
-    unmarked = []
-    stale = []
+    unmarked, stale = [], []
+    for row in cash_positions:
+        mark = row["mark_price_paise"]
+        mark_at = row["mark_updated_at"]
+        key = f'{row["exchange"]}:{row["symbol"]}'
+        if mark is None or not mark_at:
+            unmarked.append(key)
+            continue
+        timestamp = datetime.fromisoformat(str(mark_at).replace("Z", "+00:00"))
+        if timestamp.tzinfo is None:
+            stale.append(key)
+            continue
+        age = (now.astimezone(timezone.utc) - timestamp.astimezone(timezone.utc)).total_seconds()
+        if age < -2 or age > 120:
+            stale.append(key)
+            continue
+        equity += int(mark) * int(float(row["quantity"]))
     for row in positions:
         mark = row["mark_price_paise"]
         mark_at = row["mark_updated_at"]
+        key = row["contract_key"]
         if mark is None or not mark_at:
-            unmarked.append(row["contract_key"])
+            unmarked.append(key)
             continue
-        timestamp = datetime.fromisoformat(mark_at.replace("Z", "+00:00"))
+        timestamp = datetime.fromisoformat(str(mark_at).replace("Z", "+00:00"))
+        if timestamp.tzinfo is None:
+            stale.append(key)
+            continue
         age = (now.astimezone(timezone.utc) - timestamp.astimezone(timezone.utc)).total_seconds()
         if age < -2 or age > max_mark_age_seconds:
-            stale.append(row["contract_key"])
+            stale.append(key)
             continue
         quantity = int(row["quantity"])
         if row["instrument_kind"] == "OPTION":
-            # Long option asset value is the marked premium times units.
             equity += int(mark) * quantity
         else:
-            # Futures collateral is already represented by reserved margin;
-            # add only the contract's unrealized variation P&L.
             equity += (int(mark) - int(row["average_price_paise"])) * quantity
     if unmarked or stale:
         raise ValueError(
-            "Derivative equity cannot be calculated safely; "
+            "Combined portfolio equity cannot be calculated safely; "
             f"unmarked={unmarked}, stale={stale}."
         )
     return equity
@@ -225,8 +242,11 @@ def capture_derivative_daily_baseline(
         positions = connection.execute(
             "SELECT * FROM paper_derivative_positions"
         ).fetchall()
+        cash_positions = connection.execute(
+            "SELECT * FROM paper_positions WHERE quantity > 0"
+        ).fetchall()
         equity = _derivative_equity_paise(
-            account, positions, now, max_mark_age_seconds
+            account, positions, cash_positions, now, max_mark_age_seconds
         )
         connection.execute("""
             CREATE TABLE IF NOT EXISTS paper_derivative_daily_baselines (
@@ -283,12 +303,15 @@ def update_derivative_daily_pnl_from_marks(
         positions = connection.execute(
             "SELECT * FROM paper_derivative_positions"
         ).fetchall()
+        cash_positions = connection.execute(
+            "SELECT * FROM paper_positions WHERE quantity > 0"
+        ).fetchall()
     if baseline is None:
         raise RuntimeError("Derivative daily opening baseline is unavailable.")
     if account is None:
         raise RuntimeError("Derivative paper account is not initialized.")
     current_equity = _derivative_equity_paise(
-        account, positions, now, max_mark_age_seconds
+        account, positions, cash_positions, now, max_mark_age_seconds
     )
     daily_pnl = (current_equity - int(baseline["opening_equity_paise"])) / 100
     result = update_derivative_daily_loss(
