@@ -57,6 +57,7 @@ def test_long_option_buy_debits_premium_and_sell_realizes_net_pnl(tmp_path):
     after_buy = get_derivative_account(db)
     assert buy["fill_source"] == "ASK"
     assert after_buy["available_cash"] == 493500.0 - 6.5
+    assert get_derivative_positions(db)[0]["target_price_paise"] is None
     sell_quote = quote(bid="110.00", ask="110.05")
     sell = execute_derivative_paper_order(
         option(), side="SELL", lots=1, quote=sell_quote, now=NOW,
@@ -65,6 +66,37 @@ def test_long_option_buy_debits_premium_and_sell_realizes_net_pnl(tmp_path):
     assert sell["fill_source"] == "BID"
     assert sell["realized_pnl"] > 0
     assert get_derivative_positions(db) == []
+
+
+def test_long_option_target_is_persisted_and_migrates_existing_ledger(tmp_path):
+    import sqlite3
+
+    db = setup_db(tmp_path)
+    with sqlite3.connect(db) as connection:
+        connection.execute(
+            "ALTER TABLE paper_derivative_positions DROP COLUMN target_price_paise"
+        )
+    execute_derivative_paper_order(
+        option(), side="BUY", lots=1, quote=quote(), now=NOW,
+        stop_price=90, target_price=120, fee_rate=0, db_path=db,
+    )
+    position = get_derivative_positions(db)[0]
+    assert position["stop_price_paise"] == 9000
+    assert position["target_price_paise"] == 12000
+
+
+def test_long_option_target_must_exceed_fill_and_stop(tmp_path):
+    db = setup_db(tmp_path)
+    with pytest.raises(ValueError, match="above the simulated entry fill"):
+        execute_derivative_paper_order(
+            option(), side="BUY", lots=1, quote=quote(), now=NOW,
+            stop_price=90, target_price=100, fee_rate=0, db_path=db,
+        )
+    with pytest.raises(ValueError, match="above the protective stop"):
+        execute_derivative_paper_order(
+            option(), side="BUY", lots=1, quote=quote(), now=NOW,
+            stop_price=95, target_price=90, fee_rate=0, db_path=db,
+        )
 
 
 def test_future_buy_reserves_margin_and_sell_releases_margin_plus_pnl(tmp_path):
