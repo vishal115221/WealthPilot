@@ -1,4 +1,4 @@
-"""Mark-to-market and strategy-attributed derivative paper reporting.
+"""Mark-to-market and strategy-attributed F&O reporting with shared portfolio risk.
 
 Marks are supplied by the caller from a validated market-data snapshot. This
 module performs no network or broker calls and never changes cash/margin.
@@ -218,7 +218,7 @@ def capture_derivative_daily_baseline(
     *, trading_day, now, db_path=DEFAULT_DB_PATH,
     max_mark_age_seconds=10,
 ):
-    """Capture start-of-day equity; every open contract must have a fresh mark."""
+    """Capture shared-portfolio start-of-day equity; every open cash/F&O position must have a fresh mark."""
     from datetime import date
     from paper_trading.derivative_ledger import ensure_derivative_safety_schema
 
@@ -267,7 +267,7 @@ def update_derivative_daily_pnl_from_marks(
     *, trading_day, now, loss_limit, db_path=DEFAULT_DB_PATH,
     max_mark_age_seconds=10,
 ):
-    """Calculate derivative daily P&L from cash, collateral and fresh contract marks.
+    """Calculate combined cash-equity/F&O daily P&L from fresh position marks.
 
     Fails closed if no opening baseline exists or any open contract lacks a
     sufficiently fresh mark. A breached loss limit halts new derivative entries.
