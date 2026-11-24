@@ -224,13 +224,13 @@ def test_main_monitor_runs_derivative_daily_risk_cycle_when_subledger_exists(tmp
 
     db = tmp_path / "combined-paper.db"
     initialize_ledger(60000, db)
-    initialize_derivative_ledger(250000, db)
+    initialize_derivative_ledger(db_path=db)
     now = datetime(2026, 11, 24, 9, 20, tzinfo=IST)
 
     result = run_monitoring_cycle(db_path=db, now=now)
 
     assert result["derivative_risk"]["status"] == "COMPLETED"
-    assert result["derivative_risk"]["baseline"]["opening_equity"] == 250000
+    assert result["derivative_risk"]["baseline"]["opening_equity"] == 60000
     assert result["derivative_risk"]["daily_risk"]["breached"] is False
     assert get_derivative_daily_risk("2026-11-24", db)["breached"] is False
     assert result["broker_orders_placed"] == 0
