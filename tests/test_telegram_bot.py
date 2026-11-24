@@ -104,3 +104,77 @@ def test_telegram_execution_rejects_unknown_proposal_type_without_adapter_call(m
 
     assert called == []
 
+
+
+def test_decision_callback_can_be_retried_until_decision_is_persisted(isolated_state_db):
+    token = bot._store_callback("cash", "proposal-retry", "APPROVE")
+
+    first = bot._claim_callback(f"a:{token}", consume=False)
+    second = bot._claim_callback(f"a:{token}", consume=False)
+
+    assert first["token"] == second["token"] == token
+    with bot._connect() as conn:
+        consumed = conn.execute(
+            "SELECT consumed_at FROM telegram_callbacks WHERE token=?", (token,)
+        ).fetchone()[0]
+    assert consumed is None
+
+    bot._consume_callback(token)
+    with pytest.raises(bot.BotError, match="already used"):
+        bot._claim_callback(f"a:{token}", consume=False)
+
+
+def test_decision_callback_consume_is_atomic_and_one_time(isolated_state_db):
+    token = bot._store_callback("derivative", "proposal-retry-2", "REJECT")
+
+    bot._consume_callback(token)
+
+    with pytest.raises(bot.BotError, match="already used"):
+        bot._consume_callback(token)
+
+
+@pytest.mark.parametrize(
+    ("proposal_type", "decision", "state"),
+    [("cash", "APPROVE", "APPROVED"), ("derivative", "REJECT", "REJECTED")],
+)
+def test_telegram_decision_retry_accepts_only_same_persisted_decision(
+    isolated_state_db, monkeypatch, proposal_type, decision, state
+):
+    if proposal_type == "cash":
+        monkeypatch.setattr(
+            bot, "decide_trade_proposal",
+            lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("already decided")),
+        )
+        monkeypatch.setattr(
+            bot, "list_trade_proposals",
+            lambda **kwargs: [{"proposal_id": "p" * 64, "state": state}],
+        )
+    else:
+        monkeypatch.setattr(
+            bot, "decide_derivative_trade_proposal",
+            lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("already decided")),
+        )
+        monkeypatch.setattr(
+            bot, "list_derivative_trade_proposals",
+            lambda **kwargs: [{"proposal_id": "p" * 64, "state": state}],
+        )
+
+    result = bot._record_telegram_decision(proposal_type, "p" * 64, decision)
+    assert result["state"] == state
+    assert result["idempotent"] is True
+
+
+def test_telegram_decision_retry_does_not_accept_opposite_persisted_decision(
+    isolated_state_db, monkeypatch
+):
+    monkeypatch.setattr(
+        bot, "decide_trade_proposal",
+        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("already decided")),
+    )
+    monkeypatch.setattr(
+        bot, "list_trade_proposals",
+        lambda **kwargs: [{"proposal_id": "p" * 64, "state": "REJECTED"}],
+    )
+
+    with pytest.raises(RuntimeError, match="already decided"):
+        bot._record_telegram_decision("cash", "p" * 64, "APPROVE")
