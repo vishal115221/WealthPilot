@@ -121,6 +121,7 @@ def _connect(db_path):
 
 def initialize_derivative_approval_store(db_path=DEFAULT_DB_PATH):
     with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
         conn.execute("""CREATE TABLE IF NOT EXISTS derivative_trade_proposals (
             proposal_id TEXT PRIMARY KEY, payload_json TEXT NOT NULL,
             state TEXT NOT NULL CHECK(state IN ('PENDING','APPROVED','REJECTED','EXPIRED')),
