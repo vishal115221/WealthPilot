@@ -224,3 +224,60 @@ def create_option_proposals_from_scan(
         "execution_performed": False,
         "note": "Only long-option proposals passing quote, daily-risk, capability, kill-switch, lot-size, cash and stop-risk checks enter the derivative approval inbox. Futures remain research-only.",
     }
+
+
+
+def run_zerodha_fno_scan_to_approval_inbox(
+    *,
+    horizon="INTRADAY",
+    now,
+    daily_risk,
+    store=None,
+    progress_callback=None,
+    approval_db_path=None,
+    derivative_db_path=None,
+    capability_db_path=None,
+    max_quote_age_seconds=10,
+    max_daily_risk_age_seconds=120,
+):
+    """Run the production Zerodha F&O scan and create eligible PENDING proposals.
+
+    This is the explicit production orchestration boundary joining the real
+    scanner output to the approval pipeline. It never approves or executes.
+    The daily-risk snapshot must already have been refreshed from the trusted
+    daily equity/marking process; stale or missing snapshots fail closed.
+    """
+    if not isinstance(now, datetime) or now.tzinfo is None:
+        raise ValueError("now must be a timezone-aware datetime.")
+
+    from scanner.fno_scanner import scan_zerodha_fno_universe
+
+    scan_result = scan_zerodha_fno_universe(
+        horizon=horizon,
+        store=store,
+        progress_callback=progress_callback,
+    )
+    proposals = create_option_proposals_from_scan(
+        scan_result,
+        now=now,
+        daily_risk=daily_risk,
+        approval_db_path=approval_db_path,
+        derivative_db_path=derivative_db_path,
+        capability_db_path=capability_db_path,
+        max_quote_age_seconds=max_quote_age_seconds,
+        max_daily_risk_age_seconds=max_daily_risk_age_seconds,
+    )
+    return {
+        "scan": {
+            "horizon": scan_result.get("horizon"),
+            "universe_count": scan_result.get("universe_count", 0),
+            "setup_count": scan_result.get("setup_count", 0),
+            "candidate_count": scan_result.get("candidate_count", 0),
+            "error_count": len(scan_result.get("errors", [])),
+            "errors": scan_result.get("errors", []),
+            "research_only": scan_result.get("research_only") is True,
+        },
+        "proposals": proposals,
+        "approval_required": True,
+        "execution_performed": False,
+    }
