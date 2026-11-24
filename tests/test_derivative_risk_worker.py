@@ -5,6 +5,7 @@ import pytest
 
 from paper_trading.derivative_ledger import (
     get_derivative_daily_risk,
+    get_derivative_kill_switch,
     initialize_derivative_ledger,
 )
 from paper_trading.derivative_risk_worker import run_derivative_risk_cycle
@@ -38,3 +39,4 @@ def test_daily_risk_worker_fails_closed_if_first_baseline_is_missed(tmp_path):
     assert result["status"] == "RISK_BASELINE_MISSING"
     assert result["entries_must_remain_blocked"] is True
     assert get_derivative_daily_risk("2026-11-24", db) is None
+    assert get_derivative_kill_switch(db)["entries_halted"] is True
