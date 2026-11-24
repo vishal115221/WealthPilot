@@ -237,6 +237,15 @@ def run_monitoring_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None, atr_
                 max_quote_age_seconds=DERIVATIVE_MAX_QUOTE_AGE_SECONDS,
             )
         except Exception as exc:
+            try:
+                from paper_trading.derivative_ledger import set_derivative_kill_switch
+                set_derivative_kill_switch(
+                    True,
+                    "Derivative risk worker failed; manual risk review required.",
+                    db_path=db_path,
+                )
+            except Exception:
+                pass
             derivative_risk_result = {
                 "status": "ERROR", "marked": 0, "closed": [],
                 "failed": [{"reason": f"{type(exc).__name__}: {str(exc)[:250]}"}],
