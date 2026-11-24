@@ -97,7 +97,7 @@ def execute_derivative_paper_order(
     max_quote_age_seconds=10, max_spread_fraction=0.02,
     strategy_version=None, stop_price=None, db_path=DEFAULT_DB_PATH,
     capability_db_path=None, entry_path=EntryPath.MANUAL,
-    authorization_token=None, runtime_db_path=None,
+    authorization_token=None, runtime_db_path=None, proposal_id=None,
 ):
     """Execute a simulated long-only NFO trade in one SQLite transaction.
 
@@ -147,6 +147,13 @@ def execute_derivative_paper_order(
         if not strategy_version or len(strategy_version) > 100:
             raise ValueError("strategy_version must contain 1 to 100 characters.")
 
+    if proposal_id is not None and (
+        not isinstance(proposal_id, str)
+        or len(proposal_id) != 64
+        or any(ch not in "0123456789abcdef" for ch in proposal_id)
+    ):
+        raise ValueError("proposal_id must be a lowercase SHA-256 ID.")
+
     fill = _validated_fill(
         instrument, side, quote, now, max_quote_age_seconds, spread_limit
     )
@@ -181,6 +188,37 @@ def execute_derivative_paper_order(
 
     with _connect(db_path) as connection:
         connection.execute("BEGIN IMMEDIATE")
+        if proposal_id is not None:
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS paper_derivative_proposal_executions (
+                    proposal_id TEXT PRIMARY KEY,
+                    order_id INTEGER NOT NULL UNIQUE,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (order_id) REFERENCES paper_derivative_orders(id)
+                )
+            """)
+            prior = connection.execute("""
+                SELECT o.*, t.realized_pnl_paise
+                FROM paper_derivative_proposal_executions p
+                JOIN paper_derivative_orders o ON o.id=p.order_id
+                JOIN paper_derivative_trades t ON t.order_id=o.id
+                WHERE p.proposal_id=?
+            """, (proposal_id,)).fetchone()
+            if prior is not None:
+                return {
+                    "order_id": prior["id"],
+                    "contract_key": prior["contract_key"],
+                    "side": prior["side"],
+                    "lots": prior["lots"],
+                    "quantity": prior["quantity"],
+                    "fill_price": prior["price_paise"] / 100,
+                    "fees": prior["fees_paise"] / 100,
+                    "realized_pnl": prior["realized_pnl_paise"] / 100,
+                    "status": prior["status"],
+                    "fill_source": "ASK" if prior["side"] == "BUY" else "BID",
+                    "margin_model": "RECOVERED_PRIOR_PAPER_FILL",
+                    "duplicate": True,
+                }
         account = connection.execute(
             "SELECT * FROM paper_derivative_account WHERE id=1"
         ).fetchone()
@@ -310,6 +348,11 @@ def execute_derivative_paper_order(
             quantity, fill_paise, fee_paise, instrument.strategy, strategy_version,
         ))
         order_id = order.lastrowid
+        if proposal_id is not None:
+            connection.execute(
+                "INSERT INTO paper_derivative_proposal_executions(proposal_id,order_id) VALUES(?,?)",
+                (proposal_id, order_id),
+            )
         connection.execute("""
             INSERT INTO paper_derivative_trades (
                 order_id, contract_key, symbol, side, lots, quantity,
@@ -336,4 +379,44 @@ def execute_derivative_paper_order(
         "realized_pnl": realized / 100,
         "status": "FILLED", "fill_source": "ASK" if side == "BUY" else "BID",
         "margin_model": "ESTIMATED_PER_LOT" if instrument.kind == "FUTURE" else "PREMIUM_PAID",
+    }
+
+
+def get_derivative_proposal_execution(proposal_id, db_path=DEFAULT_DB_PATH):
+    """Return the committed derivative Paper fill linked to a proposal ID."""
+    if (
+        not isinstance(proposal_id, str)
+        or len(proposal_id) != 64
+        or any(ch not in "0123456789abcdef" for ch in proposal_id)
+    ):
+        raise ValueError("proposal_id must be a lowercase SHA-256 ID.")
+    with _connect(db_path) as connection:
+        table = connection.execute("""
+            SELECT 1 FROM sqlite_master
+            WHERE type='table' AND name='paper_derivative_proposal_executions'
+        """).fetchone()
+        if table is None:
+            return None
+        row = connection.execute("""
+            SELECT o.*, t.realized_pnl_paise
+            FROM paper_derivative_proposal_executions p
+            JOIN paper_derivative_orders o ON o.id=p.order_id
+            JOIN paper_derivative_trades t ON t.order_id=o.id
+            WHERE p.proposal_id=?
+        """, (proposal_id,)).fetchone()
+    if row is None:
+        return None
+    return {
+        "order_id": row["id"],
+        "contract_key": row["contract_key"],
+        "side": row["side"],
+        "lots": row["lots"],
+        "quantity": row["quantity"],
+        "fill_price": row["price_paise"] / 100,
+        "fees": row["fees_paise"] / 100,
+        "realized_pnl": row["realized_pnl_paise"] / 100,
+        "status": row["status"],
+        "fill_source": "ASK" if row["side"] == "BUY" else "BID",
+        "margin_model": "RECOVERED_PRIOR_PAPER_FILL",
+        "duplicate": True,
     }
