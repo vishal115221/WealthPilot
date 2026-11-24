@@ -320,44 +320,49 @@ def run_zerodha_fno_scan_to_approval_inbox(
     max_quote_age_seconds=10,
     max_daily_risk_age_seconds=120,
 ):
-    """Run the production Zerodha F&O scan and create eligible PENDING proposals.
+    """Run one serialized Zerodha F&O scan-to-inbox workflow.
 
-    This is the explicit production orchestration boundary joining the real
-    scanner output to the approval pipeline. It never approves or executes.
-    The daily-risk snapshot must already have been refreshed from the trusted
-    daily equity/marking process; stale or missing snapshots fail closed.
+    A database-backed lease serializes the complete scan and proposal creation
+    across processes. It never approves or executes. A crashed process releases
+    the lease automatically after its bounded expiry.
     """
     if not isinstance(now, datetime) or now.tzinfo is None:
         raise ValueError("now must be a timezone-aware datetime.")
 
     from scanner.fno_scanner import scan_zerodha_fno_universe
+    from trading_modes.derivative_trade_approval import (
+        DEFAULT_DB_PATH,
+        derivative_proposal_pipeline_lock,
+    )
 
-    scan_result = scan_zerodha_fno_universe(
-        horizon=horizon,
-        store=store,
-        progress_callback=progress_callback,
-    )
-    proposals = create_option_proposals_from_scan(
-        scan_result,
-        now=now,
-        daily_risk=daily_risk,
-        approval_db_path=approval_db_path,
-        derivative_db_path=derivative_db_path,
-        capability_db_path=capability_db_path,
-        max_quote_age_seconds=max_quote_age_seconds,
-        max_daily_risk_age_seconds=max_daily_risk_age_seconds,
-    )
-    return {
-        "scan": {
-            "horizon": scan_result.get("horizon"),
-            "universe_count": scan_result.get("universe_count", 0),
-            "setup_count": scan_result.get("setup_count", 0),
-            "candidate_count": scan_result.get("candidate_count", 0),
-            "error_count": len(scan_result.get("errors", [])),
-            "errors": scan_result.get("errors", []),
-            "research_only": scan_result.get("research_only") is True,
-        },
-        "proposals": proposals,
-        "approval_required": True,
-        "execution_performed": False,
-    }
+    lock_db = DEFAULT_DB_PATH if approval_db_path is None else approval_db_path
+    with derivative_proposal_pipeline_lock(lock_db):
+        scan_result = scan_zerodha_fno_universe(
+            horizon=horizon,
+            store=store,
+            progress_callback=progress_callback,
+        )
+        proposals = create_option_proposals_from_scan(
+            scan_result,
+            now=now,
+            daily_risk=daily_risk,
+            approval_db_path=approval_db_path,
+            derivative_db_path=derivative_db_path,
+            capability_db_path=capability_db_path,
+            max_quote_age_seconds=max_quote_age_seconds,
+            max_daily_risk_age_seconds=max_daily_risk_age_seconds,
+        )
+        return {
+            "scan": {
+                "horizon": scan_result.get("horizon"),
+                "universe_count": scan_result.get("universe_count", 0),
+                "setup_count": scan_result.get("setup_count", 0),
+                "candidate_count": scan_result.get("candidate_count", 0),
+                "error_count": len(scan_result.get("errors", [])),
+                "errors": scan_result.get("errors", []),
+                "research_only": scan_result.get("research_only") is True,
+            },
+            "proposals": proposals,
+            "approval_required": True,
+            "execution_performed": False,
+        }
