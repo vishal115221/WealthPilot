@@ -105,7 +105,10 @@ def build_paper_trade_preview(
         entry = float(setup["entry_reference"])
         stop = float(setup["stop_loss"])
         target_1 = float(setup["target_1"])
-        target_2 = float(setup["target_2"])
+        target_2 = (
+            float(setup["target_2"])
+            if setup.get("target_2") is not None else None
+        )
         cost_bps = float(round_trip_cost_bps)
         fee = float(fee_rate)
         day_pnl = float(daily_pnl["realized_pnl"]) + float(
@@ -114,13 +117,15 @@ def build_paper_trade_preview(
     except (KeyError, TypeError, ValueError):
         return block("Required account, setup, cost or P&L values are invalid.")
 
-    values = [cash, entry, stop, target_1, target_2, cost_bps, fee, day_pnl]
+    values = [cash, entry, stop, target_1, cost_bps, fee, day_pnl]
+    if target_2 is not None:
+        values.append(target_2)
     if not all(isfinite(value) for value in values):
         return block("Preview inputs must be finite numbers.")
     if cash <= 0 or entry <= 0 or stop <= 0 or stop >= entry:
         return block("Available cash and entry/stop prices are invalid.")
-    if target_1 <= entry or target_2 <= target_1:
-        return block("Targets must be above entry and Target 2 above Target 1.")
+    if target_1 <= entry or (target_2 is not None and target_2 <= target_1):
+        return block("Targets must be above entry and Target 2 above Target 1 when supplied.")
     if not 0 <= cost_bps <= 500 or not 0 <= fee < 1:
         return block("Cost assumption or simulated fee rate is outside allowed bounds.")
 
@@ -176,7 +181,7 @@ def build_paper_trade_preview(
         "entry_price": round(entry, 2),
         "stop_loss": round(stop, 2),
         "target_1": round(target_1, 2),
-        "target_2": round(target_2, 2),
+        "target_2": round(target_2, 2) if target_2 is not None else None,
         "estimated_stop_risk": round(stop_risk, 2),
         "estimated_round_trip_cost": round(round_trip_cost, 2),
         "estimated_total_risk": round(total_risk, 2),
