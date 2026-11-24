@@ -302,22 +302,35 @@ def decide_derivative_trade_proposal(
     return {"proposal_id": proposal_id, "state": state, "execution_performed": False}
 
 
-def _claim_approved_proposal(proposal_id, db_path):
+def _claim_approved_proposal(
+    proposal_id, db_path, *, now,
+    max_proposal_age_seconds=DEFAULT_PROPOSAL_MAX_AGE_SECONDS,
+):
     initialize_derivative_approval_store(db_path)
+    expiration_reason = None
+    payload_json = None
     with _connect(db_path) as conn:
+        conn.row_factory = sqlite3.Row
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT * FROM derivative_trade_proposals WHERE proposal_id=?", (proposal_id,)).fetchone()
         if row is None:
             raise KeyError("Derivative proposal was not found.")
-        payload_json = row[1]
+        payload_json = row["payload_json"]
         if hashlib.sha256(payload_json.encode("utf-8")).hexdigest() != proposal_id:
             raise RuntimeError("Derivative proposal integrity check failed.")
-        if row[2] != "APPROVED":
-            raise RuntimeError(f"Proposal must be APPROVED; current state is {row[2]}.")
-        if row[3] != "NOT_EXECUTED":
-            raise RuntimeError(f"Proposal execution is already {row[3]}; duplicate execution blocked.")
-        conn.execute("UPDATE derivative_trade_proposals SET execution_status='EXECUTING',updated_at=? WHERE proposal_id=? AND execution_status='NOT_EXECUTED'",
-                     (_now(), proposal_id))
+        if row["state"] != "APPROVED":
+            raise RuntimeError(f"Proposal must be APPROVED; current state is {row['state']}.")
+        if row["execution_status"] != "NOT_EXECUTED":
+            raise RuntimeError(f"Proposal execution is already {row['execution_status']}; duplicate execution blocked.")
+        expiration_reason = _expire_proposal_row(conn, row, now, max_proposal_age_seconds)
+        if expiration_reason is None:
+            conn.execute(
+                "UPDATE derivative_trade_proposals SET execution_status='EXECUTING',updated_at=? "
+                "WHERE proposal_id=? AND execution_status='NOT_EXECUTED'",
+                (now.astimezone(timezone.utc).isoformat(), proposal_id),
+            )
+    if expiration_reason:
+        raise RuntimeError(expiration_reason)
     return json.loads(payload_json)
 
 
@@ -325,6 +338,7 @@ def execute_approved_derivative_paper_proposal(
     proposal_id, *, quote, now, fee_rate=0.001, max_quote_age_seconds=10,
     max_spread_fraction=0.02, db_path=DEFAULT_DB_PATH,
     ledger_db_path=None, capability_db_path=None, runtime_db_path=None,
+    max_proposal_age_seconds=DEFAULT_PROPOSAL_MAX_AGE_SECONDS,
 ):
     """Claim and execute once, recovering an already-committed Paper fill on retry.
 
@@ -371,7 +385,10 @@ def execute_approved_derivative_paper_proposal(
             )
         return {**prior, "proposal_id": proposal_id, "execution_status": "EXECUTED"}
 
-    payload = _claim_approved_proposal(proposal_id, db_path)
+    payload = _claim_approved_proposal(
+        proposal_id, db_path, now=now,
+        max_proposal_age_seconds=max_proposal_age_seconds,
+    )
     instrument = PaperInstrument(
         symbol=payload["symbol"], exchange=payload["exchange"],
         kind=payload["instrument_kind"], strategy=payload["strategy"],
