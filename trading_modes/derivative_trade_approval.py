@@ -278,22 +278,27 @@ def decide_derivative_trade_proposal(
     if not isinstance(current, datetime) or current.tzinfo is None:
         raise ValueError("now must be a timezone-aware datetime.")
     stamp = current.astimezone(timezone.utc).isoformat()
+    expiration_reason = None
+    decision_error = None
     with _connect(db_path) as conn:
+        conn.row_factory = sqlite3.Row
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT * FROM derivative_trade_proposals WHERE proposal_id=?", (proposal_id,)).fetchone()
         if row is None:
             raise KeyError("Derivative proposal was not found.")
         if row["state"] == "PENDING":
-            conn.row_factory = sqlite3.Row
-            reason_expired = _expire_proposal_row(conn, row, current, max_proposal_age_seconds)
-            if reason_expired:
-                raise RuntimeError(reason_expired)
-        if row["state"] != "PENDING":
-            raise RuntimeError(f"Proposal is already {row['state']} and cannot be changed.")
-        conn.execute("UPDATE derivative_trade_proposals SET state=?,updated_at=?,decided_by=?,decision_reason=? WHERE proposal_id=? AND state='PENDING'",
-                     (state, stamp, decided_by.strip(), reason.strip(), proposal_id))
-        conn.execute("INSERT INTO derivative_proposal_events(proposal_id,event_type,payload_json,created_at) VALUES(?,?,?,?)",
-                     (proposal_id, state, _canonical({"proposal_id": proposal_id, "state": state}), stamp))
+            expiration_reason = _expire_proposal_row(conn, row, current, max_proposal_age_seconds)
+        if expiration_reason:
+            decision_error = expiration_reason
+        elif row["state"] != "PENDING":
+            decision_error = f"Proposal is already {row['state']} and cannot be changed."
+        else:
+            conn.execute("UPDATE derivative_trade_proposals SET state=?,updated_at=?,decided_by=?,decision_reason=? WHERE proposal_id=? AND state='PENDING'",
+                         (state, stamp, decided_by.strip(), reason.strip(), proposal_id))
+            conn.execute("INSERT INTO derivative_proposal_events(proposal_id,event_type,payload_json,created_at) VALUES(?,?,?,?)",
+                         (proposal_id, state, _canonical({"proposal_id": proposal_id, "state": state}), stamp))
+    if decision_error:
+        raise RuntimeError(decision_error)
     return {"proposal_id": proposal_id, "state": state, "execution_performed": False}
 
 
