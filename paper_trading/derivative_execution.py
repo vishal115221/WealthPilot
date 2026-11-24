@@ -191,8 +191,17 @@ def execute_derivative_paper_order(
             raise ValueError("A protective stop price is mandatory for derivative paper entries.")
         if stop >= fill:
             raise ValueError("Protective stop must be below the simulated long entry fill.")
+        if target is not None and target <= stop:
+            raise ValueError("Long-option target must be above the protective stop.")
 
     with _connect(db_path) as connection:
+        columns = {row["name"] for row in connection.execute(
+            "PRAGMA table_info(paper_derivative_positions)"
+        ).fetchall()}
+        if "target_price_paise" not in columns:
+            connection.execute(
+                "ALTER TABLE paper_derivative_positions ADD COLUMN target_price_paise INTEGER"
+            )
         connection.execute("BEGIN IMMEDIATE")
         if proposal_id is not None:
             connection.execute("""
