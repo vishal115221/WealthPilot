@@ -3079,7 +3079,7 @@ def render_fno_approval_inbox():
     page_header("F&O Approval Inbox","Options-only paper proposals · human approval · fresh quote and risk revalidation")
     st.metric("Operating mode",mode)
     if mode!="SEMI_AUTOMATED": st.warning("Set Operating mode to SEMI_AUTOMATED in the sidebar before approving and executing proposals.")
-    status=st.selectbox("Proposal status",["PENDING","APPROVED","REJECTED","ALL"],key="wp_fno_approval_filter")
+    status=st.selectbox("Proposal status",["PENDING","APPROVED","REJECTED","EXPIRED","ALL"],key="wp_fno_approval_filter")
     items=list_derivative_trade_proposals(state=None if status=="ALL" else status,limit=200)
     if not items: st.info("No F&O proposals. Create one from a qualified option candidate in F&O Scanner."); return
     for item in items:
@@ -3794,25 +3794,71 @@ def render_fno_scanner():
     horizon = controls[0].selectbox("Time horizon", ["INTRADAY", "SWING"], key="wp_fno_horizon")
     controls[1].caption("Intraday: 5-minute candles · Swing: daily candles")
     controls[2].caption("Universe: active stock F&O underlyings")
-    if st.button("Run full F&O scan", type="primary", key="wp_run_fno_scan"):
+    if st.button("Run F&O scan and prepare eligible proposals", type="primary", key="wp_run_fno_scan"):
         progress = st.progress(0.0, text="Preparing F&O scan...")
         status = st.empty()
         try:
+            from datetime import datetime
+            from zoneinfo import ZoneInfo
             from scanner.fno_scanner import scan_zerodha_fno_universe
+            from paper_trading.derivative_ledger import (
+                DEFAULT_DB_PATH as DERIVATIVE_DB_PATH,
+                get_derivative_daily_risk,
+            )
+            from scanner.fno_proposal_pipeline import create_option_proposals_from_scan
+
             def update_progress(item):
                 total = max(int(item.get("total", 1)), 1)
                 completed = int(item.get("completed", 0))
-                progress.progress(min(completed / total, 1.0),
-                                  text=f"Scanning {item.get('underlying', '')} ({completed}/{total})")
+                progress.progress(
+                    min(completed / total, 1.0),
+                    text=f"Scanning {item.get('underlying', '')} ({completed}/{total})",
+                )
+
             with st.spinner("Fetching Zerodha candles and option quotes..."):
-                result = scan_zerodha_fno_universe(horizon=horizon, progress_callback=update_progress)
+                result = scan_zerodha_fno_universe(
+                    horizon=horizon,
+                    progress_callback=update_progress,
+                )
             st.session_state["wp_fno_scan_result"] = result
+
+            # Proposal creation is deliberately routed through the same
+            # persisted daily-risk, quote-age, cash-sizing, position-limit,
+            # kill-switch and reservation pipeline used by the service layer.
+            now = datetime.now(ZoneInfo("Asia/Kolkata"))
+            trading_day = now.date().isoformat()
+            daily_risk = get_derivative_daily_risk(
+                trading_day, DERIVATIVE_DB_PATH,
+            )
+            if daily_risk is None:
+                st.session_state["wp_fno_proposal_result"] = None
+                status.warning(
+                    "Research scan completed, but no current persisted F&O daily-risk "
+                    "snapshot exists. Proposal creation is blocked until the daily "
+                    "opening-equity baseline and fresh position marks are recorded."
+                )
+            else:
+                proposal_result = create_option_proposals_from_scan(
+                    result,
+                    now=now,
+                    daily_risk=daily_risk,
+                    derivative_db_path=DERIVATIVE_DB_PATH,
+                )
+                st.session_state["wp_fno_proposal_result"] = proposal_result
+                status.success(
+                    f"Scanned {result['universe_count']} underlyings · "
+                    f"{result['setup_count']} directional setups · "
+                    f"{result['candidate_count']} option candidates · "
+                    f"{proposal_result['created_count']} approval proposals created/reused"
+                )
             progress.progress(1.0, text="F&O scan completed")
-            status.success(f"Scanned {result['universe_count']} underlyings · {result['setup_count']} directional setups · {result['candidate_count']} option candidates")
         except Exception as exc:
             progress.empty()
-            status.error(f"F&O scan failed: {exc}")
-            st.caption("Confirm Zerodha login, refresh the NFO catalogue, and verify F&O research is enabled.")
+            status.error(f"F&O scan or proposal preparation failed: {exc}")
+            st.caption(
+                "Confirm Zerodha login, refresh the NFO catalogue, and verify "
+                "F&O research and Paper risk readiness."
+            )
     result = st.session_state.get("wp_fno_scan_result")
     if not result:
         st.info("Refresh the NFO instrument master from Markets & Opportunities, then run the scan. Results appear here after the first successful scan.")
@@ -3853,29 +3899,31 @@ def render_fno_scanner():
         st.caption("Option candidates require live quotes, non-zero volume/OI, usable bid/ask depth and a maximum 3% quoted spread. Premium levels use option ATR.")
         if option_rows:
             display_table(option_rows)
-            st.caption("Create a proposal only when the scan quote has an exchange timestamp. The quote is research evidence; execution always fetches a new quote.")
-            for candidate in [x for x in result["results"] if x["status"] == "RESEARCH_CANDIDATE"]:
-                contract = candidate.get("option_contract")
-                stamp = candidate.get("quote_timestamp")
-                with st.expander(f'{candidate["underlying"]} · {candidate["recommendation"]} · {candidate["contract_symbol"]}'):
-                    st.write({"Expiry": candidate["expiry"], "Strike": candidate["strike"], "Lot size": candidate["lot_size"], "Research premium": candidate["entry_premium"], "Stop": candidate["premium_stop_loss"], "Quote timestamp": str(stamp)})
-                    lots = st.number_input("Lots", min_value=1, max_value=5, value=1, key=f'wp_fno_lots_{candidate["contract_symbol"]}')
-                    if st.button("Create approval proposal", key=f'wp_fno_propose_{candidate["contract_symbol"]}', disabled=not bool(stamp) or contract is None):
-                        try:
-                            from decimal import Decimal
-                            from paper_trading.instrument_models import PaperInstrument
-                            from trading_modes.derivative_trade_approval import DerivativeTradeProposal, create_derivative_trade_proposal
-                            quote_time = stamp.isoformat() if hasattr(stamp, "isoformat") else str(stamp)
-                            instrument = PaperInstrument(symbol=contract.provider_symbol or contract.symbol, exchange="NFO", kind="OPTION", strategy="OPTIONS", lot_size=int(contract.lot_size), tick_size=Decimal(str(contract.tick_size)), underlying=str(contract.underlying_symbol), expiry=contract.expiry, strike=Decimal(str(contract.strike)), option_right=contract.option_type.value, holding_style=horizon)
-                            from decimal import ROUND_FLOOR
-                            raw_stop = Decimal(str(candidate["premium_stop_loss"]))
-                            tick = Decimal(str(contract.tick_size))
-                            aligned_stop = (raw_stop / tick).to_integral_value(rounding=ROUND_FLOOR) * tick
-                            proposal = DerivativeTradeProposal(instrument=instrument, lots=int(lots), stop_price=str(aligned_stop), data_source="Zerodha Kite NFO options quote", data_as_of=quote_time, rationale=(candidate["reason"], f'{horizon} trend and option premium ATR confluence'), risk_flags=("Paper trading only", "Long option premium; maximum loss is premium paid plus fees"))
-                            created = create_derivative_trade_proposal(proposal)
-                            st.success(f'Proposal {created["proposal_id"][:12]} created. Review it in F&O Approval Inbox.')
-                        except Exception as exc:
-                            st.error(f"Proposal was not created: {exc}")
+            st.caption(
+                "Qualified option candidates are passed through deterministic Paper risk sizing. "
+                "Proposal creation requires a fresh quote, a current persisted daily-risk "
+                "snapshot, available reserved cash and a free position slot. Execution "
+                "always fetches a separate fresh quote after explicit approval."
+            )
+            proposal_result = st.session_state.get("wp_fno_proposal_result")
+            if proposal_result is not None:
+                st.metric("Approval proposals created or reused", proposal_result["created_count"])
+                if proposal_result["created"]:
+                    display_table([{
+                        "Proposal": item["proposal_id"][:12],
+                        "State": item["state"],
+                        "Reused": item.get("reused", False),
+                    } for item in proposal_result["created"]])
+                if proposal_result["skipped"]:
+                    with st.expander(
+                        f"Candidates blocked by risk/data checks ({len(proposal_result['skipped'])})"
+                    ):
+                        display_table(proposal_result["skipped"])
+            elif st.session_state.get("wp_fno_scan_result") is result:
+                st.info(
+                    "This scan has not created proposals. Run the scan again after "
+                    "the F&O daily-risk snapshot is ready."
+                )
         else:
             st.info("No option contract passed all current signal, quote, liquidity and history checks.")
     with tab_all:
