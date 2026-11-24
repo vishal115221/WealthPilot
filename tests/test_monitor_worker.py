@@ -213,3 +213,24 @@ def test_market_calendar_exposes_timezone_aware_nfo_session_close():
 
     assert close_at.tzinfo is not None
     assert close_at.astimezone(timezone.utc).isoformat() == "2026-11-16T10:00:00+00:00"
+
+
+
+def test_main_monitor_runs_derivative_daily_risk_cycle_when_subledger_exists(tmp_path):
+    from paper_trading.derivative_ledger import (
+        get_derivative_daily_risk,
+        initialize_derivative_ledger,
+    )
+
+    db = tmp_path / "combined-paper.db"
+    initialize_ledger(60000, db)
+    initialize_derivative_ledger(250000, db)
+    now = datetime(2026, 11, 24, 9, 20, tzinfo=IST)
+
+    result = run_monitoring_cycle(db_path=db, now=now)
+
+    assert result["derivative_risk"]["status"] == "COMPLETED"
+    assert result["derivative_risk"]["baseline"]["opening_equity"] == 250000
+    assert result["derivative_risk"]["daily_risk"]["breached"] is False
+    assert get_derivative_daily_risk("2026-11-24", db)["breached"] is False
+    assert result["broker_orders_placed"] == 0
