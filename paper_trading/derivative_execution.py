@@ -141,7 +141,12 @@ def execute_derivative_paper_order(
         raise ValueError("max_spread_fraction must be between 0 and 10%.")
     if not isinstance(now, datetime) or now.tzinfo is None:
         raise ValueError("now must be a timezone-aware datetime.")
-    if instrument.expiry < now.date():
+    # NFO contract expiry is defined by the Indian exchange calendar.
+    # Compare against IST rather than UTC to avoid accepting an expired
+    # contract during the UTC/IST date-boundary window.
+    from zoneinfo import ZoneInfo
+    exchange_today = now.astimezone(ZoneInfo("Asia/Kolkata")).date()
+    if instrument.expiry < exchange_today:
         raise ValueError("Expired derivative contracts cannot be traded.")
     if strategy_version is not None:
         strategy_version = str(strategy_version).strip()
