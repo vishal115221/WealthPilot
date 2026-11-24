@@ -16,6 +16,7 @@ from pathlib import Path
 import sqlite3
 
 from paper_trading.instrument_models import PaperInstrument
+from paper_trading.derivative_ledger import DEFAULT_DB_PATH as DEFAULT_DERIVATIVE_LEDGER_DB_PATH
 
 
 DEFAULT_DB_PATH = Path("data/derivative_trade_approval.db")
@@ -226,7 +227,7 @@ def execute_approved_derivative_paper_proposal(
 
     # If the Paper ledger committed before a process crash, recover that exact
     # fill and repair the approval record instead of creating a second order.
-    prior = get_derivative_proposal_execution(proposal_id, ledger_db_path or DEFAULT_DB_PATH)
+    prior = get_derivative_proposal_execution(proposal_id, ledger_db_path or DEFAULT_DERIVATIVE_LEDGER_DB_PATH)
     if prior is not None:
         initialize_derivative_approval_store(db_path)
         with _connect(db_path) as conn:
