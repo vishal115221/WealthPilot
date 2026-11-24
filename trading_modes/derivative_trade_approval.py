@@ -46,6 +46,7 @@ class DerivativeTradeProposal:
     strategy_version: str = "derivative-v1"
     research_only: bool = True
     target_price: str | None = None
+    estimated_entry_price: str | None = None
 
     def to_record(self):
         item = self.instrument
@@ -54,11 +55,19 @@ class DerivativeTradeProposal:
         item.validate_lot_quantity(self.lots)
         stop = item.validate_price(self.stop_price)
         target = item.validate_price(self.target_price) if self.target_price is not None else None
+        estimated_entry = (
+            item.validate_price(self.estimated_entry_price)
+            if self.estimated_entry_price is not None else None
+        )
         if item.kind == "OPTION":
+            if estimated_entry is not None and estimated_entry <= stop:
+                raise ValueError("Long-option estimated entry must be above the protective stop.")
             if target is not None and target <= stop:
                 raise ValueError("Long-option target must be above the protective stop.")
-        elif target is not None:
-            raise ValueError("Target price is currently supported for option proposals only.")
+            if target is not None and estimated_entry is not None and target <= estimated_entry:
+                raise ValueError("Long-option target must be above the estimated entry.")
+        elif target is not None or estimated_entry is not None:
+            raise ValueError("Target and estimated entry prices are currently supported for option proposals only.")
         if not isinstance(self.data_source, str) or "zerodha" not in self.data_source.lower():
             raise ValueError("Proposal data_source must identify Zerodha.")
         if not isinstance(self.data_as_of, str) or not self.data_as_of.strip():
@@ -89,6 +98,7 @@ class DerivativeTradeProposal:
             "strike": str(item.strike) if item.strike is not None else None,
             "option_right": item.option_right, "lots": self.lots,
             "stop_price": str(stop), "target_price": str(target) if target is not None else None,
+            "estimated_entry_price": str(estimated_entry) if estimated_entry is not None else None,
             "futures_margin_per_lot": str(margin) if margin is not None else None,
             "data_source": self.data_source.strip(), "data_as_of": stamp.isoformat(),
             "rationale": list(self.rationale), "risk_flags": list(self.risk_flags),
