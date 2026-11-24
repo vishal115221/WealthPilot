@@ -227,14 +227,25 @@ def create_derivative_trade_proposal(proposal: DerivativeTradeProposal, db_path=
             "research_only": True, "execution_performed": False}
 
 
-def list_derivative_trade_proposals(*, state="PENDING", limit=100, db_path=DEFAULT_DB_PATH):
-    if state not in {None, "PENDING", "APPROVED", "REJECTED"}:
+def list_derivative_trade_proposals(
+    *, state="PENDING", limit=100, db_path=DEFAULT_DB_PATH,
+    now=None, max_proposal_age_seconds=DEFAULT_PROPOSAL_MAX_AGE_SECONDS,
+):
+    if state not in {None, "PENDING", "APPROVED", "REJECTED", "EXPIRED"}:
         raise ValueError("Unsupported proposal state.")
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
         raise ValueError("limit must be between 1 and 500.")
+    current = datetime.now(timezone.utc) if now is None else now
     initialize_derivative_approval_store(db_path)
     with _connect(db_path) as conn:
         conn.row_factory = sqlite3.Row
+        conn.execute("BEGIN IMMEDIATE")
+        active = conn.execute(
+            "SELECT * FROM derivative_trade_proposals "
+            "WHERE state IN ('PENDING','APPROVED') AND execution_status='NOT_EXECUTED'"
+        ).fetchall()
+        for row in active:
+            _expire_proposal_row(conn, row, current, max_proposal_age_seconds)
         query = "SELECT * FROM derivative_trade_proposals"
         args = ()
         if state is not None:
@@ -248,7 +259,10 @@ def list_derivative_trade_proposals(*, state="PENDING", limit=100, db_path=DEFAU
             for r in rows]
 
 
-def decide_derivative_trade_proposal(proposal_id, decision, *, decided_by, reason="", db_path=DEFAULT_DB_PATH):
+def decide_derivative_trade_proposal(
+    proposal_id, decision, *, decided_by, reason="", db_path=DEFAULT_DB_PATH,
+    now=None, max_proposal_age_seconds=DEFAULT_PROPOSAL_MAX_AGE_SECONDS,
+):
     if not isinstance(proposal_id, str) or len(proposal_id) != 64:
         raise ValueError("A valid proposal_id is required.")
     decision = decision.strip().upper() if isinstance(decision, str) else ""
@@ -260,18 +274,26 @@ def decide_derivative_trade_proposal(proposal_id, decision, *, decided_by, reaso
         raise ValueError("reason must be text up to 1000 characters.")
     initialize_derivative_approval_store(db_path)
     state = "APPROVED" if decision == "APPROVE" else "REJECTED"
-    now = _now()
+    current = datetime.now(timezone.utc) if now is None else now
+    if not isinstance(current, datetime) or current.tzinfo is None:
+        raise ValueError("now must be a timezone-aware datetime.")
+    stamp = current.astimezone(timezone.utc).isoformat()
     with _connect(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute("SELECT state FROM derivative_trade_proposals WHERE proposal_id=?", (proposal_id,)).fetchone()
+        row = conn.execute("SELECT * FROM derivative_trade_proposals WHERE proposal_id=?", (proposal_id,)).fetchone()
         if row is None:
             raise KeyError("Derivative proposal was not found.")
-        if row[0] != "PENDING":
-            raise RuntimeError(f"Proposal is already {row[0]} and cannot be changed.")
+        if row["state"] == "PENDING":
+            conn.row_factory = sqlite3.Row
+            reason_expired = _expire_proposal_row(conn, row, current, max_proposal_age_seconds)
+            if reason_expired:
+                raise RuntimeError(reason_expired)
+        if row["state"] != "PENDING":
+            raise RuntimeError(f"Proposal is already {row['state']} and cannot be changed.")
         conn.execute("UPDATE derivative_trade_proposals SET state=?,updated_at=?,decided_by=?,decision_reason=? WHERE proposal_id=? AND state='PENDING'",
-                     (state, now, decided_by.strip(), reason.strip(), proposal_id))
+                     (state, stamp, decided_by.strip(), reason.strip(), proposal_id))
         conn.execute("INSERT INTO derivative_proposal_events(proposal_id,event_type,payload_json,created_at) VALUES(?,?,?,?)",
-                     (proposal_id, state, _canonical({"proposal_id": proposal_id, "state": state}), now))
+                     (proposal_id, state, _canonical({"proposal_id": proposal_id, "state": state}), stamp))
     return {"proposal_id": proposal_id, "state": state, "execution_performed": False}
 
 
