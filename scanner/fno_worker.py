@@ -1,0 +1,93 @@
+"""Opt-in recurring NSE stock-F&O research and approval-inbox worker.
+
+Runs intraday and swing option research on a schedule. It creates only PENDING
+Paper proposals after the existing persisted daily-risk and quote gates pass.
+It never approves or executes a proposal and never places broker orders.
+"""
+from __future__ import annotations
+
+import argparse
+import time
+from datetime import datetime, time as clock_time
+from zoneinfo import ZoneInfo
+
+from paper_trading.ledger import DEFAULT_DB_PATH
+from paper_trading.derivative_ledger import get_derivative_daily_risk
+
+IST = ZoneInfo("Asia/Kolkata")
+
+
+def run_fno_scan_cycle(*, now=None, approval_db_path=None,
+                       derivative_db_path=DEFAULT_DB_PATH,
+                       capability_db_path=None, scanner_runner=None):
+    current = datetime.now(IST) if now is None else now
+    if current.tzinfo is None:
+        raise ValueError("now must be timezone-aware.")
+    current = current.astimezone(IST)
+    if current.weekday() >= 5 or not (
+        clock_time(9, 15) <= current.time().replace(tzinfo=None) <= clock_time(15, 30)
+    ):
+        return {"status": "OUTSIDE_MARKET_SESSION", "runs": [],
+                "research_only": True, "execution_performed": False}
+    day = current.date().isoformat()
+    daily_risk = get_derivative_daily_risk(day, derivative_db_path)
+    if not isinstance(daily_risk, dict) or daily_risk.get("breached") is not False:
+        return {"status": "RISK_SNAPSHOT_UNAVAILABLE_OR_BREACHED", "runs": [],
+                "research_only": True, "execution_performed": False}
+
+    if scanner_runner is None:
+        from scanner.fno_proposal_pipeline import run_zerodha_fno_scan_to_approval_inbox
+        scanner_runner = run_zerodha_fno_scan_to_approval_inbox
+
+    runs = []
+    for horizon in ("INTRADAY", "SWING"):
+        try:
+            result = scanner_runner(
+                horizon=horizon, now=current, daily_risk=daily_risk,
+                approval_db_path=approval_db_path,
+                derivative_db_path=derivative_db_path,
+                capability_db_path=capability_db_path,
+            )
+            runs.append({"horizon": horizon, "status": "COMPLETED", "result": result})
+        except Exception as exc:
+            runs.append({"horizon": horizon, "status": "FAILED",
+                         "error": f"{type(exc).__name__}: {str(exc)[:300]}"})
+    return {"status": "COMPLETED" if all(x["status"] == "COMPLETED" for x in runs) else "PARTIAL",
+            "runs": runs, "research_only": True, "approval_required": True,
+            "execution_performed": False, "broker_orders_placed": 0}
+
+
+def run_worker(*, interval_seconds=300, once=False,
+               approval_db_path=None, derivative_db_path=DEFAULT_DB_PATH):
+    if not isinstance(interval_seconds, int) or not 60 <= interval_seconds <= 1800:
+        raise ValueError("F&O scan interval must be between 60 and 1800 seconds.")
+    while True:
+        try:
+            result = run_fno_scan_cycle(
+                approval_db_path=approval_db_path,
+                derivative_db_path=derivative_db_path,
+            )
+            print(f"[{datetime.now(IST).isoformat()}] F&O {result['status']} "
+                  f"runs={len(result['runs'])}")
+        except Exception as exc:
+            print(f"[{datetime.now(IST).isoformat()}] F&O SCAN ERROR: "
+                  f"{type(exc).__name__}: {str(exc)[:300]}")
+        if once:
+            return
+        time.sleep(interval_seconds)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="WealthPilot recurring Paper F&O research worker")
+    parser.add_argument("--enable", action="store_true",
+                        help="Explicitly enable recurring F&O research and PENDING proposals.")
+    parser.add_argument("--once", action="store_true")
+    parser.add_argument("--interval", type=int, default=300)
+    args = parser.parse_args()
+    if not args.enable:
+        parser.error("F&O scan worker is OFF by default; pass --enable explicitly.")
+    run_worker(interval_seconds=args.interval, once=args.once)
+
+
+if __name__ == "__main__":
+    main()
