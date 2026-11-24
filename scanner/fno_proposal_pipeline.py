@@ -49,6 +49,7 @@ def create_option_proposals_from_scan(
     from paper_trading.derivative_ledger import (
         DEFAULT_DB_PATH,
         get_derivative_account,
+        get_derivative_daily_risk,
         get_derivative_kill_switch,
         get_derivative_positions,
     )
@@ -77,15 +78,33 @@ def create_option_proposals_from_scan(
         raise ValueError("Only Zerodha F&O scan data can create derivative proposals.")
     if not isinstance(daily_risk.get("trading_day"), str):
         raise ValueError("Daily-risk trading_day is required.")
+    from zoneinfo import ZoneInfo
+    ist_day = current.astimezone(ZoneInfo("Asia/Kolkata")).date()
+    if date.fromisoformat(daily_risk["trading_day"]) != ist_day:
+        raise ValueError("Daily-risk snapshot is not for the current IST trading day.")
     if daily_risk.get("breached") is not False:
         raise ValueError("Daily-risk snapshot is breached or unavailable; proposals blocked.")
-    if date.fromisoformat(daily_risk["trading_day"]) != current.date():
-        # Trading day is an IST calendar date; convert before comparing.
-        from zoneinfo import ZoneInfo
-        if date.fromisoformat(daily_risk["trading_day"]) != current.astimezone(ZoneInfo("Asia/Kolkata")).date():
-            raise ValueError("Daily-risk snapshot is not for the current IST trading day.")
-    pnl_updated = _aware_timestamp(daily_risk.get("updated_at"), "daily-risk updated_at")
-    if (current - pnl_updated).total_seconds() < -5 or (current - pnl_updated).total_seconds() > max_daily_risk_age_seconds:
+
+    ledger_path = DEFAULT_DB_PATH if derivative_db_path is None else derivative_db_path
+    persisted_risk = get_derivative_daily_risk(daily_risk["trading_day"], ledger_path)
+    if persisted_risk is None or any(
+        persisted_risk.get(key) != daily_risk.get(key)
+        for key in ("trading_day", "daily_pnl", "loss_limit", "breached", "updated_at")
+    ):
+        raise ValueError("Daily-risk snapshot does not match the persisted Paper ledger record.")
+
+    # The tracker stores updated_at with SQLite CURRENT_TIMESTAMP in UTC,
+    # which is intentionally naive; interpret that database field as UTC.
+    try:
+        pnl_updated = datetime.fromisoformat(str(persisted_risk["updated_at"]))
+    except (TypeError, ValueError):
+        raise ValueError("Persisted daily-risk timestamp is invalid.") from None
+    if pnl_updated.tzinfo is None:
+        pnl_updated = pnl_updated.replace(tzinfo=UTC)
+    else:
+        pnl_updated = pnl_updated.astimezone(UTC)
+    pnl_age = (current - pnl_updated).total_seconds()
+    if pnl_age < -5 or pnl_age > max_daily_risk_age_seconds:
         raise ValueError("Daily-risk snapshot is stale or future-dated; proposals blocked.")
 
     cap_kwargs = {} if capability_db_path is None else {"db_path": capability_db_path}
@@ -93,7 +112,6 @@ def create_option_proposals_from_scan(
         ("trading.paper", "segment.nfo_options", "strategy.options"),
         **cap_kwargs,
     )
-    ledger_path = DEFAULT_DB_PATH if derivative_db_path is None else derivative_db_path
     account = get_derivative_account(ledger_path)
     if account is None:
         raise RuntimeError("Derivative Paper account is not initialized.")
