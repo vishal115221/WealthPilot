@@ -141,7 +141,7 @@ def test_future_buy_requires_explicit_margin_estimate(tmp_path):
 
 def test_insufficient_funds_roll_back_without_order(tmp_path):
     db = setup_db(tmp_path, capital=1000)
-    with pytest.raises(ValueError, match="Insufficient derivative paper cash"):
+    with pytest.raises(ValueError, match="Insufficient shared Paper cash"):
         execute_derivative_paper_order(
             option(), side="BUY", lots=1, quote=quote(), now=NOW, stop_price=90,
             fee_rate=0, db_path=db,
