@@ -165,6 +165,36 @@ def create_proposals_from_scan(
         if getattr(signal, "strategy", None) != horizon:
             skipped.append({"symbol": symbol, "reason": "Candidate horizon does not match scan horizon."})
             continue
+
+        # Match the execution service's proposal-age policy so stale research
+        # never fills the approval inbox in the first place.
+        from datetime import datetime, timezone
+        from zoneinfo import ZoneInfo
+        try:
+            signal_time = datetime.fromisoformat(str(signal.as_of))
+            if signal_time.tzinfo is None:
+                if horizon == "INTRADAY":
+                    raise ValueError("Intraday scanner timestamp must include a timezone.")
+                signal_time = signal_time.replace(tzinfo=ZoneInfo("Asia/Kolkata"))
+            current_time = preview_context["now"]
+            if not isinstance(current_time, datetime) or current_time.tzinfo is None:
+                raise ValueError("Preview time must include a timezone.")
+            age_seconds = (
+                current_time.astimezone(timezone.utc)
+                - signal_time.astimezone(timezone.utc)
+            ).total_seconds()
+            maximum_age = 20 * 60 if horizon == "INTRADAY" else 5 * 24 * 60 * 60
+            if age_seconds < -300 or age_seconds > maximum_age:
+                raise ValueError("Scanner candidate data is stale or future-dated.")
+        except (AttributeError, TypeError, ValueError) as exc:
+            skipped.append({
+                "symbol": symbol,
+                "strategy_id": strategy_id,
+                "reason": str(exc) or "Scanner candidate timestamp is invalid.",
+                "preview_status": "BLOCKED",
+            })
+            continue
+
         entry = getattr(signal, "entry_price", None)
         stop = getattr(signal, "stop_loss", None)
         target = getattr(signal, "target_1", None)
