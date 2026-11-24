@@ -4,7 +4,11 @@ import pytest
 
 from paper_trading.derivative_execution import execute_derivative_paper_order
 from paper_trading.derivative_ledger import initialize_derivative_ledger
-from paper_trading.derivative_performance import (\n    capture_derivative_daily_baseline, get_derivative_performance,\n    mark_derivative_position, update_derivative_daily_pnl_from_marks,\n)\nfrom paper_trading.ledger import initialize_ledger, update_paper_position_market_marks
+from paper_trading.derivative_performance import (
+    capture_derivative_daily_baseline, get_derivative_performance,
+    mark_derivative_position, update_derivative_daily_pnl_from_marks,
+)
+from paper_trading.ledger import initialize_ledger, update_paper_position_market_marks
 from paper_trading.instrument_models import PaperInstrument
 
 
