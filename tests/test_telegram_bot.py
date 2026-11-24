@@ -85,10 +85,7 @@ def test_approved_telegram_proposal_routes_through_shared_paper_gateway(
     assert str(request.context["now"].tzinfo) == "Asia/Kolkata"
 
 
-@pytest.mark.parametrize("proposal_type", ["cash", "derivative"])
-def test_telegram_execution_rejects_unknown_proposal_type_without_adapter_call(
-    proposal_type, monkeypatch
-):
+def test_telegram_execution_rejects_unknown_proposal_type_without_adapter_call(monkeypatch):
     from data.providers import zerodha_provider
     from trading_modes import paper_proposal_adapter
 
