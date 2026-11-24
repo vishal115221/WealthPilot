@@ -182,3 +182,61 @@ def test_futures_and_non_candidate_rows_never_create_proposals(tmp_path):
     assert result["created_count"] == 0
     assert result["execution_performed"] is False
     assert list_derivative_trade_proposals(db_path=approvals) == []
+
+
+def test_production_orchestrator_connects_scanner_output_to_pending_pipeline(monkeypatch):
+    from scanner import fno_proposal_pipeline as pipeline
+
+    captured = {}
+    scan = {
+        "horizon": "INTRADAY",
+        "universe_count": 12,
+        "setup_count": 3,
+        "candidate_count": 1,
+        "results": [],
+        "errors": [{"underlying": "XYZ", "error": "test-only"}],
+        "research_only": True,
+    }
+    proposals = {
+        "created_count": 1,
+        "created": [{"proposal_id": "a" * 64, "state": "PENDING"}],
+        "skipped": [],
+        "research_only": True,
+        "execution_performed": False,
+    }
+
+    monkeypatch.setattr(
+        "scanner.fno_scanner.scan_zerodha_fno_universe",
+        lambda **kwargs: scan,
+    )
+    monkeypatch.setattr(
+        pipeline,
+        "create_option_proposals_from_scan",
+        lambda result, **kwargs: captured.update(
+            {"scan_result": result, "kwargs": kwargs}
+        ) or proposals,
+    )
+    now = datetime.now(timezone.utc)
+    result = pipeline.run_zerodha_fno_scan_to_approval_inbox(
+        horizon="INTRADAY",
+        now=now,
+        daily_risk={"trading_day": now.date().isoformat()},
+    )
+
+    assert captured["scan_result"] is scan
+    assert captured["kwargs"]["now"] is now
+    assert result["scan"]["universe_count"] == 12
+    assert result["scan"]["error_count"] == 1
+    assert result["proposals"]["created"][0]["state"] == "PENDING"
+    assert result["approval_required"] is True
+    assert result["execution_performed"] is False
+
+
+def test_production_orchestrator_rejects_naive_timestamp():
+    from scanner.fno_proposal_pipeline import run_zerodha_fno_scan_to_approval_inbox
+
+    with pytest.raises(ValueError, match="timezone-aware"):
+        run_zerodha_fno_scan_to_approval_inbox(
+            now=datetime(2026, 11, 24, 10, 0),
+            daily_risk={},
+        )
