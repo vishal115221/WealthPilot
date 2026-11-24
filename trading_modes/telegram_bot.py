@@ -87,7 +87,45 @@ def _connect() -> sqlite3.Connection:
             PRIMARY KEY (proposal_type, proposal_id)
         )
     """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS telegram_notification_delivery (
+            notification_key TEXT PRIMARY KEY,
+            claimed_at INTEGER NOT NULL,
+            delivered_at INTEGER
+        )
+    """)
     return conn
+
+
+def _claim_notification(notification_key: str, *, lease_seconds: int = 300) -> bool:
+    """Atomically claim a notification; expired claims recover after a crash."""
+    now = int(time.time())
+    with _connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT claimed_at, delivered_at FROM telegram_notification_delivery WHERE notification_key=?",
+            (notification_key,),
+        ).fetchone()
+        if row and row[1] is not None:
+            return False
+        if row and now - row[0] < lease_seconds:
+            return False
+        conn.execute(
+            "INSERT INTO telegram_notification_delivery(notification_key,claimed_at,delivered_at) "
+            "VALUES(?,?,NULL) ON CONFLICT(notification_key) DO UPDATE SET "
+            "claimed_at=excluded.claimed_at WHERE delivered_at IS NULL",
+            (notification_key, now),
+        )
+        return True
+
+
+def _mark_notification_delivered(notification_key: str) -> None:
+    with _connect() as conn:
+        conn.execute(
+            "UPDATE telegram_notification_delivery SET delivered_at=? "
+            "WHERE notification_key=? AND delivered_at IS NULL",
+            (int(time.time()), notification_key),
+        )
 
 
 def _authorized(update: dict) -> bool:
@@ -255,33 +293,32 @@ def _send_proposal(proposal_type: str, item: dict) -> None:
 
 
 def _notify_pending() -> None:
-    # Cash proposals use the existing durable notification outbox.
+    # Cash events use the approval outbox plus a local atomic delivery lease.
     for event in list_pending_notifications(limit=50):
-        if event["event_type"] != "TRADE_PROPOSAL_PENDING":
-            # Decision/execution events are confirmations, not new proposals.
-            try:
+        delivery_key = f"cash:{event['id']}"
+        if not _claim_notification(delivery_key):
+            continue
+        try:
+            if event["event_type"] != "TRADE_PROPOSAL_PENDING":
                 payload = json.loads(event["payload_json"])
                 message = (
-                    f"WealthPilot update: {payload.get('state') or event['event_type']}\n"
+                    f"WealthPilot update: {payload.get('state') or event['event_type']}\\n"
                     f"Proposal: {event['proposal_id'][:12]}…"
                 )
                 _api("sendMessage", chat_id=int(ALLOWED_CHAT_ID), text=message)
-                mark_notification_delivered(event["id"])
-            except Exception as exc:
-                print(f"Telegram notification retry: {type(exc).__name__}: {exc}")
-            continue
-        try:
-            proposal_id = event["proposal_id"]
-            items = list_trade_proposals(state="PENDING", limit=500)
-            item = next((x for x in items if x["proposal_id"] == proposal_id), None)
-            if item:
-                _send_proposal("cash", item)
+            else:
+                proposal_id = event["proposal_id"]
+                items = list_trade_proposals(state="PENDING", limit=500)
+                item = next((x for x in items if x["proposal_id"] == proposal_id), None)
+                if item:
+                    _send_proposal("cash", item)
             mark_notification_delivered(event["id"])
+            _mark_notification_delivered(delivery_key)
         except Exception as exc:
-            print(f"Cash proposal notification retry: {type(exc).__name__}: {exc}")
+            print(f"Cash Telegram notification retry: {type(exc).__name__}: {exc}")
 
-    # Derivative proposals currently expose state rather than a delivery outbox.
-    # Persist local delivery markers to avoid repeatedly sending the same proposal.
+    # Derivative proposals have no source outbox; combine the durable legacy
+    # marker with a cross-process lease and recoverable delivery record.
     try:
         pending = list_derivative_trade_proposals(state="PENDING", limit=500)
         with _connect() as conn:
@@ -294,6 +331,9 @@ def _notify_pending() -> None:
             proposal_id = item["proposal_id"]
             if proposal_id in already:
                 continue
+            delivery_key = f"derivative:{proposal_id}"
+            if not _claim_notification(delivery_key):
+                continue
             _send_proposal("derivative", item)
             with _connect() as conn:
                 conn.execute(
@@ -301,9 +341,9 @@ def _notify_pending() -> None:
                     "(proposal_type,proposal_id,notified_at) VALUES('derivative',?,?)",
                     (proposal_id, int(time.time())),
                 )
+            _mark_notification_delivered(delivery_key)
     except Exception as exc:
         print(f"Derivative proposal notification retry: {type(exc).__name__}: {exc}")
-
 
 
 def _execute_approved(proposal_type: str, proposal_id: str) -> dict:
