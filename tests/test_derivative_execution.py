@@ -85,18 +85,26 @@ def test_long_option_target_is_persisted_and_migrates_existing_ledger(tmp_path):
     assert position["target_price_paise"] == 12000
 
 
-def test_long_option_target_must_exceed_fill_and_stop(tmp_path):
+def test_long_option_target_must_exceed_fill_and_stop_must_be_below_fill(tmp_path):
     db = setup_db(tmp_path)
+
+    # A target equal to the simulated ASK fill is invalid.
     with pytest.raises(ValueError, match="above the simulated entry fill"):
         execute_derivative_paper_order(
             option(), side="BUY", lots=1, quote=quote(), now=NOW,
             stop_price=90, target_price=100, fee_rate=0, db_path=db,
         )
-    with pytest.raises(ValueError, match="above the protective stop"):
+
+    # A protective stop at/above entry is independently invalid.
+    with pytest.raises(ValueError, match="Protective stop must be below the simulated long entry fill"):
         execute_derivative_paper_order(
             option(), side="BUY", lots=1, quote=quote(), now=NOW,
-            stop_price=95, target_price=90, fee_rate=0, db_path=db,
+            stop_price=105, target_price=110, fee_rate=0, db_path=db,
         )
+
+    # With a valid long position, stop < entry < target; therefore the
+    # target<=stop condition is mathematically unreachable. The production
+    # check remains as defensive validation.
 
 
 def test_future_buy_reserves_margin_and_sell_releases_margin_plus_pnl(tmp_path):
