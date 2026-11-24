@@ -43,7 +43,7 @@ def test_reinitialization_never_resets_derivative_account(tmp_path):
     initialize_derivative_ledger(25000, db)
     with sqlite3.connect(db) as connection:
         connection.execute(
-            "UPDATE paper_derivative_account SET available_cash_paise=1000000 WHERE id=1"
+            "UPDATE paper_account SET available_cash_paise=1000000 WHERE id=1"
         )
     account = initialize_derivative_ledger(50000, db)
     assert account["initial_capital"] == 25000
@@ -94,12 +94,19 @@ def test_derivative_position_rejects_off_tick_price(tmp_path):
         record_derivative_position(call(), lots=1, average_price="120.03", db_path=db)
 
 
-def test_derivative_ledger_does_not_change_cash_equity_account(tmp_path):
+def test_derivative_ledger_uses_existing_shared_cash_account(tmp_path):
     db = tmp_path / "paper.db"
     initialize_ledger(50000, db)
-    initialize_derivative_ledger(25000, db)
+    with pytest.raises(ValueError, match="shared Paper capital"):
+        initialize_derivative_ledger(25000, db)
+    initialize_derivative_ledger(None, db)
     assert get_account(db)["available_cash"] == 50000
-    assert get_derivative_account(db)["available_cash"] == 25000
+    assert get_derivative_account(db)["available_cash"] == 50000
+    with sqlite3.connect(db) as connection:
+        tables = {row[0] for row in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        )}
+    assert "paper_derivative_account" not in tables
 
 
 def test_lot_count_must_be_positive_integer(tmp_path):
