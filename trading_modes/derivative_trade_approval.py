@@ -14,6 +14,8 @@ import hashlib
 import json
 from pathlib import Path
 import sqlite3
+import uuid
+from contextlib import contextmanager
 
 from paper_trading.instrument_models import PaperInstrument
 from paper_trading.derivative_ledger import DEFAULT_DB_PATH as DEFAULT_DERIVATIVE_LEDGER_DB_PATH
@@ -205,6 +207,53 @@ def _expire_proposal_row(conn, row, now, max_age_seconds):
          now.astimezone(timezone.utc).isoformat()),
     )
     return reason
+
+
+@contextmanager
+def derivative_proposal_pipeline_lock(db_path=DEFAULT_DB_PATH, *, lease_seconds=300):
+    """Serialize scanner-to-inbox runs across processes using a SQLite lease.
+
+    The lease is acquired with BEGIN IMMEDIATE, so competing processes cannot
+    both own it. A crashed process leaves a bounded lease that expires safely.
+    """
+    if isinstance(lease_seconds, bool) or not isinstance(lease_seconds, int) or lease_seconds < 30:
+        raise ValueError("lease_seconds must be an integer of at least 30.")
+    owner = uuid.uuid4().hex
+    lock_name = "fno_scan_to_approval_inbox"
+    now = datetime.now(timezone.utc)
+    expires = now.timestamp() + lease_seconds
+    expires_at = datetime.fromtimestamp(expires, timezone.utc).isoformat()
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute("""CREATE TABLE IF NOT EXISTS derivative_pipeline_locks (
+            lock_name TEXT PRIMARY KEY, owner TEXT NOT NULL, expires_at TEXT NOT NULL
+        )""")
+        row = conn.execute(
+            "SELECT owner,expires_at FROM derivative_pipeline_locks WHERE lock_name=?",
+            (lock_name,),
+        ).fetchone()
+        if row is not None:
+            try:
+                lock_expiry = datetime.fromisoformat(row[1])
+            except (TypeError, ValueError):
+                lock_expiry = datetime.min.replace(tzinfo=timezone.utc)
+            if lock_expiry.tzinfo is None:
+                lock_expiry = lock_expiry.replace(tzinfo=timezone.utc)
+            if lock_expiry > now:
+                raise RuntimeError("Another F&O scan-to-approval run is already in progress.")
+            conn.execute("DELETE FROM derivative_pipeline_locks WHERE lock_name=?", (lock_name,))
+        conn.execute(
+            "INSERT INTO derivative_pipeline_locks(lock_name,owner,expires_at) VALUES(?,?,?)",
+            (lock_name, owner, expires_at),
+        )
+    try:
+        yield
+    finally:
+        with _connect(db_path) as conn:
+            conn.execute(
+                "DELETE FROM derivative_pipeline_locks WHERE lock_name=? AND owner=?",
+                (lock_name, owner),
+            )
 
 
 def create_derivative_trade_proposal(proposal: DerivativeTradeProposal, db_path=DEFAULT_DB_PATH):
