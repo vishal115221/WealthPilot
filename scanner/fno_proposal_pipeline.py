@@ -127,8 +127,9 @@ def create_option_proposals_from_scan(
         raise RuntimeError("Derivative Paper account has no available cash.")
 
     # Active proposals reserve estimated premium cash and a contract slot.
+    approval_kwargs = {} if approval_db_path is None else {"db_path": approval_db_path}
     active_proposals = [
-        item for item in list_derivative_trade_proposals(state=None, db_path=approval_db_path)
+        item for item in list_derivative_trade_proposals(state=None, **approval_kwargs)
         if item.get("state") in {"PENDING", "APPROVED"}
         or item.get("execution_status") == "EXECUTING"
     ]
