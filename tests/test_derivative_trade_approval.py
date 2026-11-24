@@ -9,6 +9,7 @@ from trading_modes.derivative_trade_approval import (
     create_derivative_trade_proposal,
     decide_derivative_trade_proposal,
     execute_approved_derivative_paper_proposal,
+    initialize_derivative_approval_store,
     list_derivative_trade_proposals,
 )
 
@@ -44,6 +45,44 @@ def test_proposal_is_persisted_immutable_and_deduplicated(tmp_path):
     assert len(rows) == 1
     assert rows[0]["proposal"]["instrument_kind"] == "OPTION"
     assert rows[0]["execution_status"] == "NOT_EXECUTED"
+
+
+def test_approval_store_migrates_existing_rows_to_expired_state_support(tmp_path):
+    import hashlib
+    import json
+    import sqlite3
+
+    db = tmp_path / "legacy-approvals.db"
+    payload = proposal().to_record()
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    proposal_id = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+    with sqlite3.connect(db) as conn:
+        conn.execute("""CREATE TABLE derivative_trade_proposals (
+            proposal_id TEXT PRIMARY KEY, payload_json TEXT NOT NULL,
+            state TEXT NOT NULL CHECK(state IN ('PENDING','APPROVED','REJECTED')),
+            execution_status TEXT NOT NULL DEFAULT 'NOT_EXECUTED'
+              CHECK(execution_status IN ('NOT_EXECUTED','EXECUTING','EXECUTED')),
+            execution_order_id INTEGER, created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL, decided_by TEXT, decision_reason TEXT
+        )""")
+        conn.execute(
+            "INSERT INTO derivative_trade_proposals "
+            "(proposal_id,payload_json,state,created_at,updated_at) VALUES(?,?,'PENDING',?,?)",
+            (proposal_id, encoded, NOW.isoformat(), NOW.isoformat()),
+        )
+
+    initialize_derivative_approval_store(db)
+    with sqlite3.connect(db) as conn:
+        schema = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='derivative_trade_proposals'"
+        ).fetchone()[0]
+        saved = conn.execute(
+            "SELECT proposal_id,state FROM derivative_trade_proposals WHERE proposal_id=?",
+            (proposal_id,),
+        ).fetchone()
+
+    assert "'EXPIRED'" in schema
+    assert saved == (proposal_id, "PENDING")
 
 
 def test_stale_pending_proposal_expires_when_listed(tmp_path):
