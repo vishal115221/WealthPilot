@@ -207,19 +207,24 @@ def run_derivative_risk_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None,
 def run_worker(*, db_path=DEFAULT_DB_PATH, interval_seconds=15, once=False):
     if not isinstance(interval_seconds, int) or not 10 <= interval_seconds <= 300:
         raise ValueError("interval_seconds must be from 10 to 300.")
-    while True:
-        try:
-            result = run_derivative_risk_cycle(db_path=db_path)
-            print(f"[{datetime.now(IST).isoformat()}] {result['status']} "
-                  f"marked={result['marked']} closed={len(result['closed'])} "
-                  f"failed={len(result['failed'])}")
-        except Exception as exc:
-            # A failed risk cycle is not a permission to trade; the proposal
-            # pipeline independently requires a fresh persisted risk snapshot.
-            print(f"[{datetime.now(IST).isoformat()}] RISK CYCLE FAILED: {type(exc).__name__}: {exc}")
-        if once:
-            return
-        time.sleep(interval_seconds)
+    # The main monitor invokes this cycle itself. Share its lock so an
+    # operator cannot accidentally run a second risk loop against the same DB.
+    from paper_trading.monitor_worker import _ProcessLock
+    lock_path = f"{db_path}.monitor.lock"
+    with _ProcessLock(lock_path):
+        while True:
+            try:
+                result = run_derivative_risk_cycle(db_path=db_path)
+                print(f"[{datetime.now(IST).isoformat()}] {result['status']} "
+                      f"marked={result['marked']} closed={len(result['closed'])} "
+                      f"failed={len(result['failed'])}")
+            except Exception as exc:
+                # A failed risk cycle is not a permission to trade; the proposal
+                # pipeline independently requires a fresh persisted risk snapshot.
+                print(f"[{datetime.now(IST).isoformat()}] RISK CYCLE FAILED: {type(exc).__name__}: {exc}")
+            if once:
+                return
+            time.sleep(interval_seconds)
 
 
 def main():
