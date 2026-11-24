@@ -240,10 +240,10 @@ def execute_derivative_paper_order(
                     "duplicate": True,
                 }
         account = connection.execute(
-            "SELECT * FROM paper_derivative_account WHERE id=1"
+            "SELECT * FROM paper_account WHERE id=1"
         ).fetchone()
         if account is None:
-            raise RuntimeError("Derivative paper account is not initialized.")
+            raise RuntimeError("Shared Paper account is not initialized.")
         position = connection.execute(
             "SELECT * FROM paper_derivative_positions WHERE contract_key=?",
             (instrument.contract_key,),
@@ -274,14 +274,14 @@ def execute_derivative_paper_order(
             if instrument.kind == "OPTION":
                 debit = gross_paise + fee_paise
                 if debit > cash:
-                    raise ValueError("Insufficient derivative paper cash for option premium and fees.")
+                    raise ValueError("Insufficient shared Paper cash for option premium and fees.")
                 new_cash -= debit
                 new_avg = int(Decimal(old_cost + debit) / Decimal(old_qty + quantity))
                 new_margin = int(position["margin_reserved_paise"]) if position else 0
             else:
                 margin = margin_per_lot_paise * lots
                 if margin > cash:
-                    raise ValueError("Insufficient derivative paper cash for estimated futures margin.")
+                    raise ValueError("Insufficient shared Paper cash for estimated futures margin.")
                 new_cash -= margin + fee_paise
                 new_reserved += margin
                 new_margin = (int(position["margin_reserved_paise"]) if position else 0) + margin
@@ -386,7 +386,7 @@ def execute_derivative_paper_order(
             instrument.strategy, strategy_version,
         ))
         connection.execute("""
-            UPDATE paper_derivative_account
+            UPDATE paper_account
             SET available_cash_paise=?, reserved_margin_paise=?,
                 realized_pnl_paise=realized_pnl_paise+?,
                 updated_at=CURRENT_TIMESTAMP
