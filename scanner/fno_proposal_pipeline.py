@@ -130,8 +130,11 @@ def create_option_proposals_from_scan(
     approval_kwargs = {} if approval_db_path is None else {"db_path": approval_db_path}
     active_proposals = [
         item for item in list_derivative_trade_proposals(state=None, **approval_kwargs)
-        if item.get("state") in {"PENDING", "APPROVED"}
-        or item.get("execution_status") == "EXECUTING"
+        if item.get("execution_status") != "EXECUTED"
+        and (
+            item.get("state") in {"PENDING", "APPROVED"}
+            or item.get("execution_status") == "EXECUTING"
+        )
     ]
     open_symbols = {str(p.get("symbol") or "").upper() for p in positions}
     active_by_symbol = {}
