@@ -6,7 +6,7 @@ a separate sub-account so cash-equity buying power cannot be double-counted.
 """
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
-from paper_trading.ledger import DEFAULT_DB_PATH, _connect
+from paper_trading.ledger import DEFAULT_DB_PATH, _connect, initialize_ledger, get_account
 from paper_trading.instrument_models import PaperInstrument
 
 
@@ -20,23 +20,41 @@ def _money_paise(value, field):
     return int((amount * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
 
-def initialize_derivative_ledger(allocation, db_path=DEFAULT_DB_PATH):
-    """Create derivative sub-account with explicit one-time capital allocation."""
-    capital = _money_paise(allocation, "allocation")
-    if capital <= 0:
-        raise ValueError("Derivative allocation must be greater than zero.")
-    with _connect(db_path) as connection:
-        connection.execute("""
-            CREATE TABLE IF NOT EXISTS paper_derivative_account (
-                id INTEGER PRIMARY KEY CHECK (id = 1),
-                initial_capital_paise INTEGER NOT NULL CHECK (initial_capital_paise > 0),
-                available_cash_paise INTEGER NOT NULL CHECK (available_cash_paise >= 0),
-                reserved_margin_paise INTEGER NOT NULL DEFAULT 0 CHECK (reserved_margin_paise >= 0),
-                realized_pnl_paise INTEGER NOT NULL DEFAULT 0,
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+def initialize_derivative_ledger(allocation=None, db_path=DEFAULT_DB_PATH):
+    """Initialize derivative schemas against the single shared Paper cash account.
+
+    allocation is accepted only as a backwards-compatible assertion when
+    creating the shared account. It never creates a separate F&O allocation.
+    If a cash account already exists, a different amount is rejected.
+    """
+    if allocation is not None:
+        capital = _money_paise(allocation, "allocation")
+        if capital <= 0:
+            raise ValueError("Shared Paper capital must be greater than zero.")
+    else:
+        capital = None
+
+    shared = get_account(db_path)
+    if shared is None:
+        if capital is None:
+            raise RuntimeError(
+                "Shared Paper account is not initialized. Initialize the cash Paper account first."
             )
-        """)
+        initialize_ledger(allocation, db_path)
+        shared = get_account(db_path)
+    elif capital is not None and capital != _money_paise(shared["initial_capital"], "initial_capital"):
+        raise ValueError(
+            "F&O uses the existing shared Paper capital. It cannot receive a separate allocation."
+        )
+
+    with _connect(db_path) as connection:
+        columns = {row["name"] for row in connection.execute(
+            "PRAGMA table_info(paper_account)"
+        ).fetchall()}
+        if "reserved_margin_paise" not in columns:
+            connection.execute(
+                "ALTER TABLE paper_account ADD COLUMN reserved_margin_paise INTEGER NOT NULL DEFAULT 0"
+            )
         connection.execute("""
             CREATE TABLE IF NOT EXISTS paper_derivative_positions (
                 contract_key TEXT PRIMARY KEY,
@@ -63,15 +81,18 @@ def initialize_derivative_ledger(allocation, db_path=DEFAULT_DB_PATH):
                 updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )
         """)
-        position_columns = {row["name"] for row in connection.execute("PRAGMA table_info(paper_derivative_positions)").fetchall()}
-        if "holding_style" not in position_columns:
-            connection.execute("ALTER TABLE paper_derivative_positions ADD COLUMN holding_style TEXT NOT NULL DEFAULT 'SWING'")
-        if "mark_updated_at" not in position_columns:
-            connection.execute("ALTER TABLE paper_derivative_positions ADD COLUMN mark_updated_at TEXT")
-        if "target_price_paise" not in position_columns:
-            connection.execute("ALTER TABLE paper_derivative_positions ADD COLUMN target_price_paise INTEGER")
-        if "execution_managed" not in position_columns:
-            connection.execute("ALTER TABLE paper_derivative_positions ADD COLUMN execution_managed INTEGER NOT NULL DEFAULT 0")
+        position_columns = {row["name"] for row in connection.execute(
+            "PRAGMA table_info(paper_derivative_positions)"
+        ).fetchall()}
+        migrations = {
+            "holding_style": "ALTER TABLE paper_derivative_positions ADD COLUMN holding_style TEXT NOT NULL DEFAULT 'SWING'",
+            "mark_updated_at": "ALTER TABLE paper_derivative_positions ADD COLUMN mark_updated_at TEXT",
+            "target_price_paise": "ALTER TABLE paper_derivative_positions ADD COLUMN target_price_paise INTEGER",
+            "execution_managed": "ALTER TABLE paper_derivative_positions ADD COLUMN execution_managed INTEGER NOT NULL DEFAULT 0",
+        }
+        for column, statement in migrations.items():
+            if column not in position_columns:
+                connection.execute(statement)
         connection.execute("""
             CREATE TABLE IF NOT EXISTS paper_derivative_orders (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -106,24 +127,34 @@ def initialize_derivative_ledger(allocation, db_path=DEFAULT_DB_PATH):
             )
         """)
         connection.execute("""
-            INSERT OR IGNORE INTO paper_derivative_account
-                (id, initial_capital_paise, available_cash_paise)
-            VALUES (1, ?, ?)
-        """, (capital, capital))
+            CREATE TABLE IF NOT EXISTS paper_derivative_proposal_executions (
+                proposal_id TEXT PRIMARY KEY,
+                order_id INTEGER NOT NULL UNIQUE,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (order_id) REFERENCES paper_derivative_orders(id)
+            )
+        """)
     return get_derivative_account(db_path)
 
 
 def get_derivative_account(db_path=DEFAULT_DB_PATH):
+    """Compatibility view over the one shared Paper account; no F&O sub-account."""
     with _connect(db_path) as connection:
-        row = connection.execute("""
-            SELECT * FROM paper_derivative_account WHERE id = 1
-        """).fetchone()
+        columns = {row["name"] for row in connection.execute(
+            "PRAGMA table_info(paper_account)"
+        ).fetchall()}
+        if not columns:
+            return None
+        row = connection.execute(
+            "SELECT * FROM paper_account WHERE id=1"
+        ).fetchone()
     if row is None:
         return None
+    reserved = row["reserved_margin_paise"] if "reserved_margin_paise" in row.keys() else 0
     return {
         "initial_capital": row["initial_capital_paise"] / 100,
         "available_cash": row["available_cash_paise"] / 100,
-        "reserved_margin": row["reserved_margin_paise"] / 100,
+        "reserved_margin": reserved / 100,
         "realized_pnl": row["realized_pnl_paise"] / 100,
     }
 
