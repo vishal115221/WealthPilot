@@ -129,7 +129,7 @@ def test_decision_callback_consume_is_atomic_and_one_time(isolated_state_db):
 
     bot._consume_callback(token)
 
-    with pytest.raises(bot.BotError, match="already used"):
+    with pytest.raises(bot.BotError, match="already processed"):
         bot._consume_callback(token)
 
 
