@@ -205,6 +205,31 @@ def test_fractional_lots_and_expired_contract_rejected(tmp_path):
             futures_margin_per_lot=50000,
         )
 
+def test_nfo_expiry_uses_ist_calendar_date_not_utc_date(tmp_path):
+    from datetime import datetime, timezone
+
+    db = setup_db(tmp_path)
+    # 19:00 UTC on Nov 23 is 00:30 IST on Nov 24. A Nov 23
+    # expiry is already past according to the NSE/NFO exchange calendar.
+    exchange_expired = PaperInstrument(
+        "NIFTY26NOV23000CE", "NFO", "OPTION", "OPTIONS",
+        lot_size=65, underlying="NIFTY", expiry=date(2026, 11, 23),
+        strike=23000, option_right="CALL",
+    )
+    boundary_now = datetime(2026, 11, 23, 19, 0, tzinfo=timezone.utc)
+    boundary_quote = {
+        "bid": "99.95", "ask": "100.00",
+        "timestamp": boundary_now.isoformat(),
+    }
+    with pytest.raises(ValueError, match="Expired derivative contracts"):
+        execute_derivative_paper_order(
+            exchange_expired, side="BUY", lots=1,
+            quote=boundary_quote, now=boundary_now,
+            stop_price=90, fee_rate=0, db_path=db,
+        )
+    assert get_derivative_account(db)["available_cash"] == 500000
+    assert get_derivative_positions(db) == []
+
 
 def test_orders_and_trades_are_audited(tmp_path):
     db = setup_db(tmp_path)
