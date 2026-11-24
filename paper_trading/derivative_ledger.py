@@ -362,7 +362,7 @@ def update_derivative_daily_loss(
                     updated_at=CURRENT_TIMESTAMP
                 WHERE id=1
             """, (
-                f"Combined daily loss limit breached on {day.isoformat()}: "
+                f"Daily loss limit breached (combined portfolio) on {day.isoformat()}: "
                 f"{pnl_paise / 100:.2f} <= -{limit_paise / 100:.2f}",
             ))
     return {
