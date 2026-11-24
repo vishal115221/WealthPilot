@@ -510,11 +510,14 @@ def main() -> int:
                 allowed_updates=["message", "callback_query"],
             )
             for update in updates or []:
-                offset = int(update["update_id"]) + 1
+                # Telegram confirms updates when the next getUpdates call uses
+                # a higher offset. Advance only after this update is handled;
+                # otherwise a transient handler failure could silently discard it.
                 if update.get("callback_query"):
                     _handle_callback(update)
                 elif update.get("message"):
                     _handle_message(update)
+                offset = int(update["update_id"]) + 1
             _notify_pending()
         except KeyboardInterrupt:
             print("\nWealthPilot Telegram bot stopped.")
