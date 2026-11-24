@@ -220,6 +220,32 @@ def run_monitoring_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None, atr_
         current = current.replace(tzinfo=IST)
     current = current.astimezone(IST)
 
+    # Refresh cash-equity marks before the combined portfolio risk snapshot.
+    # Quote service validates NSE instrument, positive LTP and timestamp freshness.
+    cash_positions_for_risk = _cash_positions_if_initialized(db_path)
+    cash_mark_error = None
+    if cash_positions_for_risk and _market_session_open(current):
+        try:
+            if client is None:
+                from brokers.zerodha.client import get_authenticated_client
+                client = get_authenticated_client()
+            from data.zerodha_quote_service import fetch_paper_position_quotes
+            from paper_trading.ledger import update_paper_position_market_marks
+            cash_quotes = fetch_paper_position_quotes(
+                client, cash_positions_for_risk, now=current
+            )
+            update_paper_position_market_marks(cash_quotes, db_path=db_path)
+        except Exception as exc:
+            cash_mark_error = f"{type(exc).__name__}: {str(exc)[:220]}"
+            try:
+                from paper_trading.ledger import set_paper_kill_switch
+                set_paper_kill_switch(
+                    True, "Combined portfolio risk blocked: cash marks unavailable.",
+                    db_path=db_path,
+                )
+            except Exception:
+                pass
+
     # Run derivative marks, stop/target checks and daily-risk updates as part
     # of the same opt-in monitor service. The shared cash account is authoritative;
     # activate the derivative cycle only after derivative position schema exists.
@@ -229,7 +255,13 @@ def run_monitoring_cycle(*, db_path=DEFAULT_DB_PATH, now=None, client=None, atr_
         derivative_positions_schema_exists = connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='paper_derivative_positions'"
         ).fetchone()
-    if derivative_positions_schema_exists and _market_session_open(current):
+    if derivative_positions_schema_exists and cash_mark_error:
+        derivative_risk_result = {
+            "status": "BLOCKED_CASH_MARKS",
+            "marked": 0, "closed": [], "failed": [{"reason": cash_mark_error}],
+            "entries_must_remain_blocked": True, "broker_orders_placed": 0,
+        }
+    elif derivative_positions_schema_exists and _market_session_open(current):
         try:
             from paper_trading.derivative_risk_worker import run_derivative_risk_cycle
             derivative_risk_result = run_derivative_risk_cycle(
