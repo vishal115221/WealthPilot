@@ -239,6 +239,21 @@ def execute_derivative_paper_order(
                     "margin_model": "RECOVERED_PRIOR_PAPER_FILL",
                     "duplicate": True,
                 }
+        # Re-read the portfolio-wide entry halt while holding the same
+        # write transaction used for the fill. The earlier check is a fast
+        # rejection only; this closes the race with a concurrent risk worker
+        # enabling the kill switch between validation and BEGIN IMMEDIATE.
+        if side == "BUY":
+            locked_safety = connection.execute(
+                "SELECT entries_halted, reason "
+                "FROM paper_derivative_safety_controls WHERE id=1"
+            ).fetchone()
+            if locked_safety is None or bool(locked_safety["entries_halted"]):
+                reason = locked_safety["reason"] if locked_safety is not None else "safety state unavailable"
+                raise ValueError(
+                    "Derivative paper entries are halted: " + str(reason)
+                )
+
         account = connection.execute(
             "SELECT * FROM paper_account WHERE id=1"
         ).fetchone()
