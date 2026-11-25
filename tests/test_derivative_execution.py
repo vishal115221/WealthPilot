@@ -417,3 +417,32 @@ def test_caller_cannot_claim_approval_path_without_trusted_workflow(tmp_path, mo
         )
     assert get_derivative_account(db)["available_cash"] == 500000
     assert get_derivative_positions(db) == []
+
+
+def test_derivative_kill_switch_is_rechecked_inside_fill_transaction(tmp_path, monkeypatch):
+    from paper_trading import derivative_execution
+    from paper_trading.derivative_ledger import (
+        get_derivative_kill_switch as real_get_kill_switch,
+        set_derivative_kill_switch,
+    )
+
+    db = setup_db(tmp_path)
+    # Simulate the risk worker enabling the halt after the optimistic
+    # pre-transaction read but before the execution transaction begins.
+    def flip_after_initial_read(path):
+        snapshot = real_get_kill_switch(path)
+        set_derivative_kill_switch(True, "concurrent portfolio risk halt", path)
+        return snapshot
+
+    monkeypatch.setattr(
+        derivative_execution, "get_derivative_kill_switch",
+        flip_after_initial_read,
+    )
+    with pytest.raises(ValueError, match="concurrent portfolio risk halt"):
+        execute_derivative_paper_order(
+            option(), side="BUY", lots=1, quote=quote(), now=NOW,
+            stop_price=90, fee_rate=0, db_path=db,
+        )
+
+    assert get_derivative_account(db)["available_cash"] == 500000
+    assert get_derivative_positions(db) == []
