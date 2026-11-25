@@ -246,7 +246,7 @@ def execute_derivative_paper_order(
         if side == "BUY":
             locked_safety = connection.execute(
                 "SELECT entries_halted, reason "
-                "FROM paper_derivative_safety_controls WHERE id=1"
+                "FROM paper_safety_controls WHERE id=1"
             ).fetchone()
             if locked_safety is None or bool(locked_safety["entries_halted"]):
                 reason = locked_safety["reason"] if locked_safety is not None else "safety state unavailable"
