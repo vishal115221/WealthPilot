@@ -206,7 +206,7 @@ def run_worker(*, interval_seconds=300, once=False, paper_db_path=None, approval
                 for item in result["runs"]:
                     if item.get("ai_summary"):
                         print(
-                            f"[{datetime.now(IST).isoformat()}] AI {item['horizon']} RANKING\\n"
+                            f"[{datetime.now(IST).isoformat()}] AI {item['horizon']} RANKING\n"
                             + str(item["ai_summary"])[:5000],
                             flush=True,
                         )
