@@ -493,7 +493,7 @@ with st.sidebar:
             ),
         )
         if chosen_operating_mode != active_operating_mode:
-            set_operating_mode(chosen_operating_mode)
+            set_operating_mode(chosen_operating_mode, actor="dashboard")
             st.success(f"Operating mode changed to {chosen_operating_mode}.")
             st.rerun()
         st.caption(
@@ -4096,7 +4096,7 @@ def render_settings():
     st.subheader("Trading safety")
     a, b, c, d = st.columns(4)
     a.metric("Portfolio mode", settings.trading_mode)
-    b.metric("Operating mode", settings.operating_mode)
+    b.metric("Operating mode", get_operating_mode(default=settings.operating_mode))
     c.metric(
         "Live trading",
         "Enabled" if settings.live_trading_enabled else "Disabled",
