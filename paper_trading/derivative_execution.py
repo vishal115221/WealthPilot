@@ -276,6 +276,13 @@ def execute_derivative_paper_order(
             open_count = connection.execute(
                 "SELECT COUNT(*) AS n FROM paper_derivative_positions"
             ).fetchone()["n"]
+            # The account is shared with NSE cash. Enforce the same portfolio
+            # position ceiling across both segments while holding this ledger's
+            # BEGIN IMMEDIATE transaction.
+            cash_open_count = connection.execute(
+                "SELECT COUNT(*) AS n FROM paper_positions"
+            ).fetchone()["n"]
+            open_count += int(cash_open_count)
             is_new_position = position is None
             if is_new_position and open_count >= safety["max_open_positions"]:
                 raise ValueError("Maximum concurrent derivative positions reached.")
