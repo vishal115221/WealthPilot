@@ -259,3 +259,18 @@ def test_loading_expired_approved_cash_proposal_for_execution_is_blocked(tmp_pat
             (created["proposal_id"],),
         ).fetchone()[0]
     assert status == "RELEASED"
+
+
+
+def test_unreserved_cash_proposal_is_rejected_fail_closed(tmp_path):
+    from trading_modes.trade_approval import fail_unreserved_trade_proposal
+
+    db = tmp_path / "approvals.db"
+    created = create_trade_proposal(proposal(), db)
+    assert fail_unreserved_trade_proposal(
+        created["proposal_id"], "Insufficient unreserved shared Paper cash.",
+        db_path=db,
+    ) is True
+    row = list_trade_proposals(state="REJECTED", db_path=db)[0]
+    assert row["proposal_id"] == created["proposal_id"]
+    assert "Capital reservation failed" in row["decision_reason"]
