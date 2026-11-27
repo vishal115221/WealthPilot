@@ -343,7 +343,7 @@ def fail_unreserved_trade_proposal(proposal_id: str, reason: str, *, db_path=DEF
         conn.execute("BEGIN IMMEDIATE")
         cur = conn.execute(
             "UPDATE trade_proposals SET state='REJECTED',updated_at=?,decided_by='SYSTEM',"
-            "decision_reason=? WHERE proposal_id=? AND state='PENDING' AND execution_status='NOT_EXECUTED'",
+            "decision_reason=? WHERE proposal_id=? AND state IN ('PENDING','APPROVED') AND execution_status='NOT_EXECUTED'",
             (stamp, "Capital reservation failed: " + detail, proposal_id),
         )
         if cur.rowcount:
