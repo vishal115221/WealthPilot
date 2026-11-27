@@ -263,11 +263,25 @@ def _create_proposals_from_scan_unlocked(
         kwargs = {} if approval_db_path is None else {"db_path": approval_db_path}
         result = create_trade_proposal(proposal, **kwargs)
         from paper_trading.capital_reservations import reserve_proposal_capital
-        reserve_proposal_capital(
-            result["proposal_id"], "CASH",
-            float(proposal.entry) * int(proposal.quantity) * 1.001,
-            db_path=ledger_path,
-        )
+        try:
+            reserve_proposal_capital(
+                result["proposal_id"], "CASH",
+                float(proposal.entry) * int(proposal.quantity) * 1.001,
+                db_path=ledger_path,
+            )
+        except Exception as exc:
+            from trading_modes.trade_approval import fail_unreserved_trade_proposal
+            fail_unreserved_trade_proposal(
+                result["proposal_id"], str(exc),
+                **kwargs,
+            )
+            skipped.append({
+                "symbol": symbol,
+                "strategy_id": strategy_id,
+                "reason": "Capital reservation failed; proposal was rejected: " + str(exc),
+                "preview_status": "BLOCKED",
+            })
+            continue
         created.append(result)
 
     return {
