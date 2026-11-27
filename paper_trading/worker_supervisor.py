@@ -216,6 +216,7 @@ def main() -> None:
         workers=workers,
         monitor_interval_seconds=args.monitor_interval,
         fno_interval_seconds=args.fno_interval,
+        cash_interval_seconds=args.cash_interval,
         status_file=args.status_file,
         initial_restart_delay=args.initial_restart_delay,
         max_restart_delay=args.max_restart_delay,
