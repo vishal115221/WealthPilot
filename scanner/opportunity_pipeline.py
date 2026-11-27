@@ -367,8 +367,11 @@ def analyze_opportunities(scan_result: dict, *, ai_service, estimated_cost_inr: 
             "approval_eligible": False,
         } for item in candidates],
         "instruction": (
-            "Compare and explain the supplied deterministic candidates. Do not "
-            "invent prices, change scores, create orders, or claim approval eligibility."
+            "Compare and rank the supplied deterministic candidates from strongest to weakest "
+            "using only the supplied evidence. Start the summary with a numbered "
+            "ranking naming the exact candidate symbols, then explain each choice "
+            "and identify candidates that should be WAIT/AVOID. Do not invent prices, "
+            "change deterministic scores, create orders, or claim approval eligibility."
         ),
     }
     result = ai_service.analyze(
