@@ -117,7 +117,7 @@ def run_cash_scan_cycle(
             from ai_layer.hybrid_provider import HybridProvider
             provider = HybridProvider(
                 gemini=GeminiProvider(model=settings.gemini_model),
-                fallback=OllamaProvider(),
+                ollama=OllamaProvider(),
             )
         budget = ProjectBudget(
             monthly_budget_inr=settings.project_monthly_budget_inr,
