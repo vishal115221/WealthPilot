@@ -280,6 +280,7 @@ def create_derivative_trade_proposal(proposal: DerivativeTradeProposal, db_path=
 def list_derivative_trade_proposals(
     *, state="PENDING", limit=100, db_path=DEFAULT_DB_PATH,
     now=None, max_proposal_age_seconds=DEFAULT_PROPOSAL_MAX_AGE_SECONDS,
+    ledger_db_path=None,
 ):
     if state not in {None, "PENDING", "APPROVED", "REJECTED", "EXPIRED"}:
         raise ValueError("Unsupported proposal state.")
@@ -347,6 +348,11 @@ def decide_derivative_trade_proposal(
                          (state, stamp, decided_by.strip(), reason.strip(), proposal_id))
             conn.execute("INSERT INTO derivative_proposal_events(proposal_id,event_type,payload_json,created_at) VALUES(?,?,?,?)",
                          (proposal_id, state, _canonical({"proposal_id": proposal_id, "state": state}), stamp))
+    from paper_trading.ledger import DEFAULT_DB_PATH as DEFAULT_LEDGER_DB_PATH
+    from paper_trading.capital_reservations import release_proposal_capital
+    reservation_db = DEFAULT_LEDGER_DB_PATH if ledger_db_path is None else ledger_db_path
+    if expiration_reason or state == "REJECTED":
+        release_proposal_capital(proposal_id, db_path=reservation_db)
     if decision_error:
         raise RuntimeError(decision_error)
     return {"proposal_id": proposal_id, "state": state, "execution_performed": False}
