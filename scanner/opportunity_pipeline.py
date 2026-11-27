@@ -100,7 +100,7 @@ def scan_candle_batch(
 
 
 
-def create_proposals_from_scan(
+def _create_proposals_from_scan_unlocked(
     scan_result: dict,
     *,
     preview_context: dict,
@@ -273,6 +273,33 @@ def create_proposals_from_scan(
         "execution_performed": False,
         "note": "Every created proposal passed the central Paper risk preview. Fresh quote, risk, daily-loss, portfolio, capability and kill-switch checks run again before Paper execution.",
     }
+
+
+def create_proposals_from_scan(
+    scan_result: dict,
+    *,
+    preview_context: dict,
+    approval_db_path=None,
+    paper_db_path=None,
+    capability_db_path=None,
+) -> dict:
+    """Serialize cash proposal sizing and persistence with the F&O scanner.
+
+    Both segments consume one Paper account, so both pipelines acquire the
+    same lease in the shared Paper ledger before sizing or writing proposals.
+    """
+    from paper_trading.ledger import DEFAULT_DB_PATH
+    from trading_modes.derivative_trade_approval import derivative_proposal_pipeline_lock
+
+    ledger_path = DEFAULT_DB_PATH if paper_db_path is None else paper_db_path
+    with derivative_proposal_pipeline_lock(ledger_path, lease_seconds=1800):
+        return _create_proposals_from_scan_unlocked(
+            scan_result,
+            preview_context=preview_context,
+            approval_db_path=approval_db_path,
+            paper_db_path=ledger_path,
+            capability_db_path=capability_db_path,
+        )
 
 
 def analyze_opportunities(scan_result: dict, *, ai_service, estimated_cost_inr: float) -> dict:
