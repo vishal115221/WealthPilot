@@ -174,3 +174,59 @@ def test_mark_proposal_executed_rejects_different_order_id(tmp_path):
             created["proposal_id"], 43, db_path=db
         )
 
+
+
+
+def test_listing_expired_cash_proposal_releases_shared_capital_reservation(tmp_path):
+    import sqlite3
+    from datetime import datetime, timedelta, timezone
+    from paper_trading.capital_reservations import reserve_proposal_capital
+    from paper_trading.ledger import initialize_ledger
+
+    approval_db = tmp_path / "approvals.db"
+    ledger_db = tmp_path / "ledger.db"
+    initialize_ledger(500000, ledger_db)
+    created = create_trade_proposal(proposal(), approval_db)
+    reserve_proposal_capital(created["proposal_id"], "CASH", 3000, db_path=ledger_db)
+
+    rows = list_trade_proposals(
+        state="EXPIRED", db_path=approval_db,
+        now=datetime.now(timezone.utc) + timedelta(seconds=901),
+        ledger_db_path=ledger_db,
+    )
+
+    assert rows[0]["proposal_id"] == created["proposal_id"]
+    with sqlite3.connect(ledger_db) as conn:
+        status = conn.execute(
+            "SELECT status FROM paper_capital_reservations WHERE proposal_id=?",
+            (created["proposal_id"],),
+        ).fetchone()[0]
+    assert status == "RELEASED"
+
+
+def test_approving_expired_cash_proposal_is_blocked_and_releases_reservation(tmp_path):
+    import sqlite3
+    from datetime import datetime, timedelta, timezone
+    from paper_trading.capital_reservations import reserve_proposal_capital
+    from paper_trading.ledger import initialize_ledger
+
+    approval_db = tmp_path / "approvals.db"
+    ledger_db = tmp_path / "ledger.db"
+    initialize_ledger(500000, ledger_db)
+    created = create_trade_proposal(proposal(), approval_db)
+    reserve_proposal_capital(created["proposal_id"], "CASH", 3000, db_path=ledger_db)
+
+    with pytest.raises(RuntimeError, match="approval window has elapsed"):
+        decide_trade_proposal(
+            created["proposal_id"], "APPROVE", decided_by="user",
+            db_path=approval_db, ledger_db_path=ledger_db,
+            now=datetime.now(timezone.utc) + timedelta(seconds=901),
+        )
+
+    assert list_trade_proposals(state="EXPIRED", db_path=approval_db)[0]["proposal_id"] == created["proposal_id"]
+    with sqlite3.connect(ledger_db) as conn:
+        status = conn.execute(
+            "SELECT status FROM paper_capital_reservations WHERE proposal_id=?",
+            (created["proposal_id"],),
+        ).fetchone()[0]
+    assert status == "RELEASED"
