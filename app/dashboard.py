@@ -3593,6 +3593,36 @@ def render_risk_management():
     daily = portfolio["daily_pnl"]
     safety = get_paper_kill_switch(PAPER_DB_PATH)
     aggregate = get_aggregate_open_risk(PAPER_DB_PATH)
+    from paper_trading.derivative_ledger import (
+        get_derivative_positions, initialize_derivative_ledger,
+    )
+    initialize_derivative_ledger(None, db_path=PAPER_DB_PATH)
+    derivative_positions = get_derivative_positions(PAPER_DB_PATH)
+    derivative_risk_total = 0.0
+    derivative_unknown_risk = []
+    derivative_risk_rows = []
+    for position in derivative_positions:
+        mark_paise = position.get("mark_price_paise")
+        stop_paise = position.get("stop_price_paise")
+        quantity = int(position.get("quantity") or 0)
+        if mark_paise is None or stop_paise is None or quantity <= 0:
+            estimated_risk = None
+            derivative_unknown_risk.append(position.get("symbol", "UNKNOWN"))
+        else:
+            estimated_risk = max(0, int(mark_paise) - int(stop_paise)) * quantity / 100
+            derivative_risk_total += estimated_risk
+        derivative_risk_rows.append({
+            "Contract": position.get("symbol"),
+            "Underlying": position.get("underlying"),
+            "Type": position.get("instrument_kind"),
+            "Lots": position.get("lots"),
+            "Quantity": quantity,
+            "Mark": mark_paise / 100 if mark_paise is not None else None,
+            "Stop": stop_paise / 100 if stop_paise is not None else None,
+            "Estimated stop risk": estimated_risk,
+            "Mark updated": position.get("mark_updated_at"),
+            "Risk status": "KNOWN" if estimated_risk is not None else "UNKNOWN",
+        })
 
     deployed_cost = sum(
         float(position["average_price"]) * float(position["quantity"])
@@ -3625,6 +3655,20 @@ def render_risk_management():
         f'Initial paper capital: {money(account["initial_capital"])} · '
         "Deployed capital is calculated at average purchase cost, not current market value."
     )
+    combined_risk_col, fno_risk_col = st.columns(2)
+    combined_risk_col.metric(
+        "Estimated combined cash + F&O stop risk",
+        "INCOMPLETE" if derivative_unknown_risk else money(
+            aggregate["estimated_total_open_risk"] + derivative_risk_total
+        ),
+    )
+    fno_risk_col.metric("F&O estimated open stop risk", money(derivative_risk_total))
+    if derivative_unknown_risk:
+        st.warning(
+            "F&O risk is incomplete because these positions have missing marks or stops: "
+            + ", ".join(derivative_unknown_risk)
+            + ". Do not treat the combined risk estimate as complete."
+        )
 
     st.subheader("Position-level risk")
     risk_by_key = {
@@ -3645,6 +3689,11 @@ def render_risk_management():
             "Risk status": "KNOWN" if stop is not None else "UNKNOWN",
         })
     display_table(position_rows)
+    st.subheader("F&O position-level risk")
+    if derivative_risk_rows:
+        display_table(derivative_risk_rows)
+    else:
+        st.info("There are no open F&O Paper positions.")
 
     if aggregate["positions_with_unknown_stop"]:
         unknown = ", ".join(
