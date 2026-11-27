@@ -3655,18 +3655,26 @@ def render_risk_management():
         f'Initial paper capital: {money(account["initial_capital"])} · '
         "Deployed capital is calculated at average purchase cost, not current market value."
     )
+    combined_risk_incomplete = bool(
+        derivative_unknown_risk or aggregate["positions_with_unknown_stop"]
+    )
     combined_risk_col, fno_risk_col = st.columns(2)
     combined_risk_col.metric(
         "Estimated combined cash + F&O stop risk",
-        "INCOMPLETE" if derivative_unknown_risk else money(
+        "INCOMPLETE" if combined_risk_incomplete else money(
             aggregate["estimated_total_open_risk"] + derivative_risk_total
         ),
     )
     fno_risk_col.metric("F&O estimated open stop risk", money(derivative_risk_total))
-    if derivative_unknown_risk:
+    if combined_risk_incomplete:
+        unknown_cash = [
+            f'{item.get("exchange")}:{item.get("symbol")}'
+            for item in aggregate["positions_with_unknown_stop"]
+        ]
+        unknown_fno = [str(symbol) for symbol in derivative_unknown_risk]
         st.warning(
-            "F&O risk is incomplete because these positions have missing marks or stops: "
-            + ", ".join(derivative_unknown_risk)
+            "Combined risk is incomplete. Positions with missing marks/stops: "
+            + ", ".join(unknown_cash + unknown_fno)
             + ". Do not treat the combined risk estimate as complete."
         )
 
