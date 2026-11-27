@@ -162,19 +162,27 @@ def render_manual_paper_ticket():
             st.error(f"Paper order was not executed: {type(exc).__name__}: {exc}")
 
 
+def _load_manual_fno_positions(db_path=DEFAULT_DB_PATH):
+    """Initialize the shared derivative schema before the page reads positions."""
+    from paper_trading.derivative_ledger import (
+        initialize_derivative_ledger,
+        get_derivative_positions,
+    )
+
+    initialize_derivative_ledger(None, db_path=db_path)
+    return get_derivative_positions(db_path)
+
+
 def _render_manual_fno_ticket():
     """Manual long-only NFO Paper entry and position-reducing exit ticket."""
     st.caption("NFO futures and options use contract lots and fresh bid/ask quotes. SELL only reduces an existing long.")
     from instruments.store import InstrumentStore
     from instruments.models import InstrumentType, OptionType
     from paper_trading.instrument_models import PaperInstrument
-    from paper_trading.derivative_ledger import initialize_derivative_ledger, get_derivative_positions
 
     try:
-        # The SELL-position lookup runs while rendering the page, before the
-        # Execute button. Ensure the derivative schema exists before querying it.
-        initialize_derivative_ledger(None, db_path=DEFAULT_DB_PATH)
-        open_positions = get_derivative_positions(DEFAULT_DB_PATH)
+        # This lookup happens during rendering, before the Execute button.
+        open_positions = _load_manual_fno_positions(DEFAULT_DB_PATH)
     except Exception as exc:
         st.error(
             "NFO Paper positions could not be loaded because the shared Paper "
