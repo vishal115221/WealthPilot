@@ -120,7 +120,7 @@ def render_manual_paper_ticket():
             )
             st.success(
                 f"Paper BUY recorded: {result['quantity']} {setup['symbol']} "
-                f"at ₹{result['price']:.2f}. Order #{result['order_id']}."
+                f"at ₹{result['execution_price']:.2f}. Order #{result['order_id']}."
             )
             st.session_state.pop("wp_manual_paper_setup", None)
             st.session_state.pop("wp_manual_paper_preview", None)
