@@ -172,10 +172,16 @@ def run_full_nse_horizon_scan(
             "approval_eligible": False,
             "execution_performed": False,
         }
-        ai_result = analyze_opportunities(
-            ai_input, ai_service=ai_service,
-            estimated_cost_inr=estimated_ai_cost_inr,
-        )
+        try:
+            ai_result = analyze_opportunities(
+                ai_input, ai_service=ai_service,
+                estimated_cost_inr=estimated_ai_cost_inr,
+            )
+        except Exception as exc:
+            ai_result = {
+                "ai_analysis_performed": False,
+                "ai_error": f"{type(exc).__name__}: {str(exc)[:240]}",
+            }
 
     strategies = [item["strategy_id"] for item in list_strategies(selected_horizon)]
     return {
@@ -199,6 +205,7 @@ def run_full_nse_horizon_scan(
         "universe_scope": "All active NSE cash-equity instruments in refreshed Zerodha catalogue",
         "adaptive_ranking": selected_horizon == "SWING",
         "ai_analysis_performed": bool(ai_result and ai_result.get("ai_analysis_performed")),
+        "ai_error": ai_result.get("ai_error") if ai_result else None,
         "ai_summary": ai_result.get("ai_summary") if ai_result else None,
         "ai_risks": ai_result.get("ai_risks", []) if ai_result else [],
         "ai_uncertainties": ai_result.get("ai_uncertainties", []) if ai_result else [],
