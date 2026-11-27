@@ -11,7 +11,7 @@ or executes them. Live broker execution remains disabled.
 ### Start supervised workers (Windows PowerShell)
 
 ```powershell
-python -m paper_trading.worker_supervisor --enable --workers monitor,fno
+python -m paper_trading.worker_supervisor --enable --workers monitor,fno,cash
 ```
 
 The supervisor starts the monitor every 30 seconds and the F&O research worker
