@@ -71,7 +71,7 @@ def run_supervisor(
         raise ValueError("poll_seconds must be a positive number.")
     # Validate every startup setting before acquiring the lock or launching children.
     for name in workers:
-        interval = (monitor_interval_seconds if name == "monitor" else\n                    cash_interval_seconds if name == "cash" else fno_interval_seconds)
+        interval = monitor_interval_seconds if name == "monitor" else (cash_interval_seconds if name == "cash" else fno_interval_seconds)
         worker_command(name, interval_seconds=interval)
     restart_delay_seconds(1, initial=initial_restart_delay, maximum=max_restart_delay)
 
