@@ -15,14 +15,18 @@ from paper_trading.worker_supervisor import (
 
 def test_supervisor_builds_explicit_paper_worker_commands():
     monitor = worker_command("monitor", interval_seconds=30)
-    fno = worker_command("fno", interval_seconds=300)\n    cash = worker_command("cash", interval_seconds=300)
+    fno = worker_command("fno", interval_seconds=300)
+    cash = worker_command("cash", interval_seconds=300)
 
     assert monitor[:3] == [sys.executable, "-m", "paper_trading.monitor_worker"]
     assert monitor[-2:] == ["--interval", "30"]
     assert "--enable" in monitor
     assert fno[:3] == [sys.executable, "-m", "scanner.fno_worker"]
     assert fno[-2:] == ["--interval", "300"]
-    assert "--enable" in fno\n    assert cash[:3] == [sys.executable, "-m", "scanner.cash_worker"]\n    assert cash[-2:] == ["--interval", "300"]\n    assert "--enable" in cash
+    assert "--enable" in fno
+    assert cash[:3] == [sys.executable, "-m", "scanner.cash_worker"]
+    assert cash[-2:] == ["--interval", "300"]
+    assert "--enable" in cash
 
 
 @pytest.mark.parametrize(
