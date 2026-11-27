@@ -31,9 +31,22 @@ def run_fno_scan_cycle(*, now=None, approval_db_path=None,
                 "research_only": True, "execution_performed": False}
     day = current.date().isoformat()
     daily_risk = get_derivative_daily_risk(day, derivative_db_path)
+    if daily_risk is None:
+        # Bootstrap the shared derivative Paper schema and opening risk baseline.
+        # The risk service refuses a late/missing opening baseline and never
+        # fabricates one; the normal monitor refreshes marks on later cycles.
+        from paper_trading.derivative_ledger import initialize_derivative_ledger
+        initialize_derivative_ledger(None, db_path=derivative_db_path)
+        from paper_trading.derivative_risk_worker import run_derivative_risk_cycle
+        try:
+            run_derivative_risk_cycle(db_path=derivative_db_path, now=current)
+        except Exception:
+            pass
+        daily_risk = get_derivative_daily_risk(day, derivative_db_path)
     if not isinstance(daily_risk, dict) or daily_risk.get("breached") is not False:
         return {"status": "RISK_SNAPSHOT_UNAVAILABLE_OR_BREACHED", "runs": [],
-                "research_only": True, "execution_performed": False}
+                "research_only": True, "execution_performed": False,
+                "risk_snapshot_bootstrapped": daily_risk is not None}
 
     if scanner_runner is None:
         from scanner.fno_proposal_pipeline import run_zerodha_fno_scan_to_approval_inbox
