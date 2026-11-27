@@ -242,3 +242,51 @@ def test_central_paper_kill_switch_blocks_proposal_creation(tmp_path):
     assert result["skipped"][0]["preview_status"] == "BLOCKED"
     assert "kill switch" in result["skipped"][0]["reason"].lower()
     assert list_trade_proposals(db_path=approval_db) == []
+
+
+def test_persisted_full_market_scan_signal_dict_creates_pending_proposal(tmp_path):
+    """A scan job JSON round-trip must not break the approval-inbox handoff."""
+    from datetime import datetime
+    from scanner.opportunity_pipeline import create_proposals_from_scan
+    from paper_trading.ledger import initialize_ledger
+    from trading_modes.trade_approval import list_trade_proposals
+
+    paper_db = tmp_path / "paper.db"
+    approval_db = tmp_path / "approvals.db"
+    initialize_ledger(50_000, db_path=paper_db)
+    scan = {
+        "research_only": True,
+        "horizon": "SWING",
+        "data_source": "Zerodha Kite historical candles",
+        "candidates": [{
+            "strategy_id": "swing.trend_following",
+            "signal": {
+                "symbol": "INFY", "strategy": "SWING", "direction": "LONG",
+                "score": 84, "as_of": "2026-11-20T10:00:00+05:30",
+                "data_source": "Zerodha Kite historical candles",
+                "entry_price": 100.0, "stop_loss": 95.0, "target_1": 115.0,
+                "target_2": None, "rationale": ["Trend confirmation"],
+                "risk_flags": [], "research_only": True,
+            },
+        }],
+    }
+    result = create_proposals_from_scan(
+        scan,
+        preview_context={
+            "daily_pnl": {
+                "trading_day": "2026-11-20",
+                "baseline_at": "2026-11-20T03:45:00+00:00",
+                "realized_pnl": 0.0,
+                "daily_mark_to_market_pnl": 0.0,
+                "updated_at": "2026-11-20T04:59:00+00:00",
+            },
+            "now": datetime.fromisoformat("2026-11-20T10:30:00+05:30"),
+        },
+        approval_db_path=approval_db,
+        paper_db_path=paper_db,
+    )
+
+    assert result["created_count"] == 1
+    assert result["created"][0]["state"] == "PENDING"
+    assert result["execution_performed"] is False
+    assert list_trade_proposals(db_path=approval_db)[0]["proposal"]["symbol"] == "INFY"
