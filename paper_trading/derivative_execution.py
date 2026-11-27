@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from paper_trading.ledger import DEFAULT_DB_PATH, _connect
+from paper_trading.capital_reservations import active_reserved_paise
 from paper_trading.derivative_ledger import (
     _money_paise, get_derivative_kill_switch,
 )
@@ -264,6 +265,8 @@ def execute_derivative_paper_order(
             (instrument.contract_key,),
         ).fetchone()
         cash = int(account["available_cash_paise"])
+        reserved_cash_paise = active_reserved_paise(connection, exclude_proposal_id=proposal_id)
+        spendable_cash = max(0, cash - reserved_cash_paise)
         reserved = int(account["reserved_margin_paise"])
         realized = 0
         new_cash = cash
@@ -303,14 +306,14 @@ def execute_derivative_paper_order(
             old_cost = int(position["average_price_paise"]) * old_qty if position else 0
             if instrument.kind == "OPTION":
                 debit = gross_paise + fee_paise
-                if debit > cash:
+                if debit > spendable_cash:
                     raise ValueError("Insufficient shared Paper cash for option premium and fees.")
                 new_cash -= debit
                 new_avg = int(Decimal(old_cost + debit) / Decimal(old_qty + quantity))
                 new_margin = int(position["margin_reserved_paise"]) if position else 0
             else:
                 margin = margin_per_lot_paise * lots
-                if margin > cash:
+                if margin + fee_paise > spendable_cash:
                     raise ValueError("Insufficient shared Paper cash for estimated futures margin.")
                 new_cash -= margin + fee_paise
                 new_reserved += margin
@@ -415,6 +418,11 @@ def execute_derivative_paper_order(
             lots, quantity, fill_paise, fee_paise, realized,
             instrument.strategy, strategy_version,
         ))
+        if proposal_id is not None and side == "BUY":
+            connection.execute(
+                "UPDATE paper_capital_reservations SET status='CONSUMED',updated_at=CURRENT_TIMESTAMP WHERE proposal_id=? AND status='ACTIVE'",
+                (proposal_id,),
+            )
         connection.execute("""
             UPDATE paper_account
             SET available_cash_paise=?, reserved_margin_paise=?,
