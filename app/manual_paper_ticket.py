@@ -15,6 +15,10 @@ IST = ZoneInfo("Asia/Kolkata")
 
 def render_manual_paper_ticket():
     st.title("Manual Paper Trade")
+    segment = st.selectbox("Market segment", ["NSE Cash", "NFO Futures & Options"], key="wp_manual_market_segment")
+    if segment == "NFO Futures & Options":
+        _render_manual_fno_ticket()
+        return
     st.caption(
         "Enter your own NSE cash BUY setup. This creates a simulated Paper fill only; "
         "no live Zerodha order is submitted."
@@ -156,3 +160,109 @@ def render_manual_paper_ticket():
             st.rerun()
         except Exception as exc:
             st.error(f"Paper order was not executed: {type(exc).__name__}: {exc}")
+
+
+def _render_manual_fno_ticket():
+    """Manual long-only NFO Paper entry and position-reducing exit ticket."""
+    st.caption("NFO futures and options use contract lots and fresh bid/ask quotes. SELL only reduces an existing long.")
+    from instruments.store import InstrumentStore
+    from instruments.models import InstrumentType, OptionType
+    from paper_trading.instrument_models import PaperInstrument
+    from paper_trading.derivative_ledger import initialize_derivative_ledger, get_derivative_positions
+
+    store = InstrumentStore()
+    contracts = store.list_instruments(market="INDIA", exchange="NFO", active_only=True)
+    today = datetime.now(IST).date()
+    eligible = [
+        item for item in contracts
+        if item.instrument_type in (InstrumentType.FUTURE, InstrumentType.OPTION)
+        and item.expiry is not None and item.expiry >= today
+        and item.provider_symbol
+    ]
+    if not eligible:
+        st.warning("No active unexpired NFO contracts found. Refresh the NFO instrument catalogue first.")
+        return
+
+    labels = {}
+    for item in eligible:
+        label = f"{item.provider_symbol} · {item.instrument_type.value} · {item.expiry}"
+        if item.instrument_type == InstrumentType.OPTION:
+            label += f" · {item.strike} {item.option_type.value}"
+        labels[label] = item
+    selected_label = st.selectbox("NFO contract", list(labels), key="wp_manual_nfo_contract")
+    selected = labels[selected_label]
+    side = st.selectbox("Order side", ["BUY", "SELL"], key="wp_manual_nfo_side")
+    lots = st.number_input("Lots", min_value=1, max_value=100, value=1, step=1, key="wp_manual_nfo_lots")
+    stop = st.number_input("Protective stop (₹)", min_value=0.05, value=10.0, step=0.05, key="wp_manual_nfo_stop")
+    target = None
+    if selected.instrument_type == InstrumentType.OPTION:
+        target_value = st.number_input("Target (₹, optional; 0 = none)", min_value=0.0, value=0.0, step=0.05, key="wp_manual_nfo_target")
+        target = target_value if target_value > 0 else None
+    margin = None
+    if selected.instrument_type == InstrumentType.FUTURE and side == "BUY":
+        margin = st.number_input("Estimated margin per lot (₹)", min_value=1.0, value=10000.0, step=500.0, key="wp_manual_nfo_margin")
+        st.caption("This is your conservative estimate, not an exchange margin quote.")
+    instrument = PaperInstrument(
+        symbol=selected.provider_symbol,
+        exchange="NFO",
+        kind="FUTURE" if selected.instrument_type == InstrumentType.FUTURE else "OPTION",
+        strategy="FUTURES" if selected.instrument_type == InstrumentType.FUTURE else "OPTIONS",
+        lot_size=int(selected.lot_size),
+        tick_size=selected.tick_size,
+        underlying=selected.underlying_symbol,
+        expiry=selected.expiry,
+        strike=selected.strike,
+        option_right=selected.option_type.value if selected.option_type else None,
+        holding_style="SWING",
+    )
+    st.write({
+        "Contract": instrument.contract_key,
+        "Lot size": instrument.lot_size,
+        "Total units": instrument.validate_lot_quantity(int(lots)),
+        "Expiry": instrument.expiry.isoformat(),
+        "Side": side,
+    })
+    if side == "SELL":
+        open_positions = get_derivative_positions(DEFAULT_DB_PATH)
+        matching = [p for p in open_positions if p.get("contract_key") == instrument.contract_key]
+        if not matching:
+            st.error("No matching long Paper derivative position exists. Short selling is disabled.")
+            return
+        if int(lots) > int(matching[0]["lots"]):
+            st.error("SELL lots cannot exceed the open long position.")
+            return
+    st.warning("Manual NFO Paper orders use live read-only quotes for simulated fills. No broker order is sent.")
+    confirmed = st.checkbox("I explicitly approve this NFO Paper order only.", key="wp_manual_nfo_confirm")
+    if st.button("Execute Manual NFO Paper Order", type="primary", disabled=not confirmed, key="wp_manual_nfo_execute"):
+        try:
+            from brokers.zerodha.client import get_authenticated_client
+            client = get_authenticated_client()
+            initialize_derivative_ledger(None, db_path=DEFAULT_DB_PATH)
+            quote_key = "NFO:" + instrument.symbol
+            raw = client.quote([quote_key]).get(quote_key)
+            if not isinstance(raw, dict):
+                raise RuntimeError("Zerodha did not return a quote for this contract.")
+            depth = raw.get("depth") or {}
+            buys, sells = depth.get("buy") or [], depth.get("sell") or []
+            if not buys or not sells:
+                raise RuntimeError("A two-sided bid/ask market is required for a Paper fill.")
+            quote = {
+                "bid": buys[0].get("price"),
+                "ask": sells[0].get("price"),
+                "timestamp": raw.get("timestamp") or raw.get("last_trade_time"),
+            }
+            from paper_trading.derivative_execution import execute_derivative_paper_order
+            result = execute_derivative_paper_order(
+                instrument, side=side, lots=int(lots), quote=quote,
+                now=datetime.now(IST), stop_price=float(stop),
+                target_price=target, futures_margin_per_lot=margin,
+                db_path=DEFAULT_DB_PATH,
+            )
+            st.success(
+                f"NFO Paper {result['side']} FILLED: {result['lots']} lot(s), "
+                f"{result['quantity']} units at ₹{result['fill_price']:.2f}. "
+                f"Order #{result['order_id']}."
+            )
+            st.rerun()
+        except Exception as exc:
+            st.error(f"NFO Paper order was not executed: {type(exc).__name__}: {exc}")
