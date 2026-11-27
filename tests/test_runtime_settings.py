@@ -45,11 +45,12 @@ def test_mode_changes_are_audited_with_previous_and_new_values(tmp_path):
 
     audit = get_runtime_settings_audit(db_path=db_path)
     assert len(audit) == 2
-    assert audit[0]["previous_value"] is None
-    assert audit[0]["new_value"] == "MANUAL"
+    # The audit API returns newest changes first.
+    assert audit[0]["previous_value"] == "MANUAL"
+    assert audit[0]["new_value"] == "SEMI_AUTOMATED"
     assert audit[0]["actor"] == "dashboard"
-    assert audit[1]["previous_value"] == "MANUAL"
-    assert audit[1]["new_value"] == "SEMI_AUTOMATED"
+    assert audit[1]["previous_value"] is None
+    assert audit[1]["new_value"] == "MANUAL"
 
 
 def test_setting_same_mode_does_not_create_duplicate_audit_entry(tmp_path):
