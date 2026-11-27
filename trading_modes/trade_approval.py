@@ -21,6 +21,7 @@ _ALLOWED_MARKETS = {"NSE"}
 _ALLOWED_INSTRUMENT_TYPES = {"CASH", "FUTURE", "OPTION"}
 _ALLOWED_HORIZONS = {"INTRADAY", "SWING", "POSITIONAL"}
 _MAX_JSON_BYTES = 16_000
+DEFAULT_PROPOSAL_MAX_AGE_SECONDS = 900
 
 
 def _utc_now() -> str:
@@ -159,6 +160,43 @@ def initialize_approval_store(db_path=DEFAULT_DB_PATH):
         conn.execute("CREATE INDEX IF NOT EXISTS idx_proposal_notifications_pending ON proposal_notifications(delivered_at, id)")
 
 
+def _expire_trade_proposal_row(conn, row, now, max_age_seconds):
+    if not isinstance(now, datetime) or now.tzinfo is None:
+        raise ValueError("now must be a timezone-aware datetime.")
+    if isinstance(max_age_seconds, bool) or not isinstance(max_age_seconds, int) or max_age_seconds < 1:
+        raise ValueError("max_proposal_age_seconds must be a positive integer.")
+    try:
+        created = datetime.fromisoformat(str(row["created_at"]).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        reason = "Proposal creation timestamp is missing or invalid."
+    else:
+        if created.tzinfo is None:
+            reason = "Proposal creation timestamp has no timezone."
+        else:
+            age = (now.astimezone(timezone.utc) - created.astimezone(timezone.utc)).total_seconds()
+            reason = (
+                "Proposal expired: approval window has elapsed."
+                if age > max_age_seconds else
+                "Proposal creation timestamp is future-dated."
+                if age < -5 else None
+            )
+    if reason is None:
+        return None
+    stamp = now.astimezone(timezone.utc).isoformat()
+    conn.execute(
+        "UPDATE trade_proposals SET state='EXPIRED',updated_at=?,decided_by='SYSTEM',decision_reason=? "
+        "WHERE proposal_id=? AND state IN ('PENDING','APPROVED')",
+        (stamp, reason, row["proposal_id"]),
+    )
+    conn.execute(
+        "INSERT INTO proposal_notifications(proposal_id,event_type,payload_json,created_at) VALUES(?,?,?,?)",
+        (row["proposal_id"], "TRADE_PROPOSAL_EXPIRED", json.dumps({
+            "proposal_id": row["proposal_id"], "state": "EXPIRED", "reason": reason,
+        }), stamp),
+    )
+    return reason
+
+
 def create_trade_proposal(proposal: TradeProposal, db_path=DEFAULT_DB_PATH) -> dict:
     """Persist a new proposal and queue a notification; no broker action occurs."""
     payload = proposal.to_record()
@@ -189,28 +227,45 @@ def create_trade_proposal(proposal: TradeProposal, db_path=DEFAULT_DB_PATH) -> d
     return {"proposal_id": proposal_id, "state": row[0], "created_at": row[1], "research_only": True, "execution_performed": False}
 
 
-def list_trade_proposals(*, state="PENDING", limit=100, db_path=DEFAULT_DB_PATH) -> list[dict]:
+def list_trade_proposals(
+    *, state="PENDING", limit=100, db_path=DEFAULT_DB_PATH, now=None,
+    max_proposal_age_seconds=DEFAULT_PROPOSAL_MAX_AGE_SECONDS, ledger_db_path=None,
+) -> list[dict]:
     if state is not None and state not in _ALLOWED_STATES:
         raise ValueError("Unsupported proposal state.")
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
         raise ValueError("limit must be between 1 and 500.")
+    current = datetime.now(timezone.utc) if now is None else now
     initialize_approval_store(db_path)
+    expired_ids = []
     with sqlite3.connect(db_path, timeout=10) as conn:
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=10000")
+        conn.execute("BEGIN IMMEDIATE")
+        active = conn.execute(
+            "SELECT * FROM trade_proposals WHERE state IN ('PENDING','APPROVED') "
+            "AND execution_status='NOT_EXECUTED'"
+        ).fetchall()
+        for row in active:
+            if _expire_trade_proposal_row(conn, row, current, max_proposal_age_seconds):
+                expired_ids.append(row["proposal_id"])
         if state is None:
             rows = conn.execute("SELECT * FROM trade_proposals ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
         else:
             rows = conn.execute("SELECT * FROM trade_proposals WHERE state=? ORDER BY created_at DESC LIMIT ?", (state, limit)).fetchall()
+    if expired_ids:
+        from paper_trading.ledger import DEFAULT_DB_PATH as DEFAULT_LEDGER_DB_PATH
+        from paper_trading.capital_reservations import release_proposal_capital
+        reservation_db = DEFAULT_LEDGER_DB_PATH if ledger_db_path is None else ledger_db_path
+        for expired_id in expired_ids:
+            release_proposal_capital(expired_id, db_path=reservation_db)
     return [{
         "proposal_id": row["proposal_id"], "proposal": json.loads(row["payload_json"]),
         "state": row["state"], "created_at": row["created_at"], "updated_at": row["updated_at"],
         "decided_by": row["decided_by"], "decision_reason": row["decision_reason"],
         "execution_status": row["execution_status"] if "execution_status" in row.keys() else "NOT_EXECUTED",
         "execution_order_id": row["execution_order_id"] if "execution_order_id" in row.keys() else None,
-        "execution_performed": (
-            row["execution_status"] == "EXECUTED"
-            if "execution_status" in row.keys() else False
-        ),
+        "execution_performed": row["execution_status"] == "EXECUTED",
     } for row in rows]
 
 
