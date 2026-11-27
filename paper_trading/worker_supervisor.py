@@ -55,8 +55,8 @@ def _write_status(path: Path, state: dict) -> None:
 
 
 def run_supervisor(
-    *, workers: tuple[str, ...], interval_seconds: int = 30,
-    status_file: str | Path = "data/worker_supervisor_status.json",
+    *, workers: tuple[str, ...], monitor_interval_seconds: int = 30,
+    fno_interval_seconds: int = 300, status_file: str | Path = "data/worker_supervisor_status.json",
     initial_restart_delay: int = 2, max_restart_delay: int = 60,
     poll_seconds: float = 1.0,
 ) -> None:
@@ -110,7 +110,8 @@ def run_supervisor(
                             flush=True,
                         )
                     if name not in children and now >= next_start[name] and not stopping:
-                        command = worker_command(name, interval_seconds=interval_seconds)
+                        interval = monitor_interval_seconds if name == "monitor" else fno_interval_seconds
+                        command = worker_command(name, interval_seconds=interval)
                         children[name] = subprocess.Popen(command)
                         print(f"[supervisor] started {name} pid={children[name].pid}", flush=True)
 
@@ -165,8 +166,10 @@ def main() -> None:
                         help="Explicitly opt in to supervising background Paper workers.")
     parser.add_argument("--workers", default="monitor,fno",
                         help="Comma-separated workers: monitor,fno (default: both).")
-    parser.add_argument("--interval", type=int, default=30,
-                        help="Monitor interval 10-300s; F&O interval 60-1800s.")
+    parser.add_argument("--monitor-interval", type=int, default=30,
+                        help="Monitor interval in seconds (10-300).")
+    parser.add_argument("--fno-interval", type=int, default=300,
+                        help="F&O scan interval in seconds (60-1800).")
     parser.add_argument("--status-file", default="data/worker_supervisor_status.json")
     parser.add_argument("--initial-restart-delay", type=int, default=2)
     parser.add_argument("--max-restart-delay", type=int, default=60)
@@ -176,7 +179,8 @@ def main() -> None:
     workers = tuple(item.strip().lower() for item in args.workers.split(",") if item.strip())
     run_supervisor(
         workers=workers,
-        interval_seconds=args.interval,
+        monitor_interval_seconds=args.monitor_interval,
+        fno_interval_seconds=args.fno_interval,
         status_file=args.status_file,
         initial_restart_delay=args.initial_restart_delay,
         max_restart_delay=args.max_restart_delay,
