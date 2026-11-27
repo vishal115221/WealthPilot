@@ -269,7 +269,11 @@ def list_trade_proposals(
     } for row in rows]
 
 
-def decide_trade_proposal(proposal_id: str, decision: str, *, decided_by: str, reason: str = "", db_path=DEFAULT_DB_PATH, ledger_db_path=None) -> dict:
+def decide_trade_proposal(
+    proposal_id: str, decision: str, *, decided_by: str, reason: str = "",
+    db_path=DEFAULT_DB_PATH, ledger_db_path=None, now=None,
+    max_proposal_age_seconds=DEFAULT_PROPOSAL_MAX_AGE_SECONDS,
+) -> dict:
     """Record explicit approval/rejection. Approval never executes the proposal."""
     if not isinstance(proposal_id, str) or len(proposal_id) != 64:
         raise ValueError("A valid proposal_id is required.")
@@ -280,36 +284,51 @@ def decide_trade_proposal(proposal_id: str, decision: str, *, decided_by: str, r
         raise ValueError("decided_by is required.")
     if not isinstance(reason, str) or len(reason) > 1000:
         raise ValueError("reason must be text up to 1000 characters.")
+    current = datetime.now(timezone.utc) if now is None else now
+    if not isinstance(current, datetime) or current.tzinfo is None:
+        raise ValueError("now must be a timezone-aware datetime.")
     initialize_approval_store(db_path)
-    now = _utc_now()
+    stamp = current.astimezone(timezone.utc).isoformat()
     new_state = "APPROVED" if decision == "APPROVE" else "REJECTED"
+    expiration_reason = None
+    decision_error = None
     with sqlite3.connect(db_path, timeout=10) as conn:
+        conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA busy_timeout=10000")
         conn.execute("BEGIN IMMEDIATE")
-        row = conn.execute("SELECT state FROM trade_proposals WHERE proposal_id=?", (proposal_id,)).fetchone()
+        row = conn.execute("SELECT * FROM trade_proposals WHERE proposal_id=?", (proposal_id,)).fetchone()
         if row is None:
             raise KeyError("Trade proposal was not found.")
-        if row[0] != "PENDING":
-            raise RuntimeError(f"Proposal is already {row[0]} and cannot be changed.")
-        conn.execute(
-            "UPDATE trade_proposals SET state=?,updated_at=?,decided_by=?,decision_reason=? WHERE proposal_id=? AND state='PENDING'",
-            (new_state, now, decided_by.strip(), reason.strip(), proposal_id),
-        )
-        conn.execute(
-            "INSERT INTO proposal_notifications(proposal_id,event_type,payload_json,created_at) VALUES(?,?,?,?)",
-            (proposal_id, "TRADE_PROPOSAL_" + new_state, json.dumps({
-                "proposal_id": proposal_id, "state": new_state,
-                "execution_performed": False,
-            }), now),
-        )
-    if new_state == "REJECTED":
+        if row["state"] == "PENDING":
+            expiration_reason = _expire_trade_proposal_row(
+                conn, row, current, max_proposal_age_seconds
+            )
+        if expiration_reason:
+            decision_error = expiration_reason
+        elif row["state"] != "PENDING":
+            decision_error = f"Proposal is already {row['state']} and cannot be changed."
+        else:
+            conn.execute(
+                "UPDATE trade_proposals SET state=?,updated_at=?,decided_by=?,decision_reason=? WHERE proposal_id=? AND state='PENDING'",
+                (new_state, stamp, decided_by.strip(), reason.strip(), proposal_id),
+            )
+            conn.execute(
+                "INSERT INTO proposal_notifications(proposal_id,event_type,payload_json,created_at) VALUES(?,?,?,?)",
+                (proposal_id, "TRADE_PROPOSAL_" + new_state, json.dumps({
+                    "proposal_id": proposal_id, "state": new_state,
+                    "execution_performed": False,
+                }), stamp),
+            )
+    if expiration_reason or new_state == "REJECTED":
         from paper_trading.ledger import DEFAULT_DB_PATH as DEFAULT_LEDGER_DB_PATH
         from paper_trading.capital_reservations import release_proposal_capital
         release_proposal_capital(
             proposal_id,
             db_path=DEFAULT_LEDGER_DB_PATH if ledger_db_path is None else ledger_db_path,
         )
-    return {"proposal_id": proposal_id, "state": new_state, "decided_at": now, "execution_performed": False}
+    if decision_error:
+        raise RuntimeError(decision_error)
+    return {"proposal_id": proposal_id, "state": new_state, "decided_at": stamp, "execution_performed": False}
 
 
 def list_pending_notifications(*, limit=100, db_path=DEFAULT_DB_PATH) -> list[dict]:
