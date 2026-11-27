@@ -2876,7 +2876,10 @@ def render_portfolio():
             "F&O positions are shown separately here to avoid hiding derivative exposure."
         )
         try:
-            from paper_trading.derivative_ledger import get_derivative_positions
+            from paper_trading.derivative_ledger import (
+                get_derivative_positions, initialize_derivative_ledger,
+            )
+            initialize_derivative_ledger(None, db_path=PAPER_DB_PATH)
             derivative_positions = get_derivative_positions(PAPER_DB_PATH)
             if derivative_positions:
                 derivative_rows = []
