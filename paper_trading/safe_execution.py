@@ -305,6 +305,48 @@ def execute_approved_paper_order(
     )
 
 
+
+def execute_manual_cash_paper_sell(
+    symbol, quantity, *, quote_client, db_path=DEFAULT_DB_PATH,
+    now=None, capability_db_path=None, explicit_user_action=False,
+):
+    """Close/reduce an existing NSE cash Paper long; never opens a short."""
+    if not explicit_user_action:
+        raise ValueError("Explicit user confirmation is required for a Paper SELL.")
+    require_capability("trading.paper", **(
+        {} if capability_db_path is None else {"db_path": capability_db_path}
+    ))
+    if quote_client is None:
+        raise ValueError("A read-only Zerodha quote client is required.")
+    symbol = str(symbol or "").strip().upper()
+    if not symbol:
+        raise ValueError("A valid NSE symbol is required.")
+    if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
+        raise ValueError("SELL quantity must be a positive integer.")
+    quote = fetch_paper_position_quotes(
+        quote_client, [{"symbol": symbol, "exchange": "NSE"}], now=now,
+    )["NSE:" + symbol]
+    price = Decimal(str(quote["last_price"]))
+    with _connect(db_path) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        position = connection.execute(
+            "SELECT quantity FROM paper_positions WHERE symbol=? AND exchange='NSE'",
+            (symbol,),
+        ).fetchone()
+        if position is None:
+            raise ValueError("No open NSE cash Paper position exists for this symbol.")
+        if quantity > int(position["quantity"]):
+            raise ValueError("SELL quantity cannot exceed the open Paper position; short selling is disabled.")
+        result = _execute_paper_order(
+            symbol=symbol, exchange="NSE", side="SELL", quantity=quantity,
+            price=float(price), fee_rate=0.001, db_path=db_path,
+            connection=connection, stop_price=None, strategy="UNATTRIBUTED",
+            capability_db_path=capability_db_path,
+        )
+    result["quote_timestamp"] = quote["quote_timestamp"]
+    return result
+
+
 def execute_approved_proposal_paper_order(
     proposal_id,
     quote_client,
