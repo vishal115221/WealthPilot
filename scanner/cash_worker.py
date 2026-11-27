@@ -98,6 +98,44 @@ def run_cash_scan_cycle(
     if scanner_runner is None:
         from scanner.full_market_scan import run_full_nse_horizon_scan
         scanner_runner = run_full_nse_horizon_scan
+
+    # Research AI is advisory. External Gemini use requires an explicit
+    # environment consent flag; otherwise use the local Ollama provider.
+    ai_service = None
+    try:
+        import os
+        from config.settings import settings
+        from ai_layer.budget import DEFAULT_DB_PATH as PROJECT_BUDGET_DB_PATH, ProjectBudget
+        from ai_layer.service import AIResearchService
+        from ai_layer.ollama_provider import OllamaProvider
+        provider = OllamaProvider()
+        if (
+            os.getenv("GEMINI_API_KEY", "").strip()
+            and os.getenv("WEALTHPILOT_ALLOW_EXTERNAL_AI", "").strip().lower() == "true"
+        ):
+            from ai_layer.gemini_provider import GeminiProvider
+            from ai_layer.hybrid_provider import HybridProvider
+            provider = HybridProvider(
+                gemini=GeminiProvider(model=settings.gemini_model),
+                fallback=OllamaProvider(),
+            )
+        budget = ProjectBudget(
+            monthly_budget_inr=settings.project_monthly_budget_inr,
+            category_budgets_inr={
+                "AI": settings.ai_monthly_budget_inr,
+                "MARKET_DATA": 1000,
+                "HOSTING": 500,
+                "MISC": 500,
+            },
+            db_path=PROJECT_BUDGET_DB_PATH,
+        )
+        ai_service = AIResearchService(
+            budget, provider=provider, enabled=True, max_output_tokens=900,
+            capability_db_path=capability_db_path,
+        )
+    except Exception:
+        # AI availability must never disable deterministic scanning or proposals.
+        ai_service = None
     if proposal_runner is None:
         from scanner.opportunity_pipeline import create_proposals_from_scan
         proposal_runner = create_proposals_from_scan
@@ -108,6 +146,8 @@ def run_cash_scan_cycle(
             scan = scanner_runner(
                 instruments, horizon=horizon,
                 capability_db_path=capability_db_path,
+                ai_service=ai_service,
+                estimated_ai_cost_inr=0.0,
             )
             if scan.get("research_only") is not True or scan.get("execution_performed") is not False:
                 raise RuntimeError("Scanner returned an invalid non-research result.")
