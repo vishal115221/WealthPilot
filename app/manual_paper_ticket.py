@@ -193,15 +193,43 @@ def _render_manual_fno_ticket():
     selected = labels[selected_label]
     side = st.selectbox("Order side", ["BUY", "SELL"], key="wp_manual_nfo_side")
     lots = st.number_input("Lots", min_value=1, max_value=100, value=1, step=1, key="wp_manual_nfo_lots")
-    stop = st.number_input("Protective stop (₹)", min_value=0.05, value=10.0, step=0.05, key="wp_manual_nfo_stop")
+    stop = None
+    if side == "BUY":
+        stop = st.number_input(
+            "Protective stop PRICE (₹ per unit)",
+            min_value=0.05, value=0.05, step=0.05,
+            help="Enter an absolute NFO contract price, not a ₹ distance from entry. "
+                 "For a BUY, it must be below the live simulated ASK fill and aligned to the contract tick size.",
+            key="wp_manual_nfo_stop",
+        )
+        st.caption("The order is rejected unless the stop is below the live fill, tick-aligned, and within the configured per-position loss limit.")
     target = None
-    if selected.instrument_type == InstrumentType.OPTION:
-        target_value = st.number_input("Target (₹, optional; 0 = none)", min_value=0.0, value=0.0, step=0.05, key="wp_manual_nfo_target")
+    if selected.instrument_type == InstrumentType.OPTION and side == "BUY":
+        target_value = st.number_input("Target PRICE (₹ per unit, optional; 0 = none)", min_value=0.0, value=0.0, step=0.05, key="wp_manual_nfo_target")
         target = target_value if target_value > 0 else None
     margin = None
+    futures_buy_ready = False
     if selected.instrument_type == InstrumentType.FUTURE and side == "BUY":
-        margin = st.number_input("Estimated margin per lot (₹)", min_value=1.0, value=10000.0, step=500.0, key="wp_manual_nfo_margin")
-        st.caption("This is your conservative estimate, not an exchange margin quote.")
+        from config.capabilities import get_capability
+        futures_capability = get_capability("strategy.futures")
+        futures_buy_ready = bool(futures_capability.get("effective_enabled"))
+        if not futures_buy_ready:
+            st.error(
+                "Futures BUY is currently locked by WealthPilot's capability policy: "
+                + str(futures_capability.get("effective_blocked_reason") or "strategy.futures is not PAPER_READY")
+            )
+            st.caption("A manually entered margin estimate cannot override this safety lock.")
+        else:
+            margin = st.number_input(
+                "User-entered estimated margin per lot (₹)",
+                min_value=1.0, value=10000.0, step=500.0,
+                help="This value is only a Paper-ledger reserve estimate. It is not verified against Zerodha or exchange SPAN/exposure margin.",
+                key="wp_manual_nfo_margin",
+            )
+            st.warning(
+                "Margin is not exchange-verified. Do not treat this estimate as the funds required "
+                "to carry the contract. Futures entry remains blocked unless the capability policy is PAPER_READY."
+            )
     instrument = PaperInstrument(
         symbol=selected.provider_symbol,
         exchange="NFO",
@@ -233,7 +261,11 @@ def _render_manual_fno_ticket():
             return
     st.warning("Manual NFO Paper orders use live read-only quotes for simulated fills. No broker order is sent.")
     confirmed = st.checkbox("I explicitly approve this NFO Paper order only.", key="wp_manual_nfo_confirm")
-    if st.button("Execute Manual NFO Paper Order", type="primary", disabled=not confirmed, key="wp_manual_nfo_execute"):
+    can_submit = confirmed and not (
+        selected.instrument_type == InstrumentType.FUTURE
+        and side == "BUY" and not futures_buy_ready
+    )
+    if st.button("Execute Manual NFO Paper Order", type="primary", disabled=not can_submit, key="wp_manual_nfo_execute"):
         try:
             from brokers.zerodha.client import get_authenticated_client
             client = get_authenticated_client()
