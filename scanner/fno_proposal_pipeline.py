@@ -281,6 +281,11 @@ def _create_option_proposals_from_scan_unlocked(
             )
             kwargs = {} if approval_db_path is None else {"db_path": approval_db_path}
             result = create_derivative_trade_proposal(proposal, **kwargs)
+            from paper_trading.capital_reservations import reserve_proposal_capital
+            reserve_proposal_capital(
+                result["proposal_id"], "FNO", float(per_lot_debit * lots),
+                db_path=ledger_path,
+            )
             created.append(result)
             active_by_symbol[symbol] = {
                 "proposal_id": result["proposal_id"],
