@@ -170,6 +170,22 @@ def _render_manual_fno_ticket():
     from paper_trading.instrument_models import PaperInstrument
     from paper_trading.derivative_ledger import initialize_derivative_ledger, get_derivative_positions
 
+    try:
+        # The SELL-position lookup runs while rendering the page, before the
+        # Execute button. Ensure the derivative schema exists before querying it.
+        initialize_derivative_ledger(None, db_path=DEFAULT_DB_PATH)
+        open_positions = get_derivative_positions(DEFAULT_DB_PATH)
+    except Exception as exc:
+        st.error(
+            "NFO Paper positions could not be loaded because the shared Paper "
+            f"ledger is not ready: {type(exc).__name__}: {exc}"
+        )
+        st.caption(
+            "Initialize the existing NSE Cash Paper account first. No separate "
+            "F&O account or automatic capital allocation will be created."
+        )
+        return
+
     store = InstrumentStore()
     contracts = store.list_instruments(market="INDIA", exchange="NFO", active_only=True)
     today = datetime.now(IST).date()
@@ -251,7 +267,6 @@ def _render_manual_fno_ticket():
         "Side": side,
     })
     if side == "SELL":
-        open_positions = get_derivative_positions(DEFAULT_DB_PATH)
         matching = [p for p in open_positions if p.get("contract_key") == instrument.contract_key]
         if not matching:
             st.error("No matching long Paper derivative position exists. Short selling is disabled.")
