@@ -354,27 +354,49 @@ def mark_notification_delivered(notification_id: int, *, db_path=DEFAULT_DB_PATH
             (_utc_now(), notification_id),
         )
 
-def get_approved_trade_proposal(proposal_id: str, *, db_path=DEFAULT_DB_PATH) -> dict:
-    """Return an approved, integrity-checked proposal; never executes it."""
+def get_approved_trade_proposal(
+    proposal_id: str, *, db_path=DEFAULT_DB_PATH, now=None,
+    max_proposal_age_seconds=DEFAULT_PROPOSAL_MAX_AGE_SECONDS,
+    ledger_db_path=None,
+) -> dict:
+    """Return a current, approved, integrity-checked proposal; never executes it."""
     if not isinstance(proposal_id, str) or len(proposal_id) != 64:
         raise ValueError("A valid proposal_id is required.")
+    current = datetime.now(timezone.utc) if now is None else now
+    if not isinstance(current, datetime) or current.tzinfo is None:
+        raise ValueError("now must be a timezone-aware datetime.")
     initialize_approval_store(db_path)
+    expiration_reason = None
     with sqlite3.connect(db_path, timeout=10) as conn:
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout=10000")
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
             "SELECT * FROM trade_proposals WHERE proposal_id=?",
             (proposal_id,),
         ).fetchone()
-    if row is None:
-        raise KeyError("Trade proposal was not found.")
-    if row["state"] != "APPROVED":
-        raise RuntimeError(
-            f"Proposal must be APPROVED before execution; current state is {row['state']}."
+        if row is None:
+            raise KeyError("Trade proposal was not found.")
+        if row["state"] == "APPROVED" and row["execution_status"] == "NOT_EXECUTED":
+            expiration_reason = _expire_trade_proposal_row(
+                conn, row, current, max_proposal_age_seconds
+            )
+        if expiration_reason is None and row["state"] != "APPROVED":
+            raise RuntimeError(
+                f"Proposal must be APPROVED before execution; current state is {row['state']}."
+            )
+        payload_json = row["payload_json"]
+        actual_id = hashlib.sha256(payload_json.encode("utf-8")).hexdigest()
+        if actual_id != proposal_id:
+            raise RuntimeError("Proposal integrity check failed; execution blocked.")
+    if expiration_reason:
+        from paper_trading.ledger import DEFAULT_DB_PATH as DEFAULT_LEDGER_DB_PATH
+        from paper_trading.capital_reservations import release_proposal_capital
+        release_proposal_capital(
+            proposal_id,
+            db_path=DEFAULT_LEDGER_DB_PATH if ledger_db_path is None else ledger_db_path,
         )
-    payload_json = row["payload_json"]
-    actual_id = hashlib.sha256(payload_json.encode("utf-8")).hexdigest()
-    if actual_id != proposal_id:
-        raise RuntimeError("Proposal integrity check failed; execution blocked.")
+        raise RuntimeError(expiration_reason)
     return {
         "proposal_id": proposal_id,
         "proposal": json.loads(payload_json),
