@@ -441,4 +441,26 @@ def test_non_manual_modes_block_manual_cash_entry_even_after_confirmation(
     assert quote_client.calls == 0
     assert get_paper_positions(paper_db) == []
     assert get_account(paper_db)["available_cash"] == 50_000
+def test_cash_entry_counts_open_derivative_positions_in_shared_limit(paper_db):
+    from datetime import date
+    from paper_trading.derivative_ledger import (
+        initialize_derivative_ledger,
+        record_derivative_position,
+    )
+    from paper_trading.instrument_models import PaperInstrument
 
+    initialize_derivative_ledger(db_path=paper_db)
+    for index in range(3):
+        instrument = PaperInstrument(
+            f"NIFTY26DEC{25000 + index * 100}CE", "NFO", "OPTION", "OPTIONS",
+            lot_size=65, underlying="NIFTY", expiry=date(2026, 12, 31),
+            strike=25000 + index * 100, option_right="CALL",
+        )
+        record_derivative_position(
+            instrument, lots=1, average_price=10, db_path=paper_db,
+        )
+
+    with pytest.raises(ValueError, match="Maximum concurrent positions"):
+        execute_order(paper_db, symbol="INFY", quantity=1)
+
+    assert get_account(paper_db)["available_cash"] == 50_000
