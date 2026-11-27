@@ -99,7 +99,7 @@ def test_derivative_only_worker_closes_intraday_in_preclose_window(tmp_path, mon
         },
     )
 
-    assert result["derivative_squareoff"]["status"] == "COMPLETED"
+    assert result["derivative_squareoff"]["status"] == "COMPLETED", result["derivative_squareoff"]
     assert len(result["derivative_squareoff"]["closed"]) == 1
     assert get_derivative_positions(db) == []
     assert result["paper_only"] is True
@@ -152,7 +152,7 @@ def test_derivative_squareoff_leaves_position_open_when_quote_missing(tmp_path, 
         derivative_quote_fetcher=lambda client, positions: {},
     )
 
-    assert result["derivative_squareoff"]["status"] == "PARTIAL"
+    assert result["derivative_squareoff"]["status"] == "PARTIAL", result["derivative_squareoff"]
     assert len(result["derivative_squareoff"]["failed"]) == 1
     assert len(get_derivative_positions(db)) == 1
 
