@@ -370,6 +370,7 @@ def decide_derivative_trade_proposal(
 def _claim_approved_proposal(
     proposal_id, db_path, *, now,
     max_proposal_age_seconds=DEFAULT_PROPOSAL_MAX_AGE_SECONDS,
+    ledger_db_path=None,
 ):
     initialize_derivative_approval_store(db_path)
     expiration_reason = None
@@ -399,7 +400,7 @@ def _claim_approved_proposal(
         from paper_trading.capital_reservations import release_proposal_capital
         release_proposal_capital(
             proposal_id,
-            db_path=DEFAULT_LEDGER_DB_PATH,
+            db_path=DEFAULT_LEDGER_DB_PATH if ledger_db_path is None else ledger_db_path,
         )
         raise RuntimeError(expiration_reason)
     return json.loads(payload_json)
@@ -459,6 +460,7 @@ def execute_approved_derivative_paper_proposal(
     payload = _claim_approved_proposal(
         proposal_id, db_path, now=now,
         max_proposal_age_seconds=max_proposal_age_seconds,
+        ledger_db_path=ledger_db_path,
     )
     instrument = PaperInstrument(
         symbol=payload["symbol"], exchange=payload["exchange"],
