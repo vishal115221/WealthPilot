@@ -331,6 +331,32 @@ def decide_trade_proposal(
     return {"proposal_id": proposal_id, "state": new_state, "decided_at": stamp, "execution_performed": False}
 
 
+def fail_unreserved_trade_proposal(proposal_id: str, reason: str, *, db_path=DEFAULT_DB_PATH) -> bool:
+    """Fail closed when a newly-created proposal cannot reserve shared capital."""
+    if not isinstance(proposal_id, str) or len(proposal_id) != 64:
+        raise ValueError("A valid proposal_id is required.")
+    detail = str(reason).strip()[:900] or "Capital reservation failed."
+    stamp = _utc_now()
+    initialize_approval_store(db_path)
+    with sqlite3.connect(db_path, timeout=10) as conn:
+        conn.execute("PRAGMA busy_timeout=10000")
+        conn.execute("BEGIN IMMEDIATE")
+        cur = conn.execute(
+            "UPDATE trade_proposals SET state='REJECTED',updated_at=?,decided_by='SYSTEM',"
+            "decision_reason=? WHERE proposal_id=? AND state='PENDING' AND execution_status='NOT_EXECUTED'",
+            (stamp, "Capital reservation failed: " + detail, proposal_id),
+        )
+        if cur.rowcount:
+            conn.execute(
+                "INSERT INTO proposal_notifications(proposal_id,event_type,payload_json,created_at) VALUES(?,?,?,?)",
+                (proposal_id, "TRADE_PROPOSAL_REJECTED", json.dumps({
+                    "proposal_id": proposal_id, "state": "REJECTED",
+                    "reason": "Capital reservation failed: " + detail,
+                }), stamp),
+            )
+    return cur.rowcount == 1
+
+
 def list_pending_notifications(*, limit=100, db_path=DEFAULT_DB_PATH) -> list[dict]:
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 500:
         raise ValueError("limit must be between 1 and 500.")
