@@ -102,6 +102,34 @@ def test_stale_pending_proposal_expires_when_listed(tmp_path):
     assert "older than 900 seconds" in rows[0]["decision_reason"]
 
 
+def test_listing_expired_proposal_releases_shared_capital_reservation(tmp_path):
+    import sqlite3
+    from datetime import timedelta
+    from paper_trading.capital_reservations import reserve_proposal_capital
+    from paper_trading.ledger import initialize_ledger
+
+    approval_db = tmp_path / "approvals.db"
+    ledger_db = tmp_path / "ledger.db"
+    initialize_ledger(500000, ledger_db)
+    created = create_derivative_trade_proposal(proposal(), approval_db)
+    reserve_proposal_capital(
+        created["proposal_id"], "FNO", 10000, db_path=ledger_db,
+    )
+
+    rows = list_derivative_trade_proposals(
+        state="EXPIRED", db_path=approval_db,
+        now=NOW + timedelta(seconds=901), ledger_db_path=ledger_db,
+    )
+
+    assert rows[0]["proposal_id"] == created["proposal_id"]
+    with sqlite3.connect(ledger_db) as conn:
+        status = conn.execute(
+            "SELECT status FROM paper_capital_reservations WHERE proposal_id=?",
+            (created["proposal_id"],),
+        ).fetchone()[0]
+    assert status == "RELEASED"
+
+
 def test_stale_pending_proposal_cannot_be_approved(tmp_path):
     from datetime import timedelta
 
