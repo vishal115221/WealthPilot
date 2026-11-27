@@ -2870,6 +2870,51 @@ def render_portfolio():
         else:
             st.info("No paper daily P&L baseline has been recorded yet.")
 
+        st.subheader("F&O Paper positions")
+        st.caption(
+            "Cash and derivatives use the same Paper account and capital pool. "
+            "F&O positions are shown separately here to avoid hiding derivative exposure."
+        )
+        try:
+            from paper_trading.derivative_ledger import get_derivative_positions
+            derivative_positions = get_derivative_positions(PAPER_DB_PATH)
+            if derivative_positions:
+                derivative_rows = []
+                for position in derivative_positions:
+                    average = position.get("average_price_paise")
+                    mark = position.get("mark_price_paise")
+                    stop = position.get("stop_price_paise")
+                    target = position.get("target_price_paise")
+                    derivative_rows.append({
+                        "Contract": position.get("symbol"),
+                        "Underlying": position.get("underlying"),
+                        "Type": position.get("instrument_kind"),
+                        "Right": position.get("option_right") or "—",
+                        "Expiry": position.get("expiry"),
+                        "Holding": position.get("holding_style"),
+                        "Lots": position.get("lots"),
+                        "Quantity": position.get("quantity"),
+                        "Average price": average / 100 if average is not None else None,
+                        "Current mark": mark / 100 if mark is not None else None,
+                        "Stop": stop / 100 if stop is not None else None,
+                        "Target": target / 100 if target is not None else None,
+                        "Reserved margin": (
+                            position.get("margin_reserved_paise", 0) / 100
+                        ),
+                        "Mark updated": position.get("mark_updated_at"),
+                    })
+                display_table(derivative_rows)
+                unmarked = sum(1 for item in derivative_positions if item.get("mark_price_paise") is None)
+                if unmarked:
+                    st.warning(
+                        f"{unmarked} F&O position(s) have no current mark. "
+                        "Combined risk remains incomplete until the Paper monitor refreshes them."
+                    )
+            else:
+                st.info("No open F&O Paper positions.")
+        except Exception as exc:
+            st.error(f"F&O Paper positions could not be loaded: {exc}")
+
         st.subheader("Strategy performance")
         strategy_rows = []
         for strategy_name, metrics in portfolio.get("strategy_summary", {}).items():
