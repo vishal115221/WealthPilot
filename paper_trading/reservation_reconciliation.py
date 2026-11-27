@@ -22,6 +22,12 @@ def _proposal_rows(path: str | Path, table: str, *, derivative: bool) -> dict:
         return {}
     with sqlite3.connect(path, timeout=10) as conn:
         conn.row_factory = sqlite3.Row
+        exists = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+            (table,),
+        ).fetchone()
+        if exists is None:
+            return {}
         rows = conn.execute(
             f"SELECT proposal_id,state,execution_status FROM {table}"
         ).fetchall()
@@ -195,3 +201,32 @@ def reconcile_proposal_capital_reservations(
         "issues": issues,
         "actions": actions,
     }
+
+
+
+def main() -> int:
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        description="Audit and repair orphaned WealthPilot Paper capital reservations."
+    )
+    parser.add_argument(
+        "--dry-run", action="store_true",
+        help="Report inconsistencies without changing proposal or reservation records.",
+    )
+    parser.add_argument("--cash-approval-db", default=str(DEFAULT_CASH_APPROVAL_DB_PATH))
+    parser.add_argument("--fno-approval-db", default=str(DEFAULT_FNO_APPROVAL_DB_PATH))
+    parser.add_argument("--ledger-db", default=str(DEFAULT_LEDGER_DB_PATH))
+    args = parser.parse_args()
+    result = reconcile_proposal_capital_reservations(
+        cash_approval_db_path=args.cash_approval_db,
+        fno_approval_db_path=args.fno_approval_db,
+        ledger_db_path=args.ledger_db,
+        repair=not args.dry_run,
+    )
+    print(json.dumps(result, indent=2, sort_keys=True))
+    return 0 if result["ok"] else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
