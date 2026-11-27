@@ -56,6 +56,7 @@ from ai_layer.market_analyst.service import MarketAnalyst
 from ai_layer.gemini_vision_provider import GeminiVisionProvider
 from scanner.signal_adapters import list_strategy_adapters
 from app.strategy_lab import render_strategy_lab
+from app.manual_paper_ticket import render_manual_paper_ticket
 
 def capability_active(*capability_ids):
     """Return whether a dashboard action is currently available by capability policy."""
@@ -535,6 +536,7 @@ with st.sidebar:
     pages = [
         "Dashboard", "Markets & Opportunities", "Stock Scanner", "F&O Scanner",
         "F&O Approval Inbox", "Portfolio", "Orders & Trades", "Trade Approval Inbox",
+        "Manual Paper Trade",
         "AI Assistant", "AI Strategies", "Risk Management",
         "Backtesting & Analytics", "Settings",
     ]
@@ -4341,6 +4343,7 @@ routes = {
     "Portfolio": render_portfolio,
     "Orders & Trades": render_orders,
     "Trade Approval Inbox": render_trade_approval_inbox,
+    "Manual Paper Trade": render_manual_paper_ticket,
     "AI Assistant": render_ai_assistant,
     "AI Strategies": render_strategy_catalog,
     "Risk Management": render_risk_management,
