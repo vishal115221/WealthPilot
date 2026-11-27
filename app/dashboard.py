@@ -15,7 +15,9 @@ import streamlit as st
 
 from backtesting.engine import run_backtest
 from config.settings import settings
-from trading_modes.runtime_settings import (\n    get_operating_mode, set_operating_mode, get_runtime_settings_audit,\n)
+from trading_modes.runtime_settings import (
+    get_operating_mode, set_operating_mode, get_runtime_settings_audit,
+)
 from config.capabilities import (
     list_capabilities, set_capability_enabled, require_capabilities, CapabilityError,
 )
@@ -4103,7 +4105,7 @@ def render_settings():
         "Order approval",
         "Required" if settings.require_order_approval else "Not required",
     )
-    st.caption("Live trading is disabled in the current application configuration.")\n
+    st.caption("Live trading is disabled in the current application configuration.")
     st.subheader("Runtime configuration audit")
     st.caption("Recent changes to entry operating mode. Capability preferences are audited separately.")
     try:
