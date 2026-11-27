@@ -222,6 +222,17 @@ def _execute_cash_paper_order(
         if existing_position:
             effective_position_count -= 1
 
+        # Cash and NFO positions share one Paper account. Apply the cash
+        # position limit to the combined portfolio, not just NSE equities.
+        derivative_table = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' "
+            "AND name='paper_derivative_positions'"
+        ).fetchone()
+        if derivative_table is not None:
+            effective_position_count += connection.execute(
+                "SELECT COUNT(*) FROM paper_derivative_positions"
+            ).fetchone()[0]
+
         risk_result = evaluate_paper_trade(
             capital=float(available_cash),
             entry_price=entry_price,
