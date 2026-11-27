@@ -214,7 +214,7 @@ def list_trade_proposals(*, state="PENDING", limit=100, db_path=DEFAULT_DB_PATH)
     } for row in rows]
 
 
-def decide_trade_proposal(proposal_id: str, decision: str, *, decided_by: str, reason: str = "", db_path=DEFAULT_DB_PATH) -> dict:
+def decide_trade_proposal(proposal_id: str, decision: str, *, decided_by: str, reason: str = "", db_path=DEFAULT_DB_PATH, ledger_db_path=None) -> dict:
     """Record explicit approval/rejection. Approval never executes the proposal."""
     if not isinstance(proposal_id, str) or len(proposal_id) != 64:
         raise ValueError("A valid proposal_id is required.")
@@ -246,6 +246,13 @@ def decide_trade_proposal(proposal_id: str, decision: str, *, decided_by: str, r
                 "proposal_id": proposal_id, "state": new_state,
                 "execution_performed": False,
             }), now),
+        )
+    if new_state == "REJECTED":
+        from paper_trading.ledger import DEFAULT_DB_PATH as DEFAULT_LEDGER_DB_PATH
+        from paper_trading.capital_reservations import release_proposal_capital
+        release_proposal_capital(
+            proposal_id,
+            db_path=DEFAULT_LEDGER_DB_PATH if ledger_db_path is None else ledger_db_path,
         )
     return {"proposal_id": proposal_id, "state": new_state, "decided_at": now, "execution_performed": False}
 
