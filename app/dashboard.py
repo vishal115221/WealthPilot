@@ -419,6 +419,35 @@ def page_header(title, subtitle):
     )
 
 
+def prepare_cash_proposals_from_scan(scan_result):
+    """Move a completed full-market research scan into the human approval inbox.
+
+    The proposal service performs fresh central Paper sizing and reservation;
+    this dashboard action never approves or executes a trade.
+    """
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from scanner.opportunity_pipeline import create_proposals_from_scan
+
+    mode = get_operating_mode(default=settings.operating_mode)
+    if mode != "SEMI_AUTOMATED":
+        raise RuntimeError("Switch to SEMI_AUTOMATED mode before preparing approval proposals.")
+    portfolio = get_paper_portfolio(PAPER_DB_PATH)
+    if not portfolio.get("available"):
+        raise RuntimeError("Initialize the Paper account before preparing proposals.")
+    daily_pnl = portfolio.get("daily_pnl")
+    if not isinstance(daily_pnl, dict):
+        raise RuntimeError("A current Paper daily P&L snapshot is required; refresh Paper risk first.")
+    return create_proposals_from_scan(
+        scan_result,
+        preview_context={
+            "daily_pnl": daily_pnl,
+            "now": datetime.now(ZoneInfo("Asia/Kolkata")),
+        },
+        paper_db_path=PAPER_DB_PATH,
+    )
+
+
 def plot_style(fig, height=380):
     fig.update_layout(
         height=height,
@@ -1329,6 +1358,34 @@ def render_markets():
                                 f"Source: {result.get('data_source')} · Scope: {result.get('universe_scope')} · "
                                 "Historical research only. No orders were placed."
                             )
+                            st.divider()
+                            st.subheader("Prepare cash approval proposals")
+                            st.caption(
+                                "This step rechecks every candidate against current Paper capital, "
+                                "daily P&L, combined positions, risk limits and the emergency halt. "
+                                "Successful proposals remain PENDING; no order is executed."
+                            )
+                            if st.button(
+                                "Prepare eligible intraday proposals",
+                                key="wp_prepare_full_intraday_proposals",
+                                disabled=(
+                                    get_operating_mode(default=settings.operating_mode)
+                                    != "SEMI_AUTOMATED"
+                                    or not result.get("candidates")
+                                ),
+                            ):
+                                try:
+                                    proposal_result = prepare_cash_proposals_from_scan(result)
+                                    st.session_state["wp_full_intraday_proposal_result"] = proposal_result
+                                    st.success(
+                                        f"{proposal_result['created_count']} proposal(s) created/reused; "
+                                        f"{len(proposal_result['skipped'])} candidate(s) blocked or skipped. "
+                                        "Review them in Trade Approval Inbox."
+                                    )
+                                    if proposal_result.get("skipped"):
+                                        display_table(proposal_result["skipped"][:50])
+                                except Exception as exc:
+                                    st.error(f"Cash proposals were not prepared: {exc}")
                     except Exception as exc:
                         st.error(f"Could not read scan job status: {exc}")
 
@@ -1407,6 +1464,34 @@ def render_markets():
                             st.warning(f"{len(result['fetch_errors']):,} daily-data requests failed; coverage is incomplete.")
                             display_table(pd.DataFrame(result["fetch_errors"][:50]))
                         st.caption("Daily historical research only. No orders were placed.")
+                        st.divider()
+                        st.subheader("Prepare cash approval proposals")
+                        st.caption(
+                            "This step rechecks candidates against current Paper capital, daily P&L, "
+                            "combined positions, risk limits and the emergency halt. Proposals remain "
+                            "PENDING for explicit approval; no order is executed."
+                        )
+                        if st.button(
+                            "Prepare eligible swing proposals",
+                            key="wp_prepare_full_swing_proposals",
+                            disabled=(
+                                get_operating_mode(default=settings.operating_mode)
+                                != "SEMI_AUTOMATED"
+                                or not result.get("candidates")
+                            ),
+                        ):
+                            try:
+                                proposal_result = prepare_cash_proposals_from_scan(result)
+                                st.session_state["wp_full_swing_proposal_result"] = proposal_result
+                                st.success(
+                                    f"{proposal_result['created_count']} proposal(s) created/reused; "
+                                    f"{len(proposal_result['skipped'])} candidate(s) blocked or skipped. "
+                                    "Review them in Trade Approval Inbox."
+                                )
+                                if proposal_result.get("skipped"):
+                                    display_table(proposal_result["skipped"][:50])
+                            except Exception as exc:
+                                st.error(f"Cash proposals were not prepared: {exc}")
                 except Exception as exc:
                     st.error(f"Could not read swing scan job status: {exc}")
 
