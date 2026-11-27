@@ -183,10 +183,13 @@ def _run_derivative_squareoff_cycle(
             "positions": len(intraday),
         }
 
-    if client is None:
-        from brokers.zerodha.client import get_authenticated_client
-        client = get_authenticated_client()
+    # An injected quote fetcher is a complete test/runtime boundary: it
+    # must not trigger an unrelated broker authentication lookup. Resolve a
+    # live Kite client only when the real quote adapter is selected.
     if quote_fetcher is None:
+        if client is None:
+            from brokers.zerodha.client import get_authenticated_client
+            client = get_authenticated_client()
         quote_fetcher = _kite_derivative_exit_quotes
     try:
         quotes = quote_fetcher(client, intraday)
