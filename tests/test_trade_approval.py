@@ -230,3 +230,32 @@ def test_approving_expired_cash_proposal_is_blocked_and_releases_reservation(tmp
             (created["proposal_id"],),
         ).fetchone()[0]
     assert status == "RELEASED"
+
+
+
+def test_loading_expired_approved_cash_proposal_for_execution_is_blocked(tmp_path):
+    import sqlite3
+    from datetime import datetime, timedelta, timezone
+    from paper_trading.capital_reservations import reserve_proposal_capital
+    from paper_trading.ledger import initialize_ledger
+
+    approval_db = tmp_path / "approvals.db"
+    ledger_db = tmp_path / "ledger.db"
+    initialize_ledger(500000, ledger_db)
+    created = create_trade_proposal(proposal(), approval_db)
+    decide_trade_proposal(created["proposal_id"], "APPROVE", decided_by="test", db_path=approval_db)
+    reserve_proposal_capital(created["proposal_id"], "CASH", 3000, db_path=ledger_db)
+
+    with pytest.raises(RuntimeError, match="approval window has elapsed"):
+        get_approved_trade_proposal(
+            created["proposal_id"], db_path=approval_db,
+            now=datetime.now(timezone.utc) + timedelta(seconds=901),
+            ledger_db_path=ledger_db,
+        )
+
+    with sqlite3.connect(ledger_db) as conn:
+        status = conn.execute(
+            "SELECT status FROM paper_capital_reservations WHERE proposal_id=?",
+            (created["proposal_id"],),
+        ).fetchone()[0]
+    assert status == "RELEASED"
