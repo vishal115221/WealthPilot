@@ -448,3 +448,18 @@ def test_execution_claim_expiry_releases_fno_reservation(tmp_path, monkeypatch):
             (created["proposal_id"],),
         ).fetchone()[0]
     assert status == "RELEASED"
+
+
+
+def test_unreserved_fno_proposal_is_rejected_fail_closed(tmp_path):
+    from trading_modes.derivative_trade_approval import fail_unreserved_derivative_proposal
+
+    db = tmp_path / "approvals.db"
+    created = create_derivative_trade_proposal(proposal(), db)
+    assert fail_unreserved_derivative_proposal(
+        created["proposal_id"], "Insufficient unreserved shared Paper cash.",
+        db_path=db,
+    ) is True
+    row = list_derivative_trade_proposals(state="REJECTED", db_path=db)[0]
+    assert row["proposal_id"] == created["proposal_id"]
+    assert "Capital reservation failed" in row["decision_reason"]
