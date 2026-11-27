@@ -48,3 +48,27 @@ python -m paper_trading.monitor_worker --self-test
 - This supervisor does not recover database corruption, stale capital
   reservations, or orphan proposals. Those require a separate reconciliation
   process and must be verified before enabling unattended scanning.
+
+
+### Reconcile Paper proposal capital reservations
+
+Cash and F&O approval inboxes are stored separately from the shared Paper ledger.
+A hard process stop between proposal creation and capital reservation can leave
+an unreserved proposal; a stop after a proposal becomes terminal can leave a
+stale reservation. Run the reconciliation command after an unclean shutdown or
+as part of operational checks:
+
+```powershell
+# Inspect inconsistencies without changing data
+python -m paper_trading.reservation_reconciliation --dry-run
+
+# Apply conservative repairs
+python -m paper_trading.reservation_reconciliation
+```
+
+The repair mode rejects PENDING/APPROVED proposals with no ACTIVE reservation,
+releases ACTIVE reservations whose proposal is missing or REJECTED/EXPIRED, and
+marks an ACTIVE reservation CONSUMED when its proposal is already EXECUTED.
+An EXECUTING proposal without an ACTIVE reservation is reported for manual
+recovery and is never automatically reset or released. The command never places
+broker orders. Back up the SQLite databases before manual repair operations.
