@@ -1,5 +1,8 @@
 import json
+import signal
 import sys
+
+import paper_trading.worker_supervisor as supervisor
 
 import pytest
 
@@ -98,3 +101,49 @@ def test_supervisor_status_file_is_json_and_atomic(tmp_path, monkeypatch):
         "broker_orders_placed": 0,
     }
     assert not status_file.with_suffix(".json.tmp").exists()
+
+
+
+def test_supervisor_records_and_retries_worker_launch_failure(tmp_path, monkeypatch):
+    handlers = {}
+    original_signal = signal.signal
+
+    class NoopLock:
+        def __init__(self, path):
+            self.path = path
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def capture_signal(sig, handler):
+        if callable(handler):
+            handlers[sig] = handler
+        return original_signal(sig, handler)
+
+    def fail_to_start(command):
+        raise OSError("simulated executable launch failure")
+
+    def stop_after_first_cycle(seconds):
+        handlers[signal.SIGINT](signal.SIGINT, None)
+
+    monkeypatch.setattr(supervisor, "_ProcessLock", NoopLock)
+    monkeypatch.setattr(supervisor.signal, "signal", capture_signal)
+    monkeypatch.setattr(supervisor.subprocess, "Popen", fail_to_start)
+    monkeypatch.setattr(supervisor.time, "sleep", stop_after_first_cycle)
+
+    status_file = tmp_path / "supervisor.json"
+    supervisor.run_supervisor(
+        workers=("monitor",),
+        status_file=status_file,
+        poll_seconds=0.01,
+    )
+
+    state = json.loads(status_file.read_text(encoding="utf-8"))
+    worker = state["workers"]["monitor"]
+    assert state["supervisor"] == "STOPPED"
+    assert worker["restart_count"] == 1
+    assert worker["last_exit_code"] is None
+    assert "simulated executable launch failure" in worker["last_error"]
