@@ -262,6 +262,13 @@ def _create_proposals_from_scan_unlocked(
         )
         kwargs = {} if approval_db_path is None else {"db_path": approval_db_path}
         result = create_trade_proposal(proposal, **kwargs)
+        if result["state"] not in {"PENDING", "APPROVED"}:
+            skipped.append({
+                "symbol": symbol, "strategy_id": strategy_id,
+                "reason": "Existing proposal is terminal (" + str(result["state"]) + "); no reservation created.",
+                "preview_status": "BLOCKED",
+            })
+            continue
         from paper_trading.capital_reservations import reserve_proposal_capital
         try:
             reserve_proposal_capital(
