@@ -147,3 +147,28 @@ def test_preview_blocks_when_paper_or_cash_segment_is_disabled(
 
     assert result["preview_status"] == "BLOCKED"
     assert "disabled" in result["reason"].lower()
+
+def test_blocks_cash_preview_when_shared_cash_and_fno_positions_reach_limit():
+    derivative_positions = [
+        {"contract_key": f"NFO:CONTRACT{i}", "quantity": 65}
+        for i in range(3)
+    ]
+    result = preview(derivative_positions=derivative_positions)
+    assert result["preview_status"] == "BLOCKED"
+    assert "Maximum concurrent positions" in result["reason"]
+
+
+def test_cash_preview_counts_cash_and_fno_positions_together():
+    cash_positions = [
+        {"symbol": "TCS", "exchange": "NSE", "stop_price": 90.0}
+    ]
+    derivative_positions = [
+        {"contract_key": "NFO:CONTRACT1", "quantity": 65},
+        {"contract_key": "NFO:CONTRACT2", "quantity": 65},
+    ]
+    result = preview(
+        positions=cash_positions,
+        derivative_positions=derivative_positions,
+    )
+    assert result["preview_status"] == "BLOCKED"
+    assert "Maximum concurrent positions" in result["reason"]
