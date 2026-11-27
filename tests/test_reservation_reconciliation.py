@@ -176,3 +176,53 @@ def test_reconciliation_reports_executing_proposal_without_reservation(tmp_path)
             (created["proposal_id"],),
         ).fetchone()
     assert state == ("APPROVED", "EXECUTING")
+
+
+def test_reconciliation_rejects_unreserved_approved_cash_proposal(tmp_path):
+    cash_db, fno_db, ledger_db = _stores(tmp_path)
+    created = create_trade_proposal(cash_proposal(), cash_db)
+    with sqlite3.connect(cash_db) as conn:
+        conn.execute(
+            "UPDATE trade_proposals SET state='APPROVED' WHERE proposal_id=?",
+            (created["proposal_id"],),
+        )
+
+    result = reconcile_proposal_capital_reservations(
+        cash_approval_db_path=cash_db,
+        fno_approval_db_path=fno_db,
+        ledger_db_path=ledger_db,
+    )
+
+    assert result["ok"] is True
+    assert result["actions"][0]["action"] == "REJECTED_UNRESERVED_PROPOSAL"
+    with sqlite3.connect(cash_db) as conn:
+        state = conn.execute(
+            "SELECT state FROM trade_proposals WHERE proposal_id=?",
+            (created["proposal_id"],),
+        ).fetchone()[0]
+    assert state == "REJECTED"
+
+
+def test_reconciliation_rejects_unreserved_approved_fno_proposal(tmp_path):
+    cash_db, fno_db, ledger_db = _stores(tmp_path)
+    created = create_derivative_trade_proposal(fno_proposal(), fno_db)
+    with sqlite3.connect(fno_db) as conn:
+        conn.execute(
+            "UPDATE derivative_trade_proposals SET state='APPROVED' WHERE proposal_id=?",
+            (created["proposal_id"],),
+        )
+
+    result = reconcile_proposal_capital_reservations(
+        cash_approval_db_path=cash_db,
+        fno_approval_db_path=fno_db,
+        ledger_db_path=ledger_db,
+    )
+
+    assert result["ok"] is True
+    assert result["actions"][0]["action"] == "REJECTED_UNRESERVED_PROPOSAL"
+    with sqlite3.connect(fno_db) as conn:
+        state = conn.execute(
+            "SELECT state FROM derivative_trade_proposals WHERE proposal_id=?",
+            (created["proposal_id"],),
+        ).fetchone()[0]
+    assert state == "REJECTED"
