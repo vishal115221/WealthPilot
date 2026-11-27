@@ -161,6 +161,11 @@ def run_cash_scan_cycle(
             runs.append({
                 "horizon": horizon, "status": "COMPLETED",
                 "candidate_count": scan.get("candidate_count", 0),
+                "ai_analysis_performed": scan.get("ai_analysis_performed", False),
+                "ai_summary": scan.get("ai_summary"),
+                "ai_risks": scan.get("ai_risks", []),
+                "ai_uncertainties": scan.get("ai_uncertainties", []),
+                "ai_error": scan.get("ai_error"),
                 "proposals": proposals,
             })
         except Exception as exc:
@@ -190,7 +195,8 @@ def run_worker(*, interval_seconds=300, once=False, paper_db_path=None, approval
                 )
                 print(
                     f"[{datetime.now(IST).isoformat()}] CASH SCAN {result['status']} "
-                    f"runs={len(result['runs'])}",
+                    f"runs={len(result['runs'])} "
+                    f"ai={sum(1 for item in result['runs'] if item.get('ai_analysis_performed'))}",
                     flush=True,
                 )
             except Exception as exc:
