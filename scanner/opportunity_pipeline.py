@@ -261,7 +261,14 @@ def _create_proposals_from_scan_unlocked(
             risk_flags=tuple(signal.risk_flags),
         )
         kwargs = {} if approval_db_path is None else {"db_path": approval_db_path}
-        created.append(create_trade_proposal(proposal, **kwargs))
+        result = create_trade_proposal(proposal, **kwargs)
+        from paper_trading.capital_reservations import reserve_proposal_capital
+        reserve_proposal_capital(
+            result["proposal_id"], "CASH",
+            float(proposal.entry) * int(proposal.quantity) * 1.001,
+            db_path=ledger_path,
+        )
+        created.append(result)
 
     return {
         "created_count": len(created),
