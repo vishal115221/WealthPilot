@@ -323,12 +323,12 @@ def create_option_proposals_from_scan(
     proposals, preventing two independent callers from spending the same cash
     or consuming the same contract slots.
     """
-    from trading_modes.derivative_trade_approval import (
-        DEFAULT_DB_PATH,
-        derivative_proposal_pipeline_lock,
-    )
+    from paper_trading.ledger import DEFAULT_DB_PATH as DEFAULT_PAPER_DB_PATH
+    from trading_modes.derivative_trade_approval import derivative_proposal_pipeline_lock
 
-    lock_db = DEFAULT_DB_PATH if approval_db_path is None else approval_db_path
+    # Cash and F&O scanners must serialize against the same shared Paper
+    # ledger, not independent approval-inbox databases.
+    lock_db = DEFAULT_PAPER_DB_PATH if derivative_db_path is None else derivative_db_path
     with derivative_proposal_pipeline_lock(lock_db, lease_seconds=1800):
         return _create_option_proposals_from_scan_unlocked(
             scan_result,
