@@ -203,7 +203,7 @@ def main() -> None:
                         help="Monitor interval in seconds (10-300).")
     parser.add_argument("--fno-interval", type=int, default=300,
                         help="F&O scan interval in seconds (60-1800).")
-    parser.add_argument("--status-file", default="data/worker_supervisor_status.json")
+    parser.add_argument("--cash-interval", type=int, default=300,\n                        help="NSE cash scan interval in seconds (60-1800).")\n    parser.add_argument("--status-file", default="data/worker_supervisor_status.json")
     parser.add_argument("--initial-restart-delay", type=int, default=2)
     parser.add_argument("--max-restart-delay", type=int, default=60)
     args = parser.parse_args()
