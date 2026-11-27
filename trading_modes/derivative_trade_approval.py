@@ -277,6 +277,33 @@ def create_derivative_trade_proposal(proposal: DerivativeTradeProposal, db_path=
             "research_only": True, "execution_performed": False}
 
 
+def fail_unreserved_derivative_proposal(proposal_id, reason, *, db_path=DEFAULT_DB_PATH):
+    """Fail closed when an F&O proposal cannot reserve shared Paper capital."""
+    if not isinstance(proposal_id, str) or len(proposal_id) != 64:
+        raise ValueError("A valid proposal_id is required.")
+    detail = str(reason).strip()[:900] or "Capital reservation failed."
+    stamp = _now()
+    initialize_derivative_approval_store(db_path)
+    with _connect(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        cur = conn.execute(
+            "UPDATE derivative_trade_proposals SET state='REJECTED',updated_at=?,"
+            "decided_by='SYSTEM',decision_reason=? WHERE proposal_id=? "
+            "AND state='PENDING' AND execution_status='NOT_EXECUTED'",
+            (stamp, "Capital reservation failed: " + detail, proposal_id),
+        )
+        if cur.rowcount:
+            conn.execute(
+                "INSERT INTO derivative_proposal_events(proposal_id,event_type,payload_json,created_at) "
+                "VALUES(?,?,?,?)",
+                (proposal_id, "REJECTED", _canonical({
+                    "proposal_id": proposal_id, "state": "REJECTED",
+                    "reason": "Capital reservation failed: " + detail,
+                }), stamp),
+            )
+    return cur.rowcount == 1
+
+
 def list_derivative_trade_proposals(
     *, state="PENDING", limit=100, db_path=DEFAULT_DB_PATH,
     now=None, max_proposal_age_seconds=DEFAULT_PROPOSAL_MAX_AGE_SECONDS,
