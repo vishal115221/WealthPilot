@@ -22,7 +22,7 @@ def _inside_session(now):
 
 def _paper_risk_snapshot(*, now, paper_db_path, client=None):
     """Return today's refreshed daily P&L, establishing a safe baseline if absent."""
-    from paper_trading.portfolio import get_paper_portfolio
+    from trading_modes.portfolio import get_paper_portfolio
     from paper_trading.daily_pnl_tracker import (
         capture_opening_baseline, update_daily_pnl,
     )
