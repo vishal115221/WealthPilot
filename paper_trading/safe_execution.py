@@ -9,6 +9,7 @@ from decimal import Decimal
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
+from paper_trading.capital_reservations import active_reserved_paise
 from paper_trading.ledger import (
     DEFAULT_DB_PATH,
     _connect,
@@ -206,7 +207,8 @@ def _execute_cash_paper_order(
                 "Refresh P&L and retry the order."
             )
 
-        available_cash = Decimal(current_cash_paise) / Decimal(100)
+        reserved_paise = active_reserved_paise(connection, exclude_proposal_id=_proposal_id)
+        available_cash = Decimal(max(0, current_cash_paise - reserved_paise)) / Decimal(100)
 
         if available_cash <= 0:
             raise ValueError("Insufficient paper trading cash.")
@@ -258,6 +260,11 @@ def _execute_cash_paper_order(
             idempotency_key=_proposal_id,
         )
 
+        if _proposal_id is not None:
+            connection.execute(
+                "UPDATE paper_capital_reservations SET status='CONSUMED',updated_at=CURRENT_TIMESTAMP WHERE proposal_id=? AND status='ACTIVE'",
+                (_proposal_id,),
+            )
         execution_result["risk_check"] = risk_result
         execution_result["stop_price"] = float(stop_price)
         execution_result["daily_pnl_snapshot"] = pnl_snapshot
