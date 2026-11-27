@@ -283,8 +283,16 @@ def execute_derivative_paper_order(
                 "SELECT COUNT(*) AS n FROM paper_positions"
             ).fetchone()["n"]
             open_count += int(cash_open_count)
+            # Keep F&O within the central cash risk engine's three-position
+            # portfolio ceiling; a looser derivative-only limit would violate
+            # the shared account policy.
+            from risk_manager.engine import MAX_CONCURRENT_POSITIONS
+            portfolio_position_limit = min(
+                int(safety["max_open_positions"]),
+                MAX_CONCURRENT_POSITIONS,
+            )
             is_new_position = position is None
-            if is_new_position and open_count >= safety["max_open_positions"]:
+            if is_new_position and open_count >= portfolio_position_limit:
                 raise ValueError("Maximum concurrent derivative positions reached.")
             if position is not None and position["holding_style"] != instrument.holding_style:
                 raise ValueError("Close the existing position before changing holding style.")
