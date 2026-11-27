@@ -15,7 +15,7 @@ import streamlit as st
 
 from backtesting.engine import run_backtest
 from config.settings import settings
-from trading_modes.runtime_settings import get_operating_mode, set_operating_mode
+from trading_modes.runtime_settings import (\n    get_operating_mode, set_operating_mode, get_runtime_settings_audit,\n)
 from config.capabilities import (
     list_capabilities, set_capability_enabled, require_capabilities, CapabilityError,
 )
@@ -4103,7 +4103,18 @@ def render_settings():
         "Order approval",
         "Required" if settings.require_order_approval else "Not required",
     )
-    st.caption("Live trading is disabled in the current application configuration.")
+    st.caption("Live trading is disabled in the current application configuration.")\n
+    st.subheader("Runtime configuration audit")
+    st.caption("Recent changes to entry operating mode. Capability preferences are audited separately.")
+    try:
+        mode_audit = get_runtime_settings_audit(limit=25)
+        if mode_audit:
+            display_table(pd.DataFrame(mode_audit))
+        else:
+            st.caption("No operating-mode changes recorded yet.")
+    except Exception as exc:
+        st.warning(f"Runtime configuration audit is unavailable: {exc}")
+
 
     st.subheader("Data providers")
     st.write("Market data: Zerodha Kite Connect (historical candles + quote snapshots); no Yahoo fallback")
