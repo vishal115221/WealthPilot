@@ -446,3 +446,24 @@ def test_derivative_kill_switch_is_rechecked_inside_fill_transaction(tmp_path, m
 
     assert get_derivative_account(db)["available_cash"] == 500000
     assert get_derivative_positions(db) == []
+def test_derivative_entry_counts_open_cash_positions_in_shared_limit(tmp_path):
+    import sqlite3
+
+    db = setup_db(tmp_path)
+    with sqlite3.connect(db) as connection:
+        for index, symbol in enumerate(("INFY", "TCS", "RELIANCE")):
+            connection.execute(
+                """INSERT INTO paper_positions
+                   (symbol, exchange, quantity, average_price_paise,
+                    stop_price_paise, strategy)
+                   VALUES (?, 'NSE', 1, 10000, 9000, 'SWING')""",
+                (symbol,),
+            )
+
+    with pytest.raises(ValueError, match="Maximum concurrent derivative positions"):
+        execute_derivative_paper_order(
+            option(), side="BUY", lots=1, quote=quote(), now=NOW,
+            stop_price=90, fee_rate=0, db_path=db,
+        )
+    assert get_derivative_account(db)["available_cash"] == 500000
+    assert get_derivative_positions(db) == []
