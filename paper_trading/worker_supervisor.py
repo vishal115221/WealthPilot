@@ -66,13 +66,20 @@ def run_supervisor(
     for name in workers:
         if name not in WORKER_MODULES:
             raise ValueError(f"Unsupported worker: {name}")
-    if poll_seconds <= 0:
-        raise ValueError("poll_seconds must be positive.")
+    if isinstance(poll_seconds, bool) or not isinstance(poll_seconds, (int, float)) or poll_seconds <= 0:
+        raise ValueError("poll_seconds must be a positive number.")
+    # Validate every startup setting before acquiring the lock or launching children.
+    for name in workers:
+        interval = monitor_interval_seconds if name == "monitor" else fno_interval_seconds
+        worker_command(name, interval_seconds=interval)
+    restart_delay_seconds(1, initial=initial_restart_delay, maximum=max_restart_delay)
 
     status_path = Path(status_file)
     lock_path = status_path.with_suffix(status_path.suffix + ".lock")
     children: dict[str, subprocess.Popen] = {}
     restart_counts = {name: 0 for name in workers}
+    last_exit_codes = {name: None for name in workers}
+    last_errors = {name: None for name in workers}
     next_start = {name: 0.0 for name in workers}
     stopping = False
     previous_handlers = {}
@@ -97,6 +104,8 @@ def run_supervisor(
                     if child is not None and child.poll() is not None:
                         exit_code = child.returncode
                         children.pop(name, None)
+                        last_exit_codes[name] = exit_code
+                        last_errors[name] = f"Worker exited unexpectedly with code {exit_code}."
                         restart_counts[name] += 1
                         delay = restart_delay_seconds(
                             restart_counts[name],
@@ -112,8 +121,24 @@ def run_supervisor(
                     if name not in children and now >= next_start[name] and not stopping:
                         interval = monitor_interval_seconds if name == "monitor" else fno_interval_seconds
                         command = worker_command(name, interval_seconds=interval)
-                        children[name] = subprocess.Popen(command)
-                        print(f"[supervisor] started {name} pid={children[name].pid}", flush=True)
+                        try:
+                            children[name] = subprocess.Popen(command)
+                            last_errors[name] = None
+                            print(f"[supervisor] started {name} pid={children[name].pid}", flush=True)
+                        except OSError as exc:
+                            restart_counts[name] += 1
+                            delay = restart_delay_seconds(
+                                restart_counts[name],
+                                initial=initial_restart_delay,
+                                maximum=max_restart_delay,
+                            )
+                            next_start[name] = now + delay
+                            last_errors[name] = f"Worker launch failed: {type(exc).__name__}: {exc}"
+                            print(
+                                f"[supervisor] could not start {name}: {last_errors[name]}; "
+                                f"retry {restart_counts[name]} in {delay}s",
+                                flush=True,
+                            )
 
                 _write_status(status_path, {
                     "updated_at": datetime.now(timezone.utc).isoformat(),
@@ -125,6 +150,8 @@ def run_supervisor(
                             "state": "RUNNING" if name in children else "RESTART_WAIT",
                             "pid": children[name].pid if name in children else None,
                             "restart_count": restart_counts[name],
+                            "last_exit_code": last_exit_codes[name],
+                            "last_error": last_errors[name],
                             "next_restart_in_seconds": max(
                                 0, round(next_start[name] - time.monotonic(), 1)
                             ) if name not in children else 0,
@@ -150,7 +177,12 @@ def run_supervisor(
                 "paper_only": True,
                 "broker_orders_placed": 0,
                 "workers": {
-                    name: {"state": "STOPPED", "restart_count": restart_counts[name]}
+                    name: {
+                        "state": "STOPPED",
+                        "restart_count": restart_counts[name],
+                        "last_exit_code": last_exit_codes[name],
+                        "last_error": last_errors[name],
+                    }
                     for name in workers
                 },
             })
