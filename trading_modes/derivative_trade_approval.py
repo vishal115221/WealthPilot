@@ -395,6 +395,12 @@ def _claim_approved_proposal(
                 (now.astimezone(timezone.utc).isoformat(), proposal_id),
             )
     if expiration_reason:
+        from paper_trading.ledger import DEFAULT_DB_PATH as DEFAULT_LEDGER_DB_PATH
+        from paper_trading.capital_reservations import release_proposal_capital
+        release_proposal_capital(
+            proposal_id,
+            db_path=DEFAULT_LEDGER_DB_PATH,
+        )
         raise RuntimeError(expiration_reason)
     return json.loads(payload_json)
 
