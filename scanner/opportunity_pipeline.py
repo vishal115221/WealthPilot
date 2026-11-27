@@ -114,8 +114,9 @@ def create_proposals_from_scan(
     now value. This function never approves or executes a proposal.
     """
     from config.capabilities import require_capability
-    from paper_trading.ledger import DEFAULT_DB_PATH, get_account, get_paper_kill_switch
+    from paper_trading.ledger import DEFAULT_DB_PATH, get_account, get_paper_kill_switch, _connect
     from paper_trading.execution import get_paper_positions
+    from paper_trading.derivative_ledger import get_derivative_positions
     from paper_trading.trade_preview import build_paper_trade_preview
     from trading_modes.trade_approval import TradeProposal, create_trade_proposal
 
@@ -147,6 +148,14 @@ def create_proposals_from_scan(
     if account is None:
         raise RuntimeError("Paper account is not initialized. Initialize the Paper ledger before sizing proposals.")
     positions = get_paper_positions(ledger_path)
+    with _connect(ledger_path) as connection:
+        derivative_schema = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' "
+            "AND name='paper_derivative_positions'"
+        ).fetchone()
+    derivative_positions = (
+        get_derivative_positions(ledger_path) if derivative_schema else []
+    )
     safety = get_paper_kill_switch(ledger_path)
 
     created = []
@@ -216,6 +225,7 @@ def create_proposals_from_scan(
             symbol=symbol,
             account=account,
             positions=positions,
+            derivative_positions=derivative_positions,
             daily_pnl=preview_context["daily_pnl"],
             safety=safety,
             now=preview_context["now"],
