@@ -69,6 +69,8 @@ def run_full_nse_horizon_scan(
     progress_callback=None,
     preference_db_path=None,
     capability_db_path=None,
+    ai_service=None,
+    estimated_ai_cost_inr=0.0,
 ):
     """Scan the complete NSE cash universe for exactly one horizon."""
     from config.capabilities import require_capability
@@ -159,6 +161,22 @@ def run_full_nse_horizon_scan(
             reverse=True,
         )
 
+    ai_result = None
+    if ai_service is not None and candidates:
+        from scanner.opportunity_pipeline import analyze_opportunities
+        ai_input = {
+            "horizon": selected_horizon,
+            "candidate_count": len(candidates),
+            "candidates": candidates[:25],
+            "research_only": True,
+            "approval_eligible": False,
+            "execution_performed": False,
+        }
+        ai_result = analyze_opportunities(
+            ai_input, ai_service=ai_service,
+            estimated_cost_inr=estimated_ai_cost_inr,
+        )
+
     strategies = [item["strategy_id"] for item in list_strategies(selected_horizon)]
     return {
         "status": "COMPLETED" if not fetch_errors and not scan["errors"] else "COMPLETED_WITH_DATA_ERRORS",
@@ -180,6 +198,12 @@ def run_full_nse_horizon_scan(
         "data_source": DATA_SOURCE,
         "universe_scope": "All active NSE cash-equity instruments in refreshed Zerodha catalogue",
         "adaptive_ranking": selected_horizon == "SWING",
+        "ai_analysis_performed": bool(ai_result and ai_result.get("ai_analysis_performed")),
+        "ai_summary": ai_result.get("ai_summary") if ai_result else None,
+        "ai_risks": ai_result.get("ai_risks", []) if ai_result else [],
+        "ai_uncertainties": ai_result.get("ai_uncertainties", []) if ai_result else [],
+        "ai_evidence_refs": ai_result.get("ai_evidence_refs", []) if ai_result else [],
+        "ai_candidate_scope": min(len(candidates), 25) if ai_service is not None else 0,
         "strategy_preferences_ignored": True,
         "research_only": True,
         "approval_eligible": False,
