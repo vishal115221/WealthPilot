@@ -57,7 +57,7 @@ def _write_status(path: Path, state: dict) -> None:
 
 def run_supervisor(
     *, workers: tuple[str, ...], monitor_interval_seconds: int = 30,
-    fno_interval_seconds: int = 300, status_file: str | Path = "data/worker_supervisor_status.json",
+    fno_interval_seconds: int = 300, cash_interval_seconds: int = 300, status_file: str | Path = "data/worker_supervisor_status.json",
     initial_restart_delay: int = 2, max_restart_delay: int = 60,
     poll_seconds: float = 1.0,
 ) -> None:
@@ -120,7 +120,7 @@ def run_supervisor(
                             flush=True,
                         )
                     if name not in children and now >= next_start[name] and not stopping:
-                        interval = monitor_interval_seconds if name == "monitor" else fno_interval_seconds
+                        interval = monitor_interval_seconds if name == "monitor" else (cash_interval_seconds if name == "cash" else fno_interval_seconds)
                         command = worker_command(name, interval_seconds=interval)
                         try:
                             children[name] = subprocess.Popen(command)
@@ -197,7 +197,7 @@ def main() -> None:
     )
     parser.add_argument("--enable", action="store_true",
                         help="Explicitly opt in to supervising background Paper workers.")
-    parser.add_argument("--workers", default="monitor,fno",
+    parser.add_argument("--workers", default="monitor,fno,cash",
                         help="Comma-separated workers: monitor,fno (default: both).")
     parser.add_argument("--monitor-interval", type=int, default=30,
                         help="Monitor interval in seconds (10-300).")
