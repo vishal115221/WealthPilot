@@ -289,7 +289,7 @@ def fail_unreserved_derivative_proposal(proposal_id, reason, *, db_path=DEFAULT_
         cur = conn.execute(
             "UPDATE derivative_trade_proposals SET state='REJECTED',updated_at=?,"
             "decided_by='SYSTEM',decision_reason=? WHERE proposal_id=? "
-            "AND state='PENDING' AND execution_status='NOT_EXECUTED'",
+            "AND state IN ('PENDING','APPROVED') AND execution_status='NOT_EXECUTED'",
             (stamp, "Capital reservation failed: " + detail, proposal_id),
         )
         if cur.rowcount:
