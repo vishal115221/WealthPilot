@@ -4,9 +4,9 @@ Personal AI-powered trading and investment research system
 
 ## Paper worker operations
 
-All background workers are opt-in. The monitor and F&O scanner create or update
-Paper records only; the F&O worker creates PENDING proposals and never approves
-or executes them. Live broker execution remains disabled.
+All background workers are opt-in. The monitor, NSE cash scanner and F&O scanner
+create or update Paper records only. Cash and F&O scanners create PENDING proposals
+and never approve or execute them. Live broker execution remains disabled.
 
 ### Start supervised workers (Windows PowerShell)
 
@@ -14,8 +14,9 @@ or executes them. Live broker execution remains disabled.
 python -m paper_trading.worker_supervisor --enable --workers monitor,fno,cash
 ```
 
-The supervisor starts the monitor every 30 seconds and the F&O research worker
-every 300 seconds. It restarts a child after an unexpected exit using capped
+The supervisor starts the monitor every 30 seconds and both cash and F&O
+research workers every 300 seconds. Cash proposals require SEMI_AUTOMATED mode,
+a current Paper daily P&L snapshot, and a refreshed NSE cash instrument master. It restarts a child after an unexpected exit using capped
 exponential backoff (2, 4, 8, ... up to 60 seconds). Each worker retains its own
 single-instance lock. The supervisor also takes a separate lock.
 
