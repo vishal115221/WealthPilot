@@ -203,6 +203,18 @@ def run_worker(*, interval_seconds=300, once=False, paper_db_path=None, approval
                     f"ai={sum(1 for item in result['runs'] if item.get('ai_analysis_performed'))}",
                     flush=True,
                 )
+                for item in result["runs"]:
+                    if item.get("ai_summary"):
+                        print(
+                            f"[{datetime.now(IST).isoformat()}] AI {item['horizon']} RANKING\\n"
+                            + str(item["ai_summary"])[:5000],
+                            flush=True,
+                        )
+                    elif item.get("ai_error"):
+                        print(
+                            f"[{datetime.now(IST).isoformat()}] AI {item['horizon']} UNAVAILABLE: {item['ai_error']}",
+                            flush=True,
+                        )
             except Exception as exc:
                 print(
                     f"[{datetime.now(IST).isoformat()}] CASH SCAN ERROR: "
