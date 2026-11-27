@@ -27,6 +27,7 @@ def render_manual_paper_ticket():
 
     with st.form("wp_manual_paper_ticket"):
         symbol = st.text_input("NSE symbol", placeholder="RELIANCE").strip().upper().removesuffix(".NS")
+        side = st.selectbox("Side", ["BUY", "SELL"])
         strategy = st.selectbox("Horizon", ["INTRADAY", "SWING"])
         entry = st.number_input("Entry reference (₹)", min_value=0.01, value=100.0, step=0.05)
         stop = st.number_input("Stop loss (₹)", min_value=0.01, value=95.0, step=0.05)
@@ -37,6 +38,7 @@ def render_manual_paper_ticket():
         st.session_state["wp_manual_paper_setup"] = {
             "symbol": symbol,
             "strategy": strategy,
+            "side": side,
             "entry_reference": float(entry),
             "stop_loss": float(stop),
             "target_1": float(target),
@@ -52,8 +54,34 @@ def render_manual_paper_ticket():
     if not setup["symbol"]:
         st.error("Enter a valid NSE symbol.")
         return
-    if not (0 < setup["stop_loss"] < setup["entry_reference"] < setup["target_1"]):
+    if setup.get("side", "BUY") == "BUY" and not (0 < setup["stop_loss"] < setup["entry_reference"] < setup["target_1"]):
         st.error("For a BUY, levels must satisfy: stop loss < entry < target.")
+        return
+
+    if setup.get("side", "BUY") == "SELL":
+        portfolio = get_paper_portfolio(DEFAULT_DB_PATH)
+        positions = [p for p in portfolio.get("positions", []) if p.get("exchange") == "NSE"]
+        if not positions:
+            st.info("No open NSE cash Paper positions are available to sell.")
+            return
+        by_label = {f"{p['symbol']} · {p['quantity']} shares": p for p in positions}
+        selected = st.selectbox("Open Paper position", list(by_label))
+        position = by_label[selected]
+        qty = st.number_input("Shares to sell", min_value=1, max_value=int(position["quantity"]), value=int(position["quantity"]), step=1)
+        st.caption("SELL only reduces or closes an existing long Paper position. Short selling is disabled.")
+        confirmed_sell = st.checkbox("I explicitly approve this NSE SELL in Paper mode only.", key="wp_manual_cash_sell_confirm")
+        if st.button("Execute Manual Paper SELL", type="primary", disabled=not confirmed_sell, key="wp_manual_cash_sell_execute"):
+            try:
+                from brokers.zerodha.client import get_authenticated_client
+                from paper_trading.safe_execution import execute_manual_cash_paper_sell
+                result = execute_manual_cash_paper_sell(
+                    position["symbol"], int(qty), quote_client=get_authenticated_client(),
+                    db_path=DEFAULT_DB_PATH, explicit_user_action=True,
+                )
+                st.success(f"Paper SELL filled: {result['quantity']} {position['symbol']} at ₹{result['execution_price']:.2f}. Order #{result['order_id']}.")
+                st.rerun()
+            except Exception as exc:
+                st.error(f"Paper SELL was not executed: {type(exc).__name__}: {exc}")
         return
 
     st.subheader("Paper risk validation")
