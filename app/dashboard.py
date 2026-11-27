@@ -3601,11 +3601,23 @@ def render_risk_management():
     derivative_risk_total = 0.0
     derivative_unknown_risk = []
     derivative_risk_rows = []
+    from datetime import datetime, timezone
     for position in derivative_positions:
         mark_paise = position.get("mark_price_paise")
         stop_paise = position.get("stop_price_paise")
         quantity = int(position.get("quantity") or 0)
-        if mark_paise is None or stop_paise is None or quantity <= 0:
+        mark_is_fresh = False
+        try:
+            mark_at = datetime.fromisoformat(
+                str(position.get("mark_updated_at")).replace("Z", "+00:00")
+            )
+            if mark_at.tzinfo is None:
+                mark_at = mark_at.replace(tzinfo=timezone.utc)
+            mark_age = (datetime.now(timezone.utc) - mark_at.astimezone(timezone.utc)).total_seconds()
+            mark_is_fresh = -5 <= mark_age <= 10
+        except (TypeError, ValueError):
+            mark_is_fresh = False
+        if mark_paise is None or stop_paise is None or quantity <= 0 or not mark_is_fresh:
             estimated_risk = None
             derivative_unknown_risk.append(position.get("symbol", "UNKNOWN"))
         else:
