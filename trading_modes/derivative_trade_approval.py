@@ -288,6 +288,7 @@ def list_derivative_trade_proposals(
         raise ValueError("limit must be between 1 and 500.")
     current = datetime.now(timezone.utc) if now is None else now
     initialize_derivative_approval_store(db_path)
+    expired_ids = []
     with _connect(db_path) as conn:
         conn.row_factory = sqlite3.Row
         conn.execute("BEGIN IMMEDIATE")
@@ -296,13 +297,20 @@ def list_derivative_trade_proposals(
             "WHERE state IN ('PENDING','APPROVED') AND execution_status='NOT_EXECUTED'"
         ).fetchall()
         for row in active:
-            _expire_proposal_row(conn, row, current, max_proposal_age_seconds)
+            if _expire_proposal_row(conn, row, current, max_proposal_age_seconds):
+                expired_ids.append(row["proposal_id"])
         query = "SELECT * FROM derivative_trade_proposals"
         args = ()
         if state is not None:
             query += " WHERE state=?"
             args = (state,)
         rows = conn.execute(query + " ORDER BY created_at DESC LIMIT ?", (*args, limit)).fetchall()
+    if expired_ids:
+        from paper_trading.ledger import DEFAULT_DB_PATH as DEFAULT_LEDGER_DB_PATH
+        from paper_trading.capital_reservations import release_proposal_capital
+        reservation_db = DEFAULT_LEDGER_DB_PATH if ledger_db_path is None else ledger_db_path
+        for expired_id in expired_ids:
+            release_proposal_capital(expired_id, db_path=reservation_db)
     return [{"proposal_id": r["proposal_id"], "proposal": json.loads(r["payload_json"]),
              "state": r["state"], "execution_status": r["execution_status"],
              "execution_order_id": r["execution_order_id"], "decided_by": r["decided_by"],
