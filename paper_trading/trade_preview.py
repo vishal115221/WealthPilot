@@ -19,6 +19,7 @@ def build_paper_trade_preview(
     account,
     positions,
     daily_pnl,
+    derivative_positions=None,
     safety,
     round_trip_cost_bps=20.0,
     fee_rate=0.001,
@@ -149,7 +150,12 @@ def build_paper_trade_preview(
         if str(p.get("symbol", "")).upper() == result["symbol"]
         and str(p.get("exchange", "")).upper() == "NSE"
     ]
-    position_count = len(positions) - len(matching)
+    derivative_positions = derivative_positions or []
+    if not isinstance(derivative_positions, list) or any(
+        not isinstance(position, dict) for position in derivative_positions
+    ):
+        return block("Shared Paper derivative positions snapshot is invalid.")
+    position_count = len(positions) - len(matching) + len(derivative_positions)
 
     try:
         quantity = calculate_quantity(cash, entry, stop)
