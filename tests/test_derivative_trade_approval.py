@@ -410,3 +410,41 @@ def test_crash_after_ledger_commit_recovers_same_fill_without_duplicate(tmp_path
     row = list_derivative_trade_proposals(state="APPROVED", db_path=approval_db)[0]
     assert row["execution_status"] == "EXECUTED"
     assert row["execution_order_id"] == committed["order_id"]
+
+
+
+def test_execution_claim_expiry_releases_fno_reservation(tmp_path, monkeypatch):
+    import sqlite3
+    from datetime import timedelta
+    from paper_trading.capital_reservations import reserve_proposal_capital
+    from paper_trading.derivative_ledger import initialize_derivative_ledger
+
+    approval_db = tmp_path / "approvals.db"
+    ledger_db = tmp_path / "ledger.db"
+    initialize_derivative_ledger(500000, ledger_db)
+    created = create_derivative_trade_proposal(proposal(), approval_db)
+    decide_derivative_trade_proposal(
+        created["proposal_id"], "APPROVE", decided_by="test", db_path=approval_db,
+    )
+    reserve_proposal_capital(
+        created["proposal_id"], "FNO", 10000, db_path=ledger_db,
+    )
+
+    with pytest.raises(RuntimeError, match="older than"):
+        execute_approved_derivative_paper_proposal(
+            created["proposal_id"],
+            quote={"bid": "99.95", "ask": "100.00", "timestamp": NOW.isoformat()},
+            now=NOW + timedelta(seconds=901), db_path=approval_db,
+            ledger_db_path=ledger_db,
+        )
+
+    assert list_derivative_trade_proposals(
+        state="EXPIRED", db_path=approval_db,
+        now=NOW + timedelta(seconds=901), ledger_db_path=ledger_db,
+    )[0]["proposal_id"] == created["proposal_id"]
+    with sqlite3.connect(ledger_db) as conn:
+        status = conn.execute(
+            "SELECT status FROM paper_capital_reservations WHERE proposal_id=?",
+            (created["proposal_id"],),
+        ).fetchone()[0]
+    assert status == "RELEASED"
