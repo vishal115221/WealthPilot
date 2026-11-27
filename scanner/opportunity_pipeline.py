@@ -167,11 +167,19 @@ def _create_proposals_from_scan_unlocked(
         if signal is None or not strategy_id:
             skipped.append({"reason": "Candidate is missing its signal or strategy identifier."})
             continue
-        symbol = str(getattr(signal, "symbol", "")).strip().upper().removesuffix(".NS")
-        if getattr(signal, "direction", None) != "LONG" or getattr(signal, "research_only", None) is not True:
+        # Full-market scan jobs persist JSON results between Streamlit reruns.
+        # Their StrategySignal objects therefore arrive here as dictionaries,
+        # while in-process watchlist scans may still supply dataclass objects.
+        # Read both representations through one strict accessor; never infer
+        # missing safety fields or promote an unmarked signal.
+        def signal_value(name, default=None):
+            return signal.get(name, default) if isinstance(signal, dict) else getattr(signal, name, default)
+
+        symbol = str(signal_value("symbol", "")).strip().upper().removesuffix(".NS")
+        if signal_value("direction") != "LONG" or signal_value("research_only") is not True:
             skipped.append({"symbol": symbol or "UNKNOWN", "reason": "Only research-only LONG signals are supported."})
             continue
-        if getattr(signal, "strategy", None) != horizon:
+        if signal_value("strategy") != horizon:
             skipped.append({"symbol": symbol, "reason": "Candidate horizon does not match scan horizon."})
             continue
 
@@ -180,7 +188,7 @@ def _create_proposals_from_scan_unlocked(
         from datetime import datetime, timezone
         from zoneinfo import ZoneInfo
         try:
-            signal_time = datetime.fromisoformat(str(signal.as_of))
+            signal_time = datetime.fromisoformat(str(signal_value("as_of")))
             if signal_time.tzinfo is None:
                 if horizon == "INTRADAY":
                     raise ValueError("Intraday scanner timestamp must include a timezone.")
@@ -204,10 +212,10 @@ def _create_proposals_from_scan_unlocked(
             })
             continue
 
-        entry = getattr(signal, "entry_price", None)
-        stop = getattr(signal, "stop_loss", None)
-        target = getattr(signal, "target_1", None)
-        target_2 = getattr(signal, "target_2", None)
+        entry = signal_value("entry_price")
+        stop = signal_value("stop_loss")
+        target = signal_value("target_1")
+        target_2 = signal_value("target_2")
         if entry is None or stop is None or target is None or not (0 < stop < entry < target):
             skipped.append({"symbol": symbol, "reason": "Valid entry, stop and target references are required."})
             continue
@@ -249,16 +257,16 @@ def _create_proposals_from_scan_unlocked(
             instrument_type="CASH",
             horizon=horizon,
             direction="LONG",
-            score=int(signal.score),
+            score=int(signal_value("score")),
             entry=float(preview["entry_price"]),
             stop_loss=float(preview["stop_loss"]),
             target=float(preview["target_1"]),
             quantity=int(preview["quantity"]),
             max_loss_inr=float(preview["estimated_total_risk"]),
             data_source=data_source,
-            data_as_of=str(signal.as_of),
-            rationale=tuple(signal.rationale),
-            risk_flags=tuple(signal.risk_flags),
+            data_as_of=str(signal_value("as_of")),
+            rationale=tuple(signal_value("rationale", ()) or ()),
+            risk_flags=tuple(signal_value("risk_flags", ()) or ()),
         )
         kwargs = {} if approval_db_path is None else {"db_path": approval_db_path}
         result = create_trade_proposal(proposal, **kwargs)
