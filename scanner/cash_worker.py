@@ -95,6 +95,7 @@ def run_cash_scan_cycle(
     if not instruments:
         return {**base, "status": "NSE_INSTRUMENT_MASTER_UNAVAILABLE", "runs": []}
 
+    scanner_uses_default = scanner_runner is None
     if scanner_runner is None:
         from scanner.full_market_scan import run_full_nse_horizon_scan
         scanner_runner = run_full_nse_horizon_scan
@@ -143,11 +144,14 @@ def run_cash_scan_cycle(
     runs = []
     for horizon in ("INTRADAY", "SWING"):
         try:
+            scan_kwargs = {"capability_db_path": capability_db_path}
+            if scanner_uses_default:
+                scan_kwargs.update({
+                    "ai_service": ai_service,
+                    "estimated_ai_cost_inr": 0.0,
+                })
             scan = scanner_runner(
-                instruments, horizon=horizon,
-                capability_db_path=capability_db_path,
-                ai_service=ai_service,
-                estimated_ai_cost_inr=0.0,
+                instruments, horizon=horizon, **scan_kwargs,
             )
             if scan.get("research_only") is not True or scan.get("execution_performed") is not False:
                 raise RuntimeError("Scanner returned an invalid non-research result.")
