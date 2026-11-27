@@ -313,6 +313,7 @@ def list_derivative_trade_proposals(
 def decide_derivative_trade_proposal(
     proposal_id, decision, *, decided_by, reason="", db_path=DEFAULT_DB_PATH,
     now=None, max_proposal_age_seconds=DEFAULT_PROPOSAL_MAX_AGE_SECONDS,
+    ledger_db_path=None,
 ):
     if not isinstance(proposal_id, str) or len(proposal_id) != 64:
         raise ValueError("A valid proposal_id is required.")
