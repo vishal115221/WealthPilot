@@ -48,6 +48,87 @@ def eligible_nse_cash_symbols(instruments):
     return sorted(symbols)
 
 
+
+def discover_quote_candidates(symbols, quote_result):
+    """High-recall quote screen across the complete supplied universe.
+
+    Uses independent activity pathways (absolute move, last-vs-average-price,
+    proximity to session extremes, and cross-sectional activity ranks). There
+    is deliberately no fixed candidate-count ceiling. This is a discovery
+    screen, not a guarantee that every future winner can be predicted.
+    """
+    quotes = quote_result.get("quotes", {}) if isinstance(quote_result, dict) else {}
+    rows = []
+    for symbol in symbols:
+        quote = quotes.get(f"NSE:{symbol}") or quotes.get(symbol) or {}
+        try:
+            last = float(quote.get("last_price") or 0)
+            average = float(quote.get("average_price") or 0)
+            volume = float(quote.get("volume") or 0)
+            ohlc = quote.get("ohlc") or {}
+            open_price = float(ohlc.get("open") or 0)
+            high = float(ohlc.get("high") or 0)
+            low = float(ohlc.get("low") or 0)
+            change_pct = float(quote.get("change") or 0) / (last - float(quote.get("change") or 0)) * 100 if last > float(quote.get("change") or 0) > 0 else 0.0
+        except (TypeError, ValueError, ZeroDivisionError):
+            continue
+        if last <= 0 or volume < 0:
+            continue
+        avg_gap = abs(last / average - 1) * 100 if average > 0 else 0.0
+        open_gap = abs(last / open_price - 1) * 100 if open_price > 0 else 0.0
+        high_gap = abs(last / high - 1) * 100 if high > 0 else 100.0
+        low_gap = abs(last / low - 1) * 100 if low > 0 else 100.0
+        near_extreme = min(high_gap, low_gap) <= 1.5
+        rows.append({
+            "symbol": symbol, "last_price": last, "volume": volume,
+            "change_pct": change_pct, "average_price_gap_pct": avg_gap,
+            "open_gap_pct": open_gap, "near_session_extreme": near_extreme,
+        })
+
+    if not rows:
+        return [], {"quoted_symbols": 0, "selected_symbols": 0, "pathway_counts": {}}
+
+    # Percentile cutoffs are adaptive to the day's cross-sectional distribution.
+    def percentile(values, q):
+        return float(pd.Series(values, dtype="float64").quantile(q))
+
+    move_cut = percentile([abs(x["change_pct"]) for x in rows], 0.90)
+    avg_cut = percentile([x["average_price_gap_pct"] for x in rows], 0.90)
+    volume_cut = percentile([x["volume"] for x in rows], 0.90)
+    selected = set()
+    pathways = {"absolute_move": 0, "price_vs_average": 0,
+                "session_extreme": 0, "relative_volume": 0}
+    for row in rows:
+        symbol = row["symbol"]
+        if abs(row["change_pct"]) >= max(0.5, move_cut):
+            selected.add(symbol)
+            pathways["absolute_move"] += 1
+        if row["average_price_gap_pct"] >= max(0.5, avg_cut):
+            selected.add(symbol)
+            pathways["price_vs_average"] += 1
+        if row["near_session_extreme"] and row["open_gap_pct"] >= 0.25:
+            selected.add(symbol)
+            pathways["session_extreme"] += 1
+        if row["volume"] > 0 and row["volume"] >= volume_cut:
+            selected.add(symbol)
+            pathways["relative_volume"] += 1
+
+    # Preserve a broad baseline for thin/quiet sessions; never truncate to top N.
+    if len(selected) < max(50, int(len(rows) * 0.05)):
+        selected.update(
+            row["symbol"] for row in sorted(
+                rows, key=lambda x: (x["volume"], abs(x["change_pct"]), x["symbol"]),
+                reverse=True,
+            )[:max(50, int(len(rows) * 0.05))]
+        )
+    return sorted(selected), {
+        "quoted_symbols": len(rows), "selected_symbols": len(selected),
+        "pathway_counts": pathways,
+        "quote_screen_complete": bool(quote_result.get("complete")),
+        "quote_batch_errors": quote_result.get("batch_errors", []),
+    }
+
+
 def add_relative_strength(stock_frame, benchmark_frame):
     """Add aligned 20-session stock-minus-benchmark return to daily candles."""
     stock = stock_frame.copy()
@@ -72,6 +153,7 @@ def run_full_nse_horizon_scan(
     ai_service=None,
     estimated_ai_cost_inr=0.0,
     chart_review_limit=3,
+    quote_fetcher=None,
 ):
     """Scan the complete NSE cash universe for exactly one horizon."""
     from config.capabilities import require_capability
@@ -93,6 +175,28 @@ def run_full_nse_horizon_scan(
     # tests and offline runs). Only construct the authenticated Zerodha provider
     # when the scanner itself owns data retrieval.
     provider = ZerodhaMarketDataProvider() if candle_fetcher is None else None
+
+    quote_screen = None
+    scan_symbols = symbols
+    if quote_fetcher is None and provider is not None:
+        quote_fetcher = lambda batch: provider.get_quotes_batched(
+            batch, exchange="NSE", batch_size=500,
+            capability_db_path=capability_db_path,
+        )
+    if quote_fetcher is not None:
+        try:
+            quote_result = quote_fetcher(symbols)
+            scan_symbols, quote_screen = discover_quote_candidates(symbols, quote_result)
+            if not scan_symbols:
+                # Fail open to detailed analysis of the full universe rather than
+                # silently reporting no opportunities from a broken quote screen.
+                scan_symbols = symbols
+                quote_screen["fallback_to_full_universe"] = True
+        except Exception as exc:
+            quote_screen = {"quote_screen_complete": False,
+                            "quote_screen_error": f"{type(exc).__name__}: {str(exc)[:240]}",
+                            "fallback_to_full_universe": True}
+            scan_symbols = symbols
 
     if candle_fetcher is None:
         candle_fetcher = lambda symbol, period, interval: provider.get_historical_candles(
@@ -116,7 +220,7 @@ def run_full_nse_horizon_scan(
             benchmark_frame = None
 
     frames, fetch_errors = {}, []
-    for index, symbol in enumerate(symbols, start=1):
+    for index, symbol in enumerate(scan_symbols, start=1):
         try:
             frame = candle_fetcher(symbol, config["period"], config["interval"])
             if not isinstance(frame, pd.DataFrame) or frame.empty:
@@ -130,7 +234,7 @@ def run_full_nse_horizon_scan(
             fetch_errors.append({"symbol": symbol, "horizon": selected_horizon, "error": str(exc)})
         if progress_callback is not None:
             progress_callback({
-                "completed": index, "total": len(symbols), "symbol": symbol,
+                "completed": index, "total": len(scan_symbols), "symbol": symbol,
                 "symbols_fetched": len(frames), "horizon": selected_horizon,
             })
 
@@ -232,8 +336,12 @@ def run_full_nse_horizon_scan(
         "status": "COMPLETED" if not fetch_errors and not scan["errors"] else "COMPLETED_WITH_DATA_ERRORS",
         "horizon": selected_horizon,
         "universe_count": len(symbols),
+        "quote_screen": quote_screen,
+        "quote_screened_count": (quote_screen or {}).get("quoted_symbols", 0),
+        "historical_analysis_universe_count": len(scan_symbols),
         "symbols_fetched": len(frames),
-        "symbols_with_no_data": sorted(set(symbols) - set(frames)),
+        "symbols_not_selected_for_history": sorted(set(symbols) - set(scan_symbols)),
+        "symbols_with_no_data": sorted(set(scan_symbols) - set(frames)),
         "strategies_available": strategies,
         "strategies_evaluated": scan["strategies_evaluated"],
         "strategy_evaluation_errors": scan["errors"],
@@ -261,7 +369,7 @@ def run_full_nse_horizon_scan(
         "research_only": True,
         "approval_eligible": False,
         "execution_performed": False,
-        "note": f"Only {selected_horizon} strategies were evaluated. Every eligible catalogue symbol was attempted; missing data is reported. Research only; no orders are placed.",
+        "note": f"All {len(symbols)} eligible catalogue symbols were quote-screened when quote data was available; {len(scan_symbols)} were selected for {selected_horizon} historical strategy analysis. Quote-screen incompleteness and historical data errors are reported. Research only; no orders are placed.",
     }
 
 
