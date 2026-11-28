@@ -180,6 +180,7 @@ def scan_fno_universe(store: InstrumentStore, *, horizon="INTRADAY",
         if progress_callback:
             progress_callback({"completed": i, "total": len(underlyings), "underlying": underlying})
 
+    premium_history_completed = 0
     for offset in range(0, len(option_jobs), 100):
         batch = option_jobs[offset:offset + 100]
         symbols = [f"NFO:{x.provider_symbol or x.symbol}" for _, x in batch]
@@ -188,7 +189,24 @@ def scan_fno_universe(store: InstrumentStore, *, horizon="INTRADAY",
         except Exception as exc:
             for row, _ in batch:
                 row["status"], row["contract_error"] = "QUOTE_UNAVAILABLE", str(exc)
+            if progress_callback:
+                progress_callback({
+                    "stage": "OPTION_QUOTES",
+                    "completed": min(offset + len(batch), len(option_jobs)),
+                    "total": len(option_jobs),
+                    "batch": offset // 100 + 1,
+                    "batch_total": (len(option_jobs) + 99) // 100,
+                    "error": str(exc)[:200],
+                })
             continue
+        if progress_callback:
+            progress_callback({
+                "stage": "OPTION_QUOTES",
+                "completed": min(offset + len(batch), len(option_jobs)),
+                "total": len(option_jobs),
+                "batch": offset // 100 + 1,
+                "batch_total": (len(option_jobs) + 99) // 100,
+            })
         for row, instrument in batch:
             symbol = f"NFO:{instrument.provider_symbol or instrument.symbol}"
             last, volume, oi, bid, ask, spread = _quote_metrics(quotes.get(symbol) or {})
@@ -223,6 +241,14 @@ def scan_fno_universe(store: InstrumentStore, *, horizon="INTRADAY",
                             "confidence_type": "rule-based confluence score; not probability"})
             except Exception as exc:
                 row["status"], row["contract_error"] = "PREMIUM_HISTORY_UNAVAILABLE", str(exc)
+            premium_history_completed += 1
+            if progress_callback:
+                progress_callback({
+                    "stage": "OPTION_HISTORY",
+                    "completed": premium_history_completed,
+                    "total": len(option_jobs),
+                    "contract": instrument.provider_symbol or instrument.symbol,
+                })
 
     results.sort(key=lambda x: (x["status"] == "RESEARCH_CANDIDATE", x.get("score", 0)), reverse=True)
     return {"horizon": horizon, "universe_count": len(underlyings),
