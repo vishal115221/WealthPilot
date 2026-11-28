@@ -3476,13 +3476,26 @@ def render_ai_assistant():
                         def update_scan_progress(state):
                             total = max(int(state.get("total", 0)), 1)
                             completed = int(state.get("completed", 0))
-                            scan_progress.progress(
-                                min(completed / total, 1.0),
-                                text=f"{requested_horizon.title()} scan: {completed}/{total} symbols · {state.get('symbol', '')}",
-                            )
-                            progress_text.caption(
-                                f"Candles fetched: {state.get('symbols_fetched', 0)}"
-                            )
+                            stage = state.get("stage", "HISTORICAL_ANALYSIS")
+                            if stage == "QUOTE_SCREEN":
+                                batch = state.get("batch", 0)
+                                batch_total = state.get("batch_total", 0)
+                                scan_progress.progress(
+                                    min(completed / total, 1.0),
+                                    text=f"Quote screening: batch {batch}/{batch_total} · {completed:,}/{total:,} symbols",
+                                )
+                                progress_text.caption(
+                                    f"Quote snapshots received: {state.get('quotes_received', 0):,}"
+                                    + (f" · Batch issue: {state['batch_error']}" if state.get("batch_error") else "")
+                                )
+                            else:
+                                scan_progress.progress(
+                                    min(completed / total, 1.0),
+                                    text=f"{requested_horizon.title()} historical analysis: {completed:,}/{total:,} · {state.get('symbol', '')}",
+                                )
+                                progress_text.caption(
+                                    f"Historical candles fetched: {state.get('symbols_fetched', 0):,}"
+                                )
 
                         st.caption(
                             f"Running a full-universe {requested_horizon.lower()} scan "
