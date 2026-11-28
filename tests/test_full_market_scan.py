@@ -342,3 +342,90 @@ def test_full_scan_builds_local_chart_reviews_for_top_unique_candidates(monkeypa
         "use_vision": False, "max_candles": 250,
     }
     assert result["execution_performed"] is False
+
+
+def test_quote_discovery_uses_multiple_adaptive_pathways_without_fixed_ceiling():
+    symbols = [f"S{i:03d}" for i in range(100)]
+    quotes = {}
+    for i, symbol in enumerate(symbols):
+        # Quiet baseline; independent high-volume, high-move and price-vs-average
+        # outliers must all survive discovery.
+        quotes[f"NSE:{symbol}"] = {
+            "last_price": 100 + (i % 3),
+            "average_price": 100,
+            "volume": 1000 + i,
+            "change": 0.1,
+            "ohlc": {"open": 100, "high": 110, "low": 90},
+        }
+    quotes["NSE:S097"]["change"] = 8.0
+    quotes["NSE:S098"]["average_price"] = 80
+    quotes["NSE:S099"]["volume"] = 1_000_000
+
+    selected, report = full_scan.discover_quote_candidates(
+        symbols, {"quotes": quotes, "complete": True, "batch_errors": []},
+    )
+    assert {"S097", "S098", "S099"}.issubset(set(selected))
+    assert report["quote_screen_complete"] is True
+    assert report["quoted_symbols"] == 100
+    assert report["selected_symbols"] == len(selected)
+
+
+def test_incomplete_quote_screen_fails_open_to_full_history_universe(monkeypatch):
+    monkeypatch.setattr(
+        "config.capabilities.require_capability", lambda *args, **kwargs: None
+    )
+    monkeypatch.setattr(full_scan, "scan_candle_batch", lambda frames, **kwargs: {
+        "strategies_evaluated": 8 * len(frames), "candidates": [], "errors": [],
+    })
+    calls = []
+
+    def fetch(symbol, period, interval):
+        calls.append(symbol)
+        return _daily_frame()
+
+    result = full_scan.run_full_nse_horizon_scan(
+        [_instrument(f"S{i}") for i in range(5)],
+        horizon="SWING", candle_fetcher=fetch, benchmark_frame=_daily_frame(),
+        quote_fetcher=lambda symbols: {
+            "quotes": {"NSE:S0": {"last_price": 100, "volume": 10}},
+            "complete": False,
+            "batch_errors": [{"batch": 1, "error": "partial response"}],
+        },
+    )
+    assert calls == [f"S{i}" for i in range(5)]
+    assert result["historical_analysis_universe_count"] == 5
+    assert result["quote_screen"]["fallback_to_full_universe"] is True
+
+
+def test_complete_quote_screen_selects_candidates_before_history_without_hard_cap(monkeypatch):
+    monkeypatch.setattr(
+        "config.capabilities.require_capability", lambda *args, **kwargs: None
+    )
+    monkeypatch.setattr(full_scan, "scan_candle_batch", lambda frames, **kwargs: {
+        "strategies_evaluated": 8 * len(frames), "candidates": [], "errors": [],
+    })
+    symbols = [f"S{i:03d}" for i in range(100)]
+    quotes = {
+        f"NSE:{symbol}": {
+            "last_price": 100 + i, "average_price": 100, "volume": 1000 + i,
+            "change": i / 2,
+            "ohlc": {"open": 100, "high": 200, "low": 50},
+        }
+        for i, symbol in enumerate(symbols)
+    }
+    calls = []
+    result = full_scan.run_full_nse_horizon_scan(
+        [_instrument(symbol) for symbol in symbols],
+        horizon="SWING",
+        candle_fetcher=lambda symbol, period, interval: (calls.append(symbol) or _daily_frame()),
+        benchmark_frame=_daily_frame(),
+        quote_fetcher=lambda requested: {
+            "quotes": quotes, "complete": True, "batch_errors": [],
+        },
+        chart_review_limit=0,
+    )
+    assert result["quote_screened_count"] == 100
+    assert result["historical_analysis_universe_count"] > 0
+    assert len(calls) == result["historical_analysis_universe_count"]
+    assert len(calls) < 100
+    assert result["universe_count"] == 100
