@@ -3316,19 +3316,15 @@ def render_orders():
     )
 
 
+def market_research_horizon(question):
+    """Route stock-selection questions to the correct deterministic scanner."""
+    from ai_layer.intent import classify_market_research_intent
+    return classify_market_research_intent(question)
+
+
 def is_market_candidate_question(question):
-    """Detect explicit requests for ranked stock candidates, not general trading chat."""
-    if not isinstance(question, str):
-        return False
-    normalized = " ".join(question.lower().replace("-", " ").split())
-    phrases = (
-        "top candidates", "trading candidates", "stocks to trade",
-        "stock to trade", "trade tomorrow", "trading tomorrow",
-        "for tomorrow", "intraday stocks", "best stocks for intraday",
-        "which stocks should i trade", "which stocks to buy tomorrow",
-        "market opportunities",
-    )
-    return any(phrase in normalized for phrase in phrases)
+    """Backward-compatible boolean detector for market-candidate requests."""
+    return market_research_horizon(question) is not None
 
 
 def render_ai_assistant():
@@ -3459,8 +3455,9 @@ def render_ai_assistant():
                         "user_question": question,
                         "conversation_history": conversation_context,
                     }
-                    if is_market_candidate_question(question):
-                        from scanner.automated_intraday import scan_intraday_universe
+                    requested_horizon = market_research_horizon(question)
+                    if requested_horizon:
+                        from scanner.opportunity_pipeline import scan_zerodha_strategy_universe
 
                         configured_watchlist = st.session_state.get("wp_watchlist") or (
                             "RELIANCE.NS\nTCS.NS\nINFY.NS\nHDFCBANK.NS\nICICIBANK.NS"
@@ -3472,41 +3469,84 @@ def render_ai_assistant():
                         ))[:25]
                         if not scan_symbols:
                             raise ValueError(
-                                "Add NSE symbols to the Stock Scanner watchlist before requesting trading candidates."
+                                "Your NSE watchlist is empty. Add NSE symbols in Stock Scanner first."
                             )
+
                         st.caption(
-                            f"Running Zerodha historical intraday research across {len(scan_symbols)} "
-                            "watchlist symbols. This is not a live tick feed."
+                            f"Running an automatic {requested_horizon.lower()} research scan "
+                            f"across {len(scan_symbols)} watchlist symbols using Zerodha candles."
                         )
-                        automatic_scan = scan_intraday_universe(scan_symbols)
+                        automatic_scan = scan_zerodha_strategy_universe(
+                            scan_symbols,
+                            horizon=requested_horizon,
+                            max_symbols=25,
+                        )
                         automatic_scan_at = pd.Timestamp.now(
                             tz="Asia/Kolkata"
                         ).isoformat()
                         st.session_state["wp_ai_automatic_market_scan"] = automatic_scan
                         st.session_state["wp_ai_automatic_market_scan_at"] = automatic_scan_at
-                        market_context["automatic_intraday_market_scan"] = (
-                            build_intraday_research_context(
-                                automatic_scan,
-                                scanned_at=automatic_scan_at,
-                                max_candidates=25,
-                            )
-                        )
+
+                        structured_candidates = []
+                        for candidate in (automatic_scan.get("candidates") or [])[:20]:
+                            signal = candidate.get("signal")
+                            if signal is None:
+                                continue
+                            def signal_field(name, default=None):
+                                return (
+                                    signal.get(name, default)
+                                    if isinstance(signal, dict)
+                                    else getattr(signal, name, default)
+                                )
+                            structured_candidates.append({
+                                "symbol": signal_field("symbol"),
+                                "horizon": signal_field("strategy"),
+                                "strategy_id": candidate.get("strategy_id"),
+                                "strategy_name": candidate.get("strategy_name"),
+                                "score": signal_field("score"),
+                                "entry_reference": signal_field("entry_price"),
+                                "stop_loss_reference": signal_field("stop_loss"),
+                                "target_reference": signal_field("target_1"),
+                                "as_of": signal_field("as_of"),
+                                "data_source": signal_field("data_source"),
+                                "rationale": list(signal_field("rationale", ()) or ()),
+                                "risk_sizing_status": candidate.get("risk_sizing_status"),
+                                "approval_eligible": False,
+                            })
+
+                        market_context["automatic_market_scan"] = {
+                            "horizon": requested_horizon,
+                            "scan_timestamp_ist": automatic_scan_at,
+                            "data_source": automatic_scan.get("data_source"),
+                            "symbols_requested": automatic_scan.get("symbols_received", len(scan_symbols)),
+                            "symbols_fetched": automatic_scan.get("symbols_fetched", 0),
+                            "candidate_count": automatic_scan.get("candidate_count", 0),
+                            "candidates": structured_candidates,
+                            "data_errors": (automatic_scan.get("errors") or [])[:10],
+                            "research_only": True,
+                            "execution_authority": False,
+                        }
                         market_context["candidate_selection_instructions"] = (
-                            "The user explicitly asked for trading candidates. Use ONLY the "
-                            "automatic_intraday_market_scan candidates supplied here. Rank "
-                            "usable candidates by rank_score, timeframe alignment, relative "
-                            "volume and data freshness. Exclude DATA_ERROR, stale, conflicting "
-                            "or directionally unclear candidates, and explain exclusions. "
-                            "This scan uses historical Zerodha candles, not live quotes. "
-                            "Do not invent current prices, entry prices, stop-losses, targets, "
-                            "news catalysts or chart observations. The supplied last close, "
-                            "latest high/low, prior 20-bar levels, ATR and timestamps are "
-                            "historical references only. If evidence is insufficient, say no "
-                            "qualified setup. This is research only; never issue an order."
+                            "The user asked for stock candidates. Analyze ONLY the deterministic "
+                            "candidates in automatic_market_scan. Rank the strongest setups using "
+                            "the supplied strategy score, rationale, entry/stop/target references "
+                            "and candle timestamps. Start with a clear ranked shortlist and name "
+                            "the best-supported candidate only if evidence justifies one. Explain "
+                            "why other candidates rank lower. Include entry reference, stop-loss, "
+                            "target, strategy and candle timestamp only when supplied. These are "
+                            "historical candle references, not live prices or guaranteed Monday fills. "
+                            "Never invent prices, indicators, catalysts or news. If no candidate "
+                            "qualifies, explicitly say NO QUALIFIED SETUP and explain why. State "
+                            "that coverage is limited to the user's configured watchlist, including "
+                            "the number fetched and any data errors. This is research only: never "
+                            "approve, size or execute a trade."
                         )
                         st.caption(
-                            f"Market scan completed: {sum(1 for row in automatic_scan if row.get('overall') != 'DATA_ERROR')} "
-                            f"usable symbols · Zerodha historical candles · {automatic_scan_at}"
+                            f"{requested_horizon.title()} scan: "
+                            f"{automatic_scan.get('symbols_fetched', 0)}/"
+                            f"{automatic_scan.get('symbols_received', len(scan_symbols))} symbols fetched · "
+                            f"{automatic_scan.get('candidate_count', 0)} qualifying candidates · "
+                            f"Zerodha historical candles · {automatic_scan_at}"
                         )
                     if include_scanner_context:
                         market_context["scanner_research"] = (
