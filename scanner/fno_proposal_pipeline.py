@@ -79,10 +79,6 @@ def _create_option_proposals_from_scan_unlocked(
         raise ValueError("Only Zerodha F&O scan data can create derivative proposals.")
     if not isinstance(daily_risk.get("trading_day"), str):
         raise ValueError("Daily-risk trading_day is required.")
-    from zoneinfo import ZoneInfo
-    ist_day = current.astimezone(ZoneInfo("Asia/Kolkata")).date()
-    if date.fromisoformat(daily_risk["trading_day"]) != ist_day:
-        raise ValueError("Daily-risk snapshot is not for the current IST trading day.")
     if daily_risk.get("breached") is not False:
         raise ValueError("Daily-risk snapshot is breached or unavailable; proposals blocked.")
 
@@ -107,6 +103,13 @@ def _create_option_proposals_from_scan_unlocked(
     pnl_age = (current - pnl_updated).total_seconds()
     if pnl_age < -5 or pnl_age > max_daily_risk_age_seconds:
         raise ValueError("Daily-risk snapshot is stale or future-dated; proposals blocked.")
+
+    # Check freshness before the trading-day boundary so an expired snapshot
+    # crossing IST midnight is reported as stale, not merely as yesterday's data.
+    from zoneinfo import ZoneInfo
+    ist_day = current.astimezone(ZoneInfo("Asia/Kolkata")).date()
+    if date.fromisoformat(daily_risk["trading_day"]) != ist_day:
+        raise ValueError("Daily-risk snapshot is not for the current IST trading day.")
 
     cap_kwargs = {} if capability_db_path is None else {"db_path": capability_db_path}
     require_capabilities(
