@@ -177,6 +177,7 @@ class ZerodhaMarketDataProvider:
         batch_size: int = 500,
         capability_db_path=None,
         segment_id: str | None = None,
+        progress_callback=None,
     ) -> dict:
         """Fetch full quote snapshots in bounded Kite batches.
 
@@ -205,6 +206,7 @@ class ZerodhaMarketDataProvider:
         errors = []
         batches = [normalized[i:i + batch_size] for i in range(0, len(normalized), batch_size)]
         for batch_index, batch in enumerate(batches, start=1):
+            batch_error = None
             try:
                 response = self.kite.quote(batch)
                 if not isinstance(response, dict):
@@ -218,10 +220,22 @@ class ZerodhaMarketDataProvider:
                         "error": "Quote response omitted requested instruments.",
                     })
             except Exception as exc:
+                batch_error = f"{type(exc).__name__}: {str(exc)[:240]}"
                 errors.append({
                     "batch": batch_index,
                     "symbols": list(batch),
-                    "error": f"{type(exc).__name__}: {str(exc)[:240]}",
+                    "error": batch_error,
+                })
+            if progress_callback is not None:
+                progress_callback({
+                    "stage": "QUOTE_SCREEN",
+                    "completed": min(batch_index * batch_size, len(normalized)),
+                    "total": len(normalized),
+                    "batch": batch_index,
+                    "batch_total": len(batches),
+                    "batch_size": len(batch),
+                    "quotes_received": len(quotes),
+                    "batch_error": batch_error,
                 })
 
         return {
