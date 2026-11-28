@@ -280,3 +280,65 @@ def test_swing_scan_reports_benchmark_failure_without_failing_stock_scan(monkeyp
     assert result["benchmark_available"] is False
     assert "benchmark temporarily unavailable" in result["benchmark_error"]
     assert result["market_regime"]["regime"] == "UNCLASSIFIED"
+
+
+def test_full_scan_builds_local_chart_reviews_for_top_unique_candidates(monkeypatch):
+    monkeypatch.setattr(
+        "config.capabilities.require_capability", lambda *args, **kwargs: None
+    )
+    monkeypatch.setattr(full_scan, "classify_market_regime", lambda frame: {
+        "regime": "TRENDING_BULLISH", "confidence": 0.7, "research_only": True,
+    })
+    monkeypatch.setattr(
+        full_scan, "rank_adaptive_candidates",
+        lambda candidates, regime, strategy_performance=None: candidates,
+    )
+
+    signal = SimpleNamespace(symbol="RELIANCE", score=82, strategy="SWING")
+    candidate = {
+        "signal": signal,
+        "strategy_id": "swing.breakout",
+        "strategy_name": "Breakout",
+        "risk_sizing_status": "RESEARCH_ONLY",
+    }
+    monkeypatch.setattr(full_scan, "scan_candle_batch", lambda frames, **kwargs: {
+        "strategies_evaluated": 8 * len(frames),
+        "candidates": [candidate, candidate],
+        "errors": [],
+    })
+
+    observed = {}
+
+    class FakeAnalyst:
+        def analyze(self, frame, *, symbol, timeframe, use_vision, max_candles):
+            observed.update({
+                "symbol": symbol, "timeframe": timeframe,
+                "use_vision": use_vision, "max_candles": max_candles,
+            })
+            return SimpleNamespace(
+                analysis={"symbol": symbol, "market_structure": {"trend": "UP"}},
+                chart_png=b"local-chart-png",
+            )
+
+    monkeypatch.setattr(
+        "ai_layer.market_analyst.service.MarketAnalyst", FakeAnalyst
+    )
+    result = full_scan.run_full_nse_horizon_scan(
+        [_instrument("RELIANCE")],
+        horizon="SWING",
+        candle_fetcher=lambda *args: _daily_frame(),
+        benchmark_frame=_daily_frame(),
+        chart_review_limit=3,
+    )
+
+    assert result["chart_review_count"] == 1
+    review = result["chart_reviews"][0]
+    assert review["symbol"] == "RELIANCE"
+    assert review["chart_png"] == b"local-chart-png"
+    assert review["analysis"]["market_structure"]["trend"] == "UP"
+    assert review["visual_status"] == "LOCAL_CHART_AND_OHLCV_ANALYSIS"
+    assert observed == {
+        "symbol": "RELIANCE", "timeframe": "1d",
+        "use_vision": False, "max_candles": 250,
+    }
+    assert result["execution_performed"] is False
