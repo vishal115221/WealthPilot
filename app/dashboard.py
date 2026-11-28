@@ -3492,7 +3492,6 @@ def render_ai_assistant():
                         automatic_scan = run_full_nse_horizon_scan(
                             instruments,
                             horizon=requested_horizon,
-                            ai_service=service,
                             progress_callback=update_scan_progress,
                             chart_review_limit=3,
                         )
