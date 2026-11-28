@@ -52,3 +52,17 @@ def test_intraday_candidate_questions_route_to_intraday_scanner(question):
 )
 def test_general_questions_do_not_trigger_market_scan(question):
     assert classify_market_research_intent(question) is None
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Analyse and give me the best F&O stocks for Monday",
+        "Find the best options trading candidates",
+        "Recommend the strongest call and put options",
+        "Scan NSE futures and options for swing trades",
+        "Give me the top derivative trading setups",
+    ],
+)
+def test_fno_candidate_questions_route_to_fno_scanner(question):
+    assert classify_market_research_intent(question) == "FNO"
