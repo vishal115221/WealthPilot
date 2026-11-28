@@ -32,6 +32,9 @@ def test_intraday_candidate_questions_route_to_intraday_scanner(question):
     "question",
     [
         "Explain what swing trading means",
+        "Explain intraday trading",
+        "What is positional trading?",
+        "How does swing trading work?",
         "What is VWAP?",
         "How does a stop loss work?",
         "",
