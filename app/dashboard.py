@@ -3456,7 +3456,82 @@ def render_ai_assistant():
                         "conversation_history": conversation_context,
                     }
                     requested_horizon = market_research_horizon(question)
-                    if requested_horizon:
+                    if requested_horizon == "FNO":
+                        from scanner.fno_scanner import scan_zerodha_fno_universe
+                        fno_horizon = (
+                            "INTRADAY"
+                            if any(term in question.lower() for term in ("intraday", "day trade", "day trading"))
+                            else "SWING"
+                        )
+                        scan_progress = st.progress(0.0, text="Preparing NSE F&O universe scan...")
+                        progress_text = st.empty()
+
+                        def update_fno_progress(state):
+                            total = max(int(state.get("total", 0)), 1)
+                            completed = int(state.get("completed", 0))
+                            scan_progress.progress(
+                                min(completed / total, 1.0),
+                                text=f"F&O {fno_horizon.lower()} scan: {completed:,}/{total:,} underlyings · {state.get('underlying', '')}",
+                            )
+                            progress_text.caption("Evaluating underlying trend and momentum; then checking eligible option contracts.")
+
+                        fno_scan = scan_zerodha_fno_universe(
+                            horizon=fno_horizon,
+                            progress_callback=update_fno_progress,
+                        )
+                        scan_progress.progress(1.0, text="F&O research scan completed.")
+                        progress_text.empty()
+                        st.session_state["wp_ai_automatic_fno_scan"] = fno_scan
+                        fno_candidates = []
+                        for item in (fno_scan.get("results") or []):
+                            if item.get("status") not in ("RESEARCH_CANDIDATE", "DIRECTIONAL_SETUP"):
+                                continue
+                            fno_candidates.append({
+                                "underlying": item.get("underlying"),
+                                "direction": item.get("direction"),
+                                "recommendation": item.get("recommendation"),
+                                "contract_symbol": item.get("contract_symbol"),
+                                "expiry": item.get("expiry"),
+                                "strike": item.get("strike"),
+                                "entry_premium": item.get("entry_premium"),
+                                "stop_loss": item.get("premium_stop_loss"),
+                                "target": item.get("premium_target"),
+                                "spot_reference": item.get("spot"),
+                                "score": item.get("confidence_score", item.get("score")),
+                                "reason": item.get("reason"),
+                                "status": item.get("status"),
+                                "quote_timestamp": item.get("quote_timestamp"),
+                                "premium_candle_timestamp": item.get("premium_candle_timestamp"),
+                            })
+                        market_context["automatic_fno_scan"] = {
+                            "horizon": fno_horizon,
+                            "underlyings_scanned": fno_scan.get("universe_count", 0),
+                            "directional_setups": fno_scan.get("setup_count", 0),
+                            "qualified_option_candidates": fno_scan.get("candidate_count", 0),
+                            "candidates": fno_candidates[:25],
+                            "data_errors": (fno_scan.get("errors") or [])[:15],
+                            "research_only": True,
+                            "execution_authority": False,
+                        }
+                        market_context["candidate_selection_instructions"] = (
+                            "The user requested NSE F&O research. Analyze only automatic_fno_scan. "
+                            "Distinguish underlying directional setups from qualified option contracts. "
+                            "Rank qualified contracts using supplied score, liquidity, spread, expiry, "
+                            "quote timestamp and premium candle timestamp. Never call a directional "
+                            "underlying setup a qualified option recommendation if no contract passed. "
+                            "Use only supplied entry premium, stop and target values; do not invent Greeks, "
+                            "OI changes, catalysts, prices or expiry details. State clearly when no "
+                            "qualified option candidate exists. Futures are research metadata only and "
+                            "are not currently quote-validated or executable. Research only; never approve "
+                            "or execute an order."
+                        )
+                        st.caption(
+                            f"F&O {fno_horizon.lower()} scan: {fno_scan.get('universe_count', 0)} underlyings · "
+                            f"{fno_scan.get('setup_count', 0)} directional setups · "
+                            f"{fno_scan.get('candidate_count', 0)} qualified option candidates · "
+                            f"{len(fno_scan.get('errors') or [])} underlying errors"
+                        )
+                    elif requested_horizon:
                         from instruments.models import Market, AssetClass, InstrumentType
                         from scanner.full_market_scan import run_full_nse_horizon_scan
 
