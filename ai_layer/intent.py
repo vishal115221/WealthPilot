@@ -57,6 +57,12 @@ def classify_market_research_intent(question: str) -> str | None:
     if not has_candidate_intent:
         return None
 
+    # Derivatives requests must route to the dedicated F&O scanner, not the
+    # cash-equity Swing/Intraday scanner.
+    fno_terms = {"fno", "fo", "options", "option", "futures", "future", "derivatives", "derivative", "calls", "puts"}
+    if words & fno_terms or "f&o" in question.lower() or "call option" in text or "put option" in text:
+        return "FNO"
+
     if words & {"intraday", "daytrade", "daytrading"} or "day trade" in text or "day trading" in text:
         return "INTRADAY"
     if words & {"swing", "positional", "delivery"}:
