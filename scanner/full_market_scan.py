@@ -71,6 +71,7 @@ def run_full_nse_horizon_scan(
     capability_db_path=None,
     ai_service=None,
     estimated_ai_cost_inr=0.0,
+    chart_review_limit=3,
 ):
     """Scan the complete NSE cash universe for exactly one horizon."""
     from config.capabilities import require_capability
@@ -161,6 +162,45 @@ def run_full_nse_horizon_scan(
             reverse=True,
         )
 
+    # Generate deterministic chart + OHLCV structure reviews for the strongest
+    # unique symbols. The image is rendered locally; no vision API is called.
+    chart_reviews = []
+    if isinstance(chart_review_limit, bool) or not isinstance(chart_review_limit, int) or not 0 <= chart_review_limit <= 10:
+        raise ValueError("chart_review_limit must be an integer from 0 to 10.")
+    if chart_review_limit and candidates:
+        from ai_layer.market_analyst.service import MarketAnalyst
+        analyst = MarketAnalyst()
+        reviewed_symbols = set()
+        timeframe = "5m" if selected_horizon == "INTRADAY" else "1d"
+        for candidate in candidates:
+            signal = candidate.get("signal")
+            symbol = getattr(signal, "symbol", None) if signal is not None else None
+            if not symbol or symbol in reviewed_symbols or symbol not in frames:
+                continue
+            reviewed_symbols.add(symbol)
+            try:
+                reviewed = analyst.analyze(
+                    frames[symbol], symbol=symbol, timeframe=timeframe,
+                    use_vision=False, max_candles=250,
+                )
+                chart_reviews.append({
+                    "symbol": symbol,
+                    "timeframe": timeframe,
+                    "analysis": reviewed.analysis,
+                    "chart_png": reviewed.chart_png,
+                    "visual_status": "LOCAL_CHART_AND_OHLCV_ANALYSIS",
+                    "research_only": True,
+                    "execution_authority": False,
+                })
+            except Exception as exc:
+                chart_reviews.append({
+                    "symbol": symbol, "timeframe": timeframe,
+                    "visual_status": f"CHART_REVIEW_FAILED: {type(exc).__name__}",
+                    "research_only": True, "execution_authority": False,
+                })
+            if len(chart_reviews) >= chart_review_limit:
+                break
+
     ai_result = None
     if ai_service is not None and candidates:
         from scanner.opportunity_pipeline import analyze_opportunities
@@ -168,6 +208,10 @@ def run_full_nse_horizon_scan(
             "horizon": selected_horizon,
             "candidate_count": len(candidates),
             "candidates": candidates[:25],
+            "chart_reviews": [
+                {key: value for key, value in review.items() if key != "chart_png"}
+                for review in chart_reviews
+            ],
             "research_only": True,
             "approval_eligible": False,
             "execution_performed": False,
@@ -199,6 +243,8 @@ def run_full_nse_horizon_scan(
         "benchmark_error": benchmark_error,
         "candidate_count": len(candidates),
         "candidates": candidates,
+        "chart_reviews": chart_reviews,
+        "chart_review_count": len(chart_reviews),
         "fetch_errors": fetch_errors,
         "completed_at": datetime.now(IST).isoformat(),
         "data_source": DATA_SOURCE,
