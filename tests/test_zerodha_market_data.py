@@ -320,3 +320,53 @@ def test_historical_retry_does_not_retry_non_transient_errors(monkeypatch):
 def test_historical_retry_rejects_negative_configuration():
     with pytest.raises(ValueError, match="cannot be negative"):
         ZerodhaMarketDataProvider(FakeKite(), historical_max_retries=-1)
+
+def test_batched_quotes_cover_universe_in_chunks_and_report_completeness():
+    class BatchKite(FakeKite):
+        def __init__(self):
+            super().__init__()
+            self.quote_batches = []
+
+        def quote(self, instruments):
+            self.quote_batches.append(list(instruments))
+            return {item: {"last_price": 100.0} for item in instruments}
+
+    kite = BatchKite()
+    result = ZerodhaMarketDataProvider(kite).get_quotes_batched(
+        [f"S{i}" for i in range(1001)], batch_size=500,
+    )
+    assert result["complete"] is True
+    assert result["requested_count"] == 1001
+    assert result["quoted_count"] == 1001
+    assert result["batch_count"] == 3
+    assert [len(batch) for batch in kite.quote_batches] == [500, 500, 1]
+
+
+def test_batched_quotes_report_partial_batch_failures_without_claiming_complete():
+    class PartialKite(FakeKite):
+        def __init__(self):
+            super().__init__()
+            self.calls = 0
+
+        def quote(self, instruments):
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("temporary quote failure")
+            return {item: {"last_price": 100.0} for item in instruments}
+
+    result = ZerodhaMarketDataProvider(PartialKite()).get_quotes_batched(
+        [f"S{i}" for i in range(501)], batch_size=500,
+    )
+    assert result["complete"] is False
+    assert result["quoted_count"] == 1
+    assert len(result["batch_errors"]) == 1
+    assert len(result["batch_errors"][0]["symbols"]) == 500
+
+
+def test_batched_quotes_deduplicate_symbols_and_validate_batch_size():
+    provider = ZerodhaMarketDataProvider(FakeKite())
+    result = provider.get_quotes_batched(["RELIANCE", "RELIANCE", "TCS"])
+    assert result["requested_count"] == 2
+    with pytest.raises(ValueError, match="between 1 and 500"):
+        provider.get_quotes_batched(["RELIANCE"], batch_size=501)
+
