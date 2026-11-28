@@ -16,10 +16,9 @@ def classify_market_research_intent(question: str) -> str | None:
         "give me stocks", "find stocks", "recommend stocks",
     )
     has_candidate_intent = any(term in text for term in candidate_terms)
-    has_horizon = any(term in text for term in (
-        "swing", "positional", "delivery", "intraday", "day trade", "day trading",
-    ))
-    if not has_candidate_intent and not has_horizon:
+    # A horizon word alone is not a request to select stocks. Only launch
+    # market-data scans when the user explicitly asks for candidates.
+    if not has_candidate_intent:
         return None
     if any(term in text for term in ("intraday", "day trade", "day trading")):
         return "INTRADAY"
