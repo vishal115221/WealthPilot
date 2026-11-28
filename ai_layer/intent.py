@@ -25,6 +25,8 @@ def classify_market_research_intent(question: str) -> str | None:
     candidate_nouns = {
         "stock", "stocks", "share", "shares", "candidate", "candidates",
         "setup", "setups", "opportunity", "opportunities", "trade", "trades",
+        "option", "options", "future", "futures", "derivative", "derivatives",
+        "call", "calls", "put", "puts",
     }
     comparative_terms = {"best", "top", "strong", "good", "promising"}
     has_selection_verb = bool(words & selection_verbs)
