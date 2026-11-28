@@ -351,6 +351,7 @@ def analyze_opportunities(scan_result: dict, *, ai_service, estimated_cost_inr: 
         return {**scan_result, "ai_analysis_performed": False, "ai_note": "No qualifying long candidates."}
     signals = [item["signal"] for item in candidates]
     context = {
+        "chart_reviews": scan_result.get("chart_reviews", []),
         "strategy_candidates": [{
             "symbol": item["signal"].symbol,
             "strategy_id": item["strategy_id"],
@@ -368,7 +369,10 @@ def analyze_opportunities(scan_result: dict, *, ai_service, estimated_cost_inr: 
         } for item in candidates],
         "instruction": (
             "Compare and rank the supplied deterministic candidates from strongest to weakest "
-            "using only the supplied evidence. Start the summary with a numbered "
+            "using only the supplied evidence. Consider the supplied local OHLCV chart reviews, "
+            "market structure, trend, volume and data-quality limitations where available; "
+            "do not claim visual-AI interpretation because charts were reviewed locally. "
+            "Start the summary with a numbered "
             "ranking naming the exact candidate symbols, then explain each choice "
             "and identify candidates that should be WAIT/AVOID. Do not invent prices, "
             "change deterministic scores, create orders, or claim approval eligibility."
