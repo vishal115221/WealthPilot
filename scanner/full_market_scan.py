@@ -184,10 +184,26 @@ def run_full_nse_horizon_scan(
         quote_fetcher = lambda batch: provider.get_quotes_batched(
             batch, exchange="NSE", batch_size=500,
             capability_db_path=capability_db_path,
+            progress_callback=(
+                lambda state: progress_callback(state)
+                if progress_callback is not None else None
+            ),
         )
     if quote_fetcher is not None:
         try:
-            quote_result = quote_fetcher(symbols)
+            try:
+                quote_result = quote_fetcher(
+                    symbols,
+                    progress_callback=(
+                        lambda state: progress_callback(state)
+                        if progress_callback is not None else None
+                    ),
+                )
+            except TypeError as callback_error:
+                # Preserve compatibility with injected one-argument test/data adapters.
+                if "progress_callback" not in str(callback_error):
+                    raise
+                quote_result = quote_fetcher(symbols)
             scan_symbols, quote_screen = discover_quote_candidates(symbols, quote_result)
             if not quote_screen.get("quote_screen_complete", False):
                 # A partial quote universe cannot safely exclude symbols.
@@ -240,6 +256,7 @@ def run_full_nse_horizon_scan(
             fetch_errors.append({"symbol": symbol, "horizon": selected_horizon, "error": str(exc)})
         if progress_callback is not None:
             progress_callback({
+                "stage": "HISTORICAL_ANALYSIS",
                 "completed": index, "total": len(scan_symbols), "symbol": symbol,
                 "symbols_fetched": len(frames), "horizon": selected_horizon,
             })
