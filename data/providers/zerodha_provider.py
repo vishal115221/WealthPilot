@@ -169,6 +169,70 @@ class ZerodhaMarketDataProvider:
         instruments = [_exchange_symbol(symbol, exchange) for symbol in symbols]
         return self.kite.quote(instruments)
 
+    def get_quotes_batched(
+        self,
+        symbols: list[str],
+        *,
+        exchange: str = "NSE",
+        batch_size: int = 500,
+        capability_db_path=None,
+        segment_id: str | None = None,
+    ) -> dict:
+        """Fetch full quote snapshots in bounded Kite batches.
+
+        Returns every successful quote plus explicit batch failures. A partial
+        response is never presented as a complete universe screen.
+        """
+        if not isinstance(symbols, list) or not symbols:
+            raise ValueError("Provide a non-empty list of trading symbols.")
+        if isinstance(batch_size, bool) or not isinstance(batch_size, int) or not 1 <= batch_size <= 500:
+            raise ValueError("batch_size must be an integer between 1 and 500.")
+
+        normalized = []
+        seen = set()
+        for symbol in symbols:
+            effective_exchange = str(symbol).split(":", 1)[0] if ":" in str(symbol) else exchange
+            _require_exchange_capability(
+                effective_exchange, segment_id=segment_id,
+                capability_db_path=capability_db_path,
+            )
+            qualified = _exchange_symbol(symbol, exchange)
+            if qualified not in seen:
+                seen.add(qualified)
+                normalized.append(qualified)
+
+        quotes = {}
+        errors = []
+        batches = [normalized[i:i + batch_size] for i in range(0, len(normalized), batch_size)]
+        for batch_index, batch in enumerate(batches, start=1):
+            try:
+                response = self.kite.quote(batch)
+                if not isinstance(response, dict):
+                    raise TypeError("Kite quote response must be a dictionary.")
+                quotes.update(response)
+                missing = [item for item in batch if item not in response]
+                if missing:
+                    errors.append({
+                        "batch": batch_index,
+                        "symbols": missing,
+                        "error": "Quote response omitted requested instruments.",
+                    })
+            except Exception as exc:
+                errors.append({
+                    "batch": batch_index,
+                    "symbols": list(batch),
+                    "error": f"{type(exc).__name__}: {str(exc)[:240]}",
+                })
+
+        return {
+            "quotes": quotes,
+            "requested_count": len(normalized),
+            "quoted_count": len(quotes),
+            "batch_count": len(batches),
+            "batch_errors": errors,
+            "complete": not errors and len(quotes) == len(normalized),
+        }
+
     def get_ltp(
         self, symbols: list[str], *, exchange: str = "NSE",
         capability_db_path=None, segment_id: str | None = None,
