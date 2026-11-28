@@ -3469,11 +3469,28 @@ def render_ai_assistant():
                         def update_fno_progress(state):
                             total = max(int(state.get("total", 0)), 1)
                             completed = int(state.get("completed", 0))
-                            scan_progress.progress(
-                                min(completed / total, 1.0),
-                                text=f"F&O {fno_horizon.lower()} scan: {completed:,}/{total:,} underlyings · {state.get('underlying', '')}",
-                            )
-                            progress_text.caption("Evaluating underlying trend and momentum; then checking eligible option contracts.")
+                            stage = state.get("stage", "UNDERLYINGS")
+                            if stage == "OPTION_QUOTES":
+                                scan_progress.progress(
+                                    min(completed / total, 1.0),
+                                    text=f"F&O option quotes: {completed:,}/{total:,} contracts",
+                                )
+                                progress_text.caption(
+                                    f"Quote batch {state.get('batch', 0)}/{state.get('batch_total', 0)}"
+                                    + (f" · {state['error']}" if state.get("error") else "")
+                                )
+                            elif stage == "OPTION_HISTORY":
+                                scan_progress.progress(
+                                    min(completed / total, 1.0),
+                                    text=f"F&O option premium history: {completed:,}/{total:,}",
+                                )
+                                progress_text.caption(f"Contract: {state.get('contract', '')}")
+                            else:
+                                scan_progress.progress(
+                                    min(completed / total, 1.0),
+                                    text=f"F&O {fno_horizon.lower()} underlyings: {completed:,}/{total:,} · {state.get('underlying', '')}",
+                                )
+                                progress_text.caption("Evaluating underlying trend and momentum.")
 
                         fno_scan = scan_zerodha_fno_universe(
                             horizon=fno_horizon,
