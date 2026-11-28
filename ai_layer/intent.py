@@ -14,6 +14,8 @@ def classify_market_research_intent(question: str) -> str | None:
         "stock to trade", "trade tomorrow", "trading tomorrow",
         "for tomorrow", "monday", "next week", "market opportunities",
         "give me stocks", "find stocks", "recommend stocks",
+        "swing candidates", "intraday candidates", "positional candidates",
+        "delivery candidates", "top swing", "top intraday", "top positional",
     )
     has_candidate_intent = any(term in text for term in candidate_terms)
     # A horizon word alone is not a request to select stocks. Only launch
