@@ -187,6 +187,10 @@ def run_full_nse_horizon_scan(
         try:
             quote_result = quote_fetcher(symbols)
             scan_symbols, quote_screen = discover_quote_candidates(symbols, quote_result)
+            if not quote_screen.get("quote_screen_complete", False):
+                # A partial quote universe cannot safely exclude symbols.
+                scan_symbols = symbols
+                quote_screen["fallback_to_full_universe"] = True
             if not scan_symbols:
                 # Fail open to detailed analysis of the full universe rather than
                 # silently reporting no opportunities from a broken quote screen.
