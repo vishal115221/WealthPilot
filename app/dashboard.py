@@ -3457,30 +3457,47 @@ def render_ai_assistant():
                     }
                     requested_horizon = market_research_horizon(question)
                     if requested_horizon:
-                        from scanner.opportunity_pipeline import scan_zerodha_strategy_universe
+                        from instruments.models import Market, AssetClass, InstrumentType
+                        from scanner.full_market_scan import run_full_nse_horizon_scan
 
-                        configured_watchlist = st.session_state.get("wp_watchlist") or (
-                            "RELIANCE.NS\nTCS.NS\nINFY.NS\nHDFCBANK.NS\nICICIBANK.NS"
+                        instruments = InstrumentStore().list_instruments(
+                            market=Market.INDIA, exchange="NSE", segment="CASH",
+                            asset_class=AssetClass.EQUITY,
+                            instrument_type=InstrumentType.SPOT, active_only=True,
                         )
-                        scan_symbols = list(dict.fromkeys(
-                            line.strip().upper()
-                            for line in configured_watchlist.splitlines()
-                            if line.strip()
-                        ))[:25]
-                        if not scan_symbols:
+                        if not instruments:
                             raise ValueError(
-                                "Your NSE watchlist is empty. Add NSE symbols in Stock Scanner first."
+                                "No active NSE cash-equity instruments are loaded. Refresh the Zerodha instrument catalogue first."
+                            )
+
+                        scan_progress = st.progress(0.0, text="Preparing full NSE universe scan...")
+                        progress_text = st.empty()
+
+                        def update_scan_progress(state):
+                            total = max(int(state.get("total", 0)), 1)
+                            completed = int(state.get("completed", 0))
+                            scan_progress.progress(
+                                min(completed / total, 1.0),
+                                text=f"{requested_horizon.title()} scan: {completed}/{total} symbols · {state.get('symbol', '')}",
+                            )
+                            progress_text.caption(
+                                f"Candles fetched: {state.get('symbols_fetched', 0)}"
                             )
 
                         st.caption(
-                            f"Running an automatic {requested_horizon.lower()} research scan "
-                            f"across {len(scan_symbols)} watchlist symbols using Zerodha candles."
+                            f"Running a full-universe {requested_horizon.lower()} scan "
+                            f"across {len(instruments)} active NSE cash equities. "
+                            "All registered strategies for this horizon will be evaluated."
                         )
-                        automatic_scan = scan_zerodha_strategy_universe(
-                            scan_symbols,
+                        automatic_scan = run_full_nse_horizon_scan(
+                            instruments,
                             horizon=requested_horizon,
-                            max_symbols=25,
+                            ai_service=service,
+                            progress_callback=update_scan_progress,
+                            chart_review_limit=3,
                         )
+                        scan_progress.progress(1.0, text="NSE research scan completed.")
+                        progress_text.empty()
                         automatic_scan_at = pd.Timestamp.now(
                             tz="Asia/Kolkata"
                         ).isoformat()
@@ -3518,11 +3535,18 @@ def render_ai_assistant():
                             "horizon": requested_horizon,
                             "scan_timestamp_ist": automatic_scan_at,
                             "data_source": automatic_scan.get("data_source"),
-                            "symbols_requested": automatic_scan.get("symbols_received", len(scan_symbols)),
+                            "symbols_requested": automatic_scan.get("universe_count", len(instruments)),
                             "symbols_fetched": automatic_scan.get("symbols_fetched", 0),
+                            "strategies_evaluated": automatic_scan.get("strategies_evaluated", 0),
+                            "strategies_available": automatic_scan.get("strategies_available", []),
+                            "market_regime": automatic_scan.get("market_regime"),
+                            "chart_reviews": [
+                                {key: value for key, value in review.items() if key != "chart_png"}
+                                for review in automatic_scan.get("chart_reviews", [])
+                            ],
                             "candidate_count": automatic_scan.get("candidate_count", 0),
                             "candidates": structured_candidates,
-                            "data_errors": (automatic_scan.get("errors") or [])[:10],
+                            "data_errors": (automatic_scan.get("fetch_errors") or [])[:10],
                             "research_only": True,
                             "execution_authority": False,
                         }
@@ -3537,17 +3561,32 @@ def render_ai_assistant():
                             "historical candle references, not live prices or guaranteed Monday fills. "
                             "Never invent prices, indicators, catalysts or news. If no candidate "
                             "qualifies, explicitly say NO QUALIFIED SETUP and explain why. State "
-                            "that coverage is limited to the user's configured watchlist, including "
-                            "the number fetched and any data errors. This is research only: never "
-                            "approve, size or execute a trade."
+                            "that coverage is the full active NSE cash-equity catalogue, including "
+                            "universe size, fetched count, strategy coverage and data errors. Compare "
+                            "strategy consensus and disagreements, and use local chart/OHLCV structure, "
+                            "trend, volume and candle-quality evidence where available. This is research "
+                            "only: never approve, size or execute a trade."
                         )
                         st.caption(
                             f"{requested_horizon.title()} scan: "
                             f"{automatic_scan.get('symbols_fetched', 0)}/"
-                            f"{automatic_scan.get('symbols_received', len(scan_symbols))} symbols fetched · "
-                            f"{automatic_scan.get('candidate_count', 0)} qualifying candidates · "
-                            f"Zerodha historical candles · {automatic_scan_at}"
+                            f"{automatic_scan.get('universe_count', len(instruments))} symbols fetched · "
+                            f"{automatic_scan.get('strategies_evaluated', 0)} strategy evaluations · "
+                            f"{automatic_scan.get('candidate_count', 0)} candidates · "
+                            f"{automatic_scan.get('chart_review_count', 0)} local chart reviews · {automatic_scan_at}"
                         )
+                        for chart_review in automatic_scan.get("chart_reviews", []):
+                            if chart_review.get("chart_png"):
+                                with st.expander(
+                                    f"Chart review · {chart_review['symbol']} · {chart_review['timeframe']}",
+                                    expanded=False,
+                                ):
+                                    st.image(chart_review["chart_png"], use_container_width=True)
+                                    st.json(chart_review.get("analysis", {}))
+                                    st.caption(
+                                        "Locally generated chart and deterministic OHLCV analysis. "
+                                        "No external image/vision API was called."
+                                    )
                     if include_scanner_context:
                         market_context["scanner_research"] = (
                             build_scanner_research_context(
