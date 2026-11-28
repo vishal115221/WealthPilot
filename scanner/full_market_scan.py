@@ -69,7 +69,9 @@ def discover_quote_candidates(symbols, quote_result):
             open_price = float(ohlc.get("open") or 0)
             high = float(ohlc.get("high") or 0)
             low = float(ohlc.get("low") or 0)
-            change_pct = float(quote.get("change") or 0) / (last - float(quote.get("change") or 0)) * 100 if last > float(quote.get("change") or 0) > 0 else 0.0
+            net_change = float(quote.get("change") or 0)
+            previous_close = last - net_change
+            change_pct = net_change / previous_close * 100 if previous_close > 0 else 0.0
         except (TypeError, ValueError, ZeroDivisionError):
             continue
         if last <= 0 or volume < 0:
