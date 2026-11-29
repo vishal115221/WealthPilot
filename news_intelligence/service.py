@@ -7,6 +7,7 @@ confirmed; this module never creates trade instructions or execution authority.
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import os
 import re
@@ -29,7 +30,7 @@ MAX_FEED_BYTES = 2_000_000
 MAX_ITEMS_PER_FEED = 100
 
 POSITIVE_TERMS = ("order win", "contract win", "wins a major contract", "wins contract", "secures contract", "profit rises", "profit jumps", "earnings beat", "upgrade", "approval", "capacity expansion", "acquisition", "buyback", "dividend", "fund raise", "fundraising")
-NEGATIVE_TERMS = ("fraud", "investigation", "penalty", "ban", "default", "downgrade", "profit falls", "loss widens", "earnings miss", "resignation", "resigns", "probe", "regulatory action", "order cancelled", "cancellation", "debt stress")
+NEGATIVE_TERMS = ("penalty", "ban", "default", "downgrade", "profit falls", "loss widens", "earnings miss", "resignation", "resigns", "fraud investigation", "accounting fraud", "market manipulation", "regulatory action", "order cancelled", "cancellation", "debt stress")
 # Reserve HIGH for events with plausible severe solvency, integrity or market-access
 # consequences. Regulator names, routine results, deals and ordinary order wins
 # are not inherently high impact.
@@ -127,16 +128,31 @@ def parse_feed(xml_bytes: bytes, feed_url: str) -> list[dict]:
     return rows
 
 
+def _normalized_news_text(value: str) -> str:
+    """Normalize feed text and strip HTML before phrase matching."""
+    plain = html.unescape(re.sub(r"<[^>]*>", " ", str(value or "")))
+    return re.sub(r"[^a-z0-9]+", " ", plain.lower()).strip()
+
+
+def _has_phrase(normalized_text: str, phrase: str) -> bool:
+    normalized_phrase = _normalized_news_text(phrase)
+    if not normalized_phrase:
+        return False
+    return bool(re.search(
+        rf"(?<![a-z0-9]){re.escape(normalized_phrase)}(?![a-z0-9])",
+        normalized_text,
+    ))
+
+
 def classify_event(title: str, summary: str = "") -> dict:
-    text = f" {title} {summary} ".lower()
-    positive = [term for term in POSITIVE_TERMS if term in text]
-    negative = [term for term in NEGATIVE_TERMS if term in text]
+    # Headlines express the event being announced. Long RBI/SEBI summaries
+    # often contain tables, boilerplate and contextual words (e.g. "bank")
+    # that should not independently determine sentiment or impact.
+    headline = _normalized_news_text(title)
+    positive = [term for term in POSITIVE_TERMS if _has_phrase(headline, term)]
+    negative = [term for term in NEGATIVE_TERMS if _has_phrase(headline, term)]
     sentiment = "MIXED" if positive and negative else ("POSITIVE" if positive else ("NEGATIVE" if negative else "NEUTRAL"))
-    padded = f" {re.sub(r'[^a-z0-9]+', ' ', text).strip()} "
-    severe_event = any(
-        f" {re.sub(r'[^a-z0-9]+', ' ', term).strip()} " in padded
-        for term in HIGH_IMPACT_TERMS
-    )
+    severe_event = any(_has_phrase(headline, term) for term in HIGH_IMPACT_TERMS)
     impact = "HIGH" if severe_event else ("MEDIUM" if positive or negative else "LOW")
     return {"sentiment": sentiment, "impact": impact, "matched_positive_terms": positive, "matched_negative_terms": negative}
 
