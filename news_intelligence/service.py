@@ -110,7 +110,7 @@ def _text(element: ET.Element | None) -> str:
         return ""
     value = html.unescape("".join(element.itertext()))
     value = re.sub(
-        r"<(script|style)\\b[^>]*>.*?</\\1>",
+        r"<(script|style)\b[^>]*>.*?</\1>",
         " ",
         value,
         flags=re.IGNORECASE | re.DOTALL,
