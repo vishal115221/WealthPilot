@@ -41,6 +41,7 @@ def test_event_classifier_marks_mixed_headlines_as_mixed():
 def test_symbol_mapping_requires_exact_tokens_and_aliases():
     assert map_symbols("Reliance Industries wins order", {"RELIANCE": ["Reliance Industries"], "TCS": ["Tata Consultancy Services"]}) == ["RELIANCE"]
     assert map_symbols("Reliance on growth is improving", {"RELIANCE": ["Reliance Industries"]}) == []
+    assert map_symbols("RELIANCE announces a new project", {"RELIANCE": ["Reliance Industries"]}) == ["RELIANCE"]
 
 
 def test_collect_once_deduplicates_and_persists_symbol_context(tmp_path):
@@ -65,6 +66,14 @@ def test_empty_or_unmapped_symbols_do_not_return_news(tmp_path):
 def test_missing_publication_date_is_not_made_fresh():
     parsed = parse_feed(
         b'<rss><channel><item><title>RELIANCE update</title><link>https://example.test/no-date</link></item></channel></rss>',
+        "https://example.test/rss",
+    )
+    assert parsed[0]["published_at"] == ""
+
+
+def test_invalid_publication_date_is_not_made_fresh():
+    parsed = parse_feed(
+        b'<rss><channel><item><title>RELIANCE update</title><link>https://example.test/bad-date</link><pubDate>not-a-date</pubDate></item></channel></rss>',
         "https://example.test/rss",
     )
     assert parsed[0]["published_at"] == ""
