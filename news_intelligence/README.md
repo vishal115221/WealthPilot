@@ -32,6 +32,7 @@ from fresh-event context. Duplicate canonical URLs are stored once.
 ## Run once
 
 ```powershell
+# Optional: override the built-in NSE/BSE/SEBI/RBI baseline feeds
 $env:WEALTHPILOT_NEWS_FEEDS = "https://publisher.example/rss"
 $env:WEALTHPILOT_NEWS_SYMBOL_ALIASES = '{"RELIANCE":["Reliance Industries"]}'
 python -m news_intelligence.worker --enable --once
