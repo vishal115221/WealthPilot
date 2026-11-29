@@ -234,11 +234,9 @@ def run_full_nse_horizon_scan(
         def candle_fetcher(symbol, period, interval):
             worker_provider = getattr(worker_state, "provider", None)
             if worker_provider is None:
-                worker_provider = ZerodhaMarketDataProvider(
-                    historical_min_interval=getattr(provider, "historical_min_interval", 0.35),
-                    historical_max_retries=getattr(provider, "historical_max_retries", 2),
-                    retry_base_delay=getattr(provider, "retry_base_delay", 1.0),
-                )
+                # Defaults are the production policy; constructing without
+                # kwargs also keeps lightweight injected provider adapters usable.
+                worker_provider = ZerodhaMarketDataProvider()
                 worker_state.provider = worker_provider
             return worker_provider.get_historical_candles(
                 symbol, period=period, interval=interval, exchange="NSE",
