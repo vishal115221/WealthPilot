@@ -3617,7 +3617,7 @@ def render_ai_assistant():
                             progress_callback=update_scan_progress,
                             chart_review_limit=3,
                             ai_service=service,
-                            estimated_ai_cost_inr=2.0,
+                            estimated_ai_cost_inr=2.0 if use_gemini else 0.0,
                         )
                         scan_progress.progress(1.0, text="NSE research scan completed.")
                         progress_text.empty()
@@ -3723,7 +3723,7 @@ def render_ai_assistant():
                                 f"{automatic_scan.get('ai_batches_total', 0)} batches · "
                                 f"global shortlist complete: "
                                 f"{bool(automatic_scan.get('ai_global_shortlist_complete'))} · "
-                                "estimated reservation ₹2 per AI call"
+                                ("estimated Gemini reservation ₹2 per AI call" if use_gemini else "local Ollama · no API spend")
                             )
                         st.caption(
                             f"{requested_horizon.title()} scan: "
