@@ -290,3 +290,137 @@ def test_persisted_full_market_scan_signal_dict_creates_pending_proposal(tmp_pat
     assert result["created"][0]["state"] == "PENDING"
     assert result["execution_performed"] is False
     assert list_trade_proposals(db_path=approval_db)[0]["proposal"]["symbol"] == "INFY"
+
+
+
+def test_ai_comparison_reviews_all_candidates_in_batches_and_synthesizes_global_leaders():
+    from types import SimpleNamespace
+
+    class BatchAI:
+        def __init__(self):
+            self.calls = []
+
+        def analyze(self, **kwargs):
+            context = kwargs["market_context"]
+            self.calls.append(context)
+            number = len(self.calls)
+            summary = (
+                "Global synthesis ranks the strongest deterministic candidates."
+                if context.get("batch_findings")
+                else f"Batch {number} ranked its candidates."
+            )
+            return SimpleNamespace(
+                brief=AIResearchBrief(
+                    summary=summary,
+                    evidence_refs=(f"batch-{number}",),
+                    risks=(f"risk-{number}",),
+                    uncertainties=(f"uncertainty-{number}",),
+                ),
+                budget_snapshot={"remaining_inr": 100},
+                provider_cost_inr=0.25,
+            )
+
+    candidates = []
+    for index in range(51):
+        signal = SimpleNamespace(
+            symbol=f"S{index:03d}",
+            strategy="SWING",
+            score=100 - index,
+            entry_price=100.0,
+            stop_loss=95.0,
+            target_1=110.0,
+            as_of="2026-11-29T10:00:00+05:30",
+            data_source="Zerodha Kite historical candles",
+            rationale=("Deterministic test signal",),
+        )
+        candidates.append({
+            "signal": signal,
+            "strategy_id": "swing.trend_following",
+            "strategy_name": "Trend Following",
+            "risk_sizing_status": "NOT_SIZED",
+        })
+
+    provider = BatchAI()
+    result = analyze_opportunities(
+        {"research_only": True, "candidates": candidates},
+        ai_service=provider,
+        estimated_cost_inr=2.0,
+        batch_size=25,
+    )
+
+    batch_contexts = [item for item in provider.calls if "batch_number" in item]
+    synthesis_contexts = [item for item in provider.calls if "batch_findings" in item]
+    reviewed_symbols = [
+        row["symbol"]
+        for context in batch_contexts
+        for row in context["strategy_candidates"]
+    ]
+    assert len(batch_contexts) == 3
+    assert len(synthesis_contexts) == 1
+    assert len(reviewed_symbols) == 51
+    assert len(set(reviewed_symbols)) == 51
+    assert result["ai_candidate_scope"] == 51
+    assert result["ai_candidate_total"] == 51
+    assert result["ai_batches_completed"] == 3
+    assert result["ai_batches_total"] == 3
+    assert result["ai_analysis_complete"] is True
+    assert result["ai_global_ranking_complete"] is True
+    assert result["ai_summary"].startswith("Global synthesis")
+    assert result["ai_cost_inr"] == 1.0
+    assert result["approval_eligible"] is False
+    assert result["execution_performed"] is False
+
+
+def test_ai_batch_failure_reports_partial_candidate_coverage_without_approval():
+    from types import SimpleNamespace
+
+    class FailingBatchAI:
+        def __init__(self):
+            self.calls = 0
+
+        def analyze(self, **kwargs):
+            self.calls += 1
+            if self.calls == 2:
+                raise RuntimeError("budget exhausted")
+            return SimpleNamespace(
+                brief=AIResearchBrief(
+                    summary="First batch reviewed.",
+                    evidence_refs=(),
+                    risks=(),
+                    uncertainties=(),
+                ),
+                budget_snapshot={"remaining_inr": 1},
+                provider_cost_inr=0.5,
+            )
+
+    candidates = []
+    for index in range(30):
+        signal = SimpleNamespace(
+            symbol=f"T{index:03d}", strategy="SWING", score=90-index,
+            entry_price=100.0, stop_loss=95.0, target_1=110.0,
+            as_of="2026-11-29T10:00:00+05:30",
+            data_source="Zerodha Kite historical candles",
+            rationale=("Test signal",),
+        )
+        candidates.append({
+            "signal": signal,
+            "strategy_id": "swing.trend_following",
+            "strategy_name": "Trend Following",
+            "risk_sizing_status": "NOT_SIZED",
+        })
+
+    provider = FailingBatchAI()
+    result = analyze_opportunities(
+        {"research_only": True, "candidates": candidates},
+        ai_service=provider,
+        estimated_cost_inr=2.0,
+        batch_size=25,
+    )
+    assert result["ai_candidate_scope"] == 25
+    assert result["ai_candidate_total"] == 30
+    assert result["ai_analysis_complete"] is False
+    assert result["ai_global_ranking_complete"] is False
+    assert result["ai_batches_completed"] == 1
+    assert "budget exhausted" in result["ai_error"]
+    assert result["approval_eligible"] is False
+    assert result["execution_performed"] is False
