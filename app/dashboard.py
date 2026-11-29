@@ -3708,6 +3708,49 @@ def render_ai_assistant():
                                         "Locally generated chart and deterministic OHLCV analysis. "
                                         "No external image/vision API was called."
                                     )
+                    # Attach fresh, already-collected news to the exact scanned symbols.
+                    # Feed headlines remain unverified evidence; they can add caution or
+                    # context but never create a signal or execution authority.
+                    news_symbols = set()
+                    cash_scan_context = market_context.get("automatic_market_scan") or {}
+                    for item in cash_scan_context.get("candidates", []):
+                        if item.get("symbol"):
+                            news_symbols.add(str(item["symbol"]).upper())
+                    fno_scan_context = market_context.get("automatic_fno_scan") or {}
+                    for item in fno_scan_context.get("candidates", []):
+                        if item.get("underlying"):
+                            news_symbols.add(str(item["underlying"]).upper())
+                    if news_symbols:
+                        try:
+                            from news_intelligence.service import get_recent_events
+                            news_events = get_recent_events(sorted(news_symbols), max_age_hours=72, limit=25)
+                        except Exception as news_error:
+                            news_events = []
+                            market_context["news_intelligence_error"] = (
+                                f"{type(news_error).__name__}: {str(news_error)[:160]}"
+                            )
+                        market_context["news_intelligence"] = {
+                            "status": "AVAILABLE" if news_events else "NO_MATCHING_FRESH_EVENTS",
+                            "symbols_checked": sorted(news_symbols),
+                            "lookback_hours": 72,
+                            "events": news_events,
+                            "interpretation_rules": [
+                                "Treat every event with verification_status UNVERIFIED_FEED as an unverified lead, not a confirmed fact.",
+                                "Use only the supplied headline, summary, source domain and timestamps; never invent catalysts or claim a source verified the event.",
+                                "Mixed or negative events must be surfaced and may weaken or disqualify a technical candidate; do not let positive headlines override technical or risk evidence.",
+                                "Market reaction and priced-in status are NOT_ASSESSED unless explicit evidence is supplied.",
+                                "News is contextual research only and cannot create a trade, approval, price, stop, target or execution instruction.",
+                            ],
+                            "research_only": True,
+                            "execution_authority": False,
+                        }
+                        if news_events:
+                            market_context["candidate_selection_instructions"] = (
+                                market_context.get("candidate_selection_instructions", "")
+                                + " Incorporate the attached news_intelligence as a cautious evidence overlay. "
+                                "Explicitly flag relevant unverified or mixed/negative events and explain how they affect conviction; "
+                                "do not treat feed headlines as confirmed catalysts or infer that the event is not priced in."
+                            )
                     if include_scanner_context:
                         market_context["scanner_research"] = (
                             build_scanner_research_context(
