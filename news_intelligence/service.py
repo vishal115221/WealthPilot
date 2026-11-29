@@ -90,8 +90,22 @@ EVENT_CATEGORY_RULES = {
 }
 
 
+# Official exchange/regulator feeds provide a useful zero-configuration baseline.
+# Feed publishers control availability and may change endpoints; failures are
+# surfaced individually and never interpreted as a clean market-news signal.
+DEFAULT_NEWS_FEEDS = (
+    "https://archives.nseindia.com/content/RSS/Online_announcements.xml",
+    "https://www.bseindia.com/data/xml/announcements.aspx",
+    "https://www.sebi.gov.in/sebirss.xml",
+    "https://rbi.org.in/pressreleases_rss.xml",
+)
+
+
 def configured_feeds(value: str | None = None) -> list[str]:
-    raw = os.getenv("WEALTHPILOT_NEWS_FEEDS", "") if value is None else value
+    raw = (
+        (os.getenv("WEALTHPILOT_NEWS_FEEDS") or ";".join(DEFAULT_NEWS_FEEDS))
+        if value is None else value
+    )
     feeds = []
     for item in raw.split(";"):
         url = item.strip()
