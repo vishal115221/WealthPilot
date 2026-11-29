@@ -28,8 +28,8 @@ or a CI run supplies it.
 
 ## Current verified baseline
 
-- User-reported complete test suite before the latest integrated changes: 1,108 passed in 50.48 seconds.
-- GitHub Actions complete regression suite on the integrated news/issuer-mapping batch: 1,115 passed in 41.72 seconds; the latest two-test classifier refinement is pending a new CI run.
+- Latest user-reported local focused integration suite: 102 passed in 3.07 seconds.
+- Latest user-reported local complete suite: 1,125 passed in 47.08 seconds after pulling branch commit a2a7fe9.
 - Recent shared-capital and combined daily-loss changes passed the user's
   focused 26-test run and the full suite.
 - The current feature branch dashboard is a Streamlit application with Dashboard, Markets &
