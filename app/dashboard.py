@@ -4491,7 +4491,7 @@ def render_fno_scanner():
 def render_news_intelligence():
     page_header(
         "News Intelligence",
-        "SEBI/RBI and other configured feed events, issuer mapping, provenance and deterministic classification. Research only.",
+        "NSE/BSE company disclosures plus SEBI/RBI regulatory events, exact issuer mapping and cautious catalyst research. Research only.",
     )
     from news_intelligence.service import (
         collect_once, list_recent_events, load_configured_symbol_aliases,
@@ -4543,13 +4543,19 @@ def render_news_intelligence():
 
     categories = ["ALL"] + sorted({str(item.get("event_category") or "GENERAL") for item in events})
     sources = ["ALL"] + sorted({str(item.get("source_domain") or "") for item in events})
-    left, right = st.columns(2)
+    symbols = ["ALL"] + sorted({
+        str(symbol).upper()
+        for item in events for symbol in (item.get("symbols") or [])
+    })
+    left, middle, right = st.columns(3)
     category_filter = left.selectbox("Event category", categories, key="wp_news_category_filter")
-    source_filter = right.selectbox("Publisher", sources, key="wp_news_source_filter")
+    source_filter = middle.selectbox("Publisher", sources, key="wp_news_source_filter")
+    symbol_filter = right.selectbox("NSE stock", symbols, key="wp_news_symbol_filter")
     filtered = [
         item for item in events
         if (category_filter == "ALL" or item.get("event_category") == category_filter)
         and (source_filter == "ALL" or item.get("source_domain") == source_filter)
+        and (symbol_filter == "ALL" or symbol_filter in (item.get("symbols") or []))
     ]
     rows = [{
         "Published (UTC)": item.get("published_at", ""),
