@@ -60,3 +60,11 @@ def test_empty_or_unmapped_symbols_do_not_return_news(tmp_path):
     db = tmp_path / "news.sqlite3"
     collect_once(feeds=["https://example.test/rss"], symbol_aliases={}, db_path=db, fetcher=lambda _: RSS)
     assert get_recent_events(["TCS"], db_path=db, max_age_hours=24 * 3650) == []
+
+
+def test_missing_publication_date_is_not_made_fresh():
+    parsed = parse_feed(
+        b'<rss><channel><item><title>RELIANCE update</title><link>https://example.test/no-date</link></item></channel></rss>',
+        "https://example.test/rss",
+    )
+    assert parsed[0]["published_at"] == ""
