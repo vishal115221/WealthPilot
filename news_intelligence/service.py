@@ -309,6 +309,26 @@ def merge_symbol_aliases(*mappings: dict[str, list[str]]) -> dict[str, list[str]
     return merged
 
 
+def load_configured_symbol_aliases(
+    instrument_db_path: str | Path = Path("data/instruments.db"),
+    aliases_json: str | None = None,
+) -> dict[str, list[str]]:
+    """Combine broker-master issuer names with explicit, reviewed aliases."""
+    raw = os.getenv("WEALTHPILOT_NEWS_SYMBOL_ALIASES", "{}") if aliases_json is None else aliases_json
+    try:
+        explicit = json.loads(raw)
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise ValueError("WEALTHPILOT_NEWS_SYMBOL_ALIASES must be a JSON object.") from exc
+    if not isinstance(explicit, dict) or any(
+        not isinstance(value, list) for value in explicit.values()
+    ):
+        raise ValueError("WEALTHPILOT_NEWS_SYMBOL_ALIASES must map symbols to JSON lists of company names.")
+    return merge_symbol_aliases(
+        load_verified_symbol_aliases(instrument_db_path),
+        explicit,
+    )
+
+
 def initialize_store(db_path: str | Path = DEFAULT_DB_PATH) -> None:
     path = Path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -487,21 +507,11 @@ def run_worker(*, interval_seconds: int = 300, once: bool = False, db_path: str 
         raise ValueError("News collection interval must be between 60 and 3600 seconds.")
     from paper_trading.monitor_worker import _ProcessLock
     lock_path = Path(db_path).with_suffix(Path(db_path).suffix + ".news.lock")
-    aliases_raw = os.getenv("WEALTHPILOT_NEWS_SYMBOL_ALIASES", "{}")
-    try:
-        aliases = json.loads(aliases_raw)
-        if not isinstance(aliases, dict) or any(
-            not isinstance(value, list) for value in aliases.values()
-        ):
-            raise ValueError("Symbol aliases must map symbols to JSON lists of company names.")
-    except (json.JSONDecodeError, ValueError) as exc:
-        raise ValueError("WEALTHPILOT_NEWS_SYMBOL_ALIASES must be a JSON object.") from exc
     with _ProcessLock(lock_path):
         while True:
-            # Re-read the refreshed NSE instrument master on every cycle so
-            # newly imported issuer names become available without restarting.
-            automatic_aliases = load_verified_symbol_aliases()
-            combined_aliases = merge_symbol_aliases(automatic_aliases, aliases)
+            # Re-read the refreshed NSE instrument master and explicit aliases
+            # on every cycle so metadata changes apply without restarting.
+            combined_aliases = load_configured_symbol_aliases()
             result = collect_once(symbol_aliases=combined_aliases, db_path=db_path)
             print(
                 f"[news] {result['status']} feeds={result['feeds_configured']} "
