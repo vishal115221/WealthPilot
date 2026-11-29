@@ -146,15 +146,16 @@ class ZerodhaMarketDataProvider:
             # Reserve a globally paced request-start slot. The lock is released
             # before network I/O so requests from different worker clients can
             # overlap without exceeding the configured start cadence.
-            with self._historical_rate_lock:
-                now = time.monotonic()
-                wait_for = max(0.0, self._historical_next_call_at - now)
-                if wait_for:
-                    time.sleep(wait_for)
-                request_started_at = time.monotonic()
-                type(self)._historical_next_call_at = (
-                    request_started_at + self.historical_min_interval
-                )
+            if self.historical_min_interval > 0:
+                with self._historical_rate_lock:
+                    now = time.monotonic()
+                    wait_for = max(0.0, self._historical_next_call_at - now)
+                    if wait_for:
+                        time.sleep(wait_for)
+                    request_started_at = time.monotonic()
+                    type(self)._historical_next_call_at = (
+                        request_started_at + self.historical_min_interval
+                    )
             try:
                 return self.kite.historical_data(**kwargs)
             except Exception as exc:
