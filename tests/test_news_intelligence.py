@@ -15,6 +15,15 @@ from news_intelligence.service import (
 RSS = b'''<?xml version="1.0"?><rss version="2.0"><channel><item><title>RELIANCE wins major order</title><description>Contract win announced</description><link>https://example.test/story/1</link><pubDate>Sat, 28 Nov 2026 10:00:00 GMT</pubDate></item></channel></rss>'''
 
 
+def test_default_feed_set_includes_exchange_and_regulator_sources(monkeypatch):
+    monkeypatch.delenv("WEALTHPILOT_NEWS_FEEDS", raising=False)
+    feeds = configured_feeds()
+    assert any("nseindia" in feed for feed in feeds)
+    assert any("bseindia" in feed for feed in feeds)
+    assert any("sebi.gov.in" in feed for feed in feeds)
+    assert any("rbi.org.in" in feed for feed in feeds)
+
+
 def test_configured_feeds_validates_and_deduplicates():
     assert configured_feeds("https://a.test/rss;https://a.test/rss") == ["https://a.test/rss"]
     with pytest.raises(ValueError):
