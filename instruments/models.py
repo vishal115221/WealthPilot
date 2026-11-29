@@ -81,6 +81,7 @@ class Instrument:
     provider_symbol: str | None = None
     provider_token: str | None = None
     active: bool = True
+    company_name: str | None = None
 
     def __post_init__(self):
         for field_name in ("instrument_id", "symbol", "exchange", "segment",
@@ -91,7 +92,7 @@ class Instrument:
             object.__setattr__(self, field_name, value.strip())
 
         for field_name in ("provider_symbol", "provider_token",
-                           "underlying_symbol"):
+                           "underlying_symbol", "company_name"):
             value = getattr(self, field_name)
             if value is not None:
                 if not isinstance(value, str) or not value.strip():
