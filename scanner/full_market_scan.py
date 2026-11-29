@@ -444,6 +444,7 @@ def run_full_nse_horizon_scan(
         "ai_batches_total": ai_result.get("ai_batches_total", 0) if ai_result else 0,
         "ai_analysis_complete": ai_result.get("ai_analysis_complete", False) if ai_result else False,
         "ai_global_ranking_complete": ai_result.get("ai_global_ranking_complete", False) if ai_result else False,
+        "ai_global_shortlist_complete": ai_result.get("ai_global_shortlist_complete", False) if ai_result else False,
         "ai_batch_summaries": ai_result.get("ai_batch_summaries", []) if ai_result else [],
         "strategy_preferences_ignored": True,
         "research_only": True,
