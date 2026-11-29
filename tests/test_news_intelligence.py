@@ -68,6 +68,44 @@ def test_collect_once_deduplicates_and_persists_symbol_context(tmp_path):
     assert events[0]["execution_authority"] is False
 
 
+def test_collect_once_does_not_map_company_mentioned_only_in_regulator_summary(tmp_path):
+    db = tmp_path / "news.sqlite3"
+    xml = b'''<?xml version="1.0"?><rss><channel><item>
+        <title>RBI announces routine banking directions</title>
+        <description>Background references Bank of India among several institutions.</description>
+        <link>https://rbi.org.in/press/boi-incidental</link>
+        <pubDate>Sat, 28 Nov 2026 10:00:00 GMT</pubDate>
+    </item></channel></rss>'''
+    result = collect_once(
+        feeds=["https://rbi.org.in/pressreleases_rss.xml"],
+        symbol_aliases={"BANKINDIA": ["Bank of India"]},
+        db_path=db,
+        fetcher=lambda _: xml,
+    )
+    assert result["events_inserted"] == 1
+    assert result["articles_with_symbol_matches"] == 0
+    assert get_recent_events(["BANKINDIA"], db_path=db, max_age_hours=24 * 3650) == []
+
+
+def test_collect_once_maps_company_explicitly_named_in_regulator_headline(tmp_path):
+    db = tmp_path / "news.sqlite3"
+    xml = b'''<?xml version="1.0"?><rss><channel><item>
+        <title>RBI imposes restrictions on Bank of India</title>
+        <description>Regulatory announcement.</description>
+        <link>https://rbi.org.in/press/boi-restrictions</link>
+        <pubDate>Sat, 28 Nov 2026 10:00:00 GMT</pubDate>
+    </item></channel></rss>'''
+    collect_once(
+        feeds=["https://rbi.org.in/pressreleases_rss.xml"],
+        symbol_aliases={"BANKINDIA": ["Bank of India"]},
+        db_path=db,
+        fetcher=lambda _: xml,
+    )
+    events = get_recent_events(["BANKINDIA"], db_path=db, max_age_hours=24 * 3650)
+    assert len(events) == 1
+    assert events[0]["symbols"] == ["BANKINDIA"]
+
+
 def test_candidate_news_context_is_exact_symbol_bounded_and_research_only(tmp_path):
     db = tmp_path / "news.sqlite3"
     now = datetime.now(timezone.utc)
