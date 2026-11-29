@@ -423,7 +423,23 @@ def analyze_opportunities(
                 "candidate_total": len(candidates),
             })
         signals = [item["signal"] for item in batch]
+        try:
+            from news_intelligence.service import build_candidate_news_context
+            batch_symbols = [
+                str(signal_value(item.get("signal"), "symbol", "")).upper()
+                for item in batch if item.get("signal") is not None
+            ]
+            news_context = build_candidate_news_context(batch_symbols)
+        except Exception as news_error:
+            news_context = {
+                "status": "UNAVAILABLE",
+                "error": f"{type(news_error).__name__}: {str(news_error)[:160]}",
+                "events": [],
+                "research_only": True,
+                "execution_authority": False,
+            }
         context = {
+            "news_intelligence": news_context,
             "chart_reviews": scan_result.get("chart_reviews", []),
             "batch_number": batch_number,
             "batch_total": len(batches),
@@ -435,6 +451,7 @@ def analyze_opportunities(
                 "using only supplied evidence. This is one batch of a larger scan; do not "
                 "claim this is the global ranking. Consider local OHLCV chart reviews, "
                 "market structure, trend, volume and data-quality limitations where available. "
+                "Use exact-symbol news_intelligence as a cautious evidence overlay. Surface relevant unverified, negative or mixed events; never treat headlines as confirmed or assume they are not priced in. "
                 "Start with a numbered ranking naming exact symbols and strategy IDs, then "
                 "explain WAIT/AVOID candidates. Do not invent prices, change deterministic "
                 "scores, create orders or claim approval eligibility."
