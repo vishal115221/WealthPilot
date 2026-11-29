@@ -163,6 +163,11 @@ execution authority.
 Exit gate: research -> PENDING -> explicit approval -> Paper execution ->
 monitoring -> risk-reducing exit, with no live broker order path.
 
+- [x] Add budget-gated AI review of every qualified option contract in batches
+      of 25, with a global shortlist and explicit partial-coverage status.
+      Underlying-only directional setups are not treated as qualified option
+      contracts; futures remain research-only and non-executable.
+
 ### Phase 6 — Reliable orchestration and operating modes
 
 - [ ] Connect scheduled market-data refresh, cash/F&O scans, news ingestion,
