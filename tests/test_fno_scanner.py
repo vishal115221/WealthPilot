@@ -149,7 +149,8 @@ def test_quote_timestamp_missing_or_malformed_fails_closed():
 
 
 
-def test_ai_reviews_every_qualified_fno_contract_in_batches():
+def test_ai_reviews_every_qualified_fno_contract_in_batches(monkeypatch):
+    from news_intelligence import service as news_service
     from types import SimpleNamespace
     from ai_layer.policy import AIResearchBrief
     from scanner.fno_scanner import analyze_fno_opportunities
@@ -199,6 +200,12 @@ def test_ai_reviews_every_qualified_fno_contract_in_batches():
         "direction": "BULLISH", "score": 70, "status": "DIRECTIONAL_SETUP",
     })
 
+    observed_news_symbols = []
+    def fake_news_context(symbols):
+        observed_news_symbols.append(list(symbols))
+        return {"status": "AVAILABLE", "symbols_checked": sorted(set(symbols)), "events": [{"title": "Mapped issuer disclosure", "verification_status": "UNVERIFIED_FEED"}], "research_only": True, "execution_authority": False}
+    monkeypatch.setattr(news_service, "build_candidate_news_context", fake_news_context)
+
     provider = FakeAI()
     result = analyze_fno_opportunities(
         {"research_only": True, "horizon": "SWING", "results": results, "candidate_count": 51},
@@ -214,6 +221,9 @@ def test_ai_reviews_every_qualified_fno_contract_in_batches():
         for row in context["strategy_candidates"]
     ]
     assert len(batch_calls) == 3
+    assert len(observed_news_symbols) == 3
+    assert all(context["news_intelligence"]["status"] == "AVAILABLE" for context in batch_calls)
+    assert all("unverified" in context["instruction"].lower() for context in batch_calls)
     assert len(synthesis_calls) == 1
     assert len(reviewed) == 51
     assert len(set(reviewed)) == 51
