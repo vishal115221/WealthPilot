@@ -315,3 +315,17 @@ def test_fraud_allegations_remain_high_impact():
     assert result["sentiment"] == "NEGATIVE"
     assert result["impact"] == "HIGH"
     assert result["event_category"] == "FINANCIAL_DISTRESS"
+
+
+
+def test_parse_feed_strips_embedded_html_and_decodes_entities():
+    xml = b'''<rss><channel><item>
+        <title>RBI bulletin</title>
+        <description><![CDATA[<p>Liquidity &amp; banking update</p><table><tr><td>Government securities</td></tr></table><script>ignore()</script>]]></description>
+        <link>https://rbi.org.in/bulletin</link>
+        <pubDate>Sat, 28 Nov 2026 10:00:00 GMT</pubDate>
+    </item></channel></rss>'''
+    parsed = parse_feed(xml, "https://rbi.org.in/pressreleases_rss.xml")
+    assert parsed[0]["summary"] == "Liquidity & banking update Government securities"
+    assert "<table>" not in parsed[0]["summary"]
+    assert "ignore()" not in parsed[0]["summary"]
