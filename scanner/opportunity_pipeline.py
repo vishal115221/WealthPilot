@@ -363,6 +363,7 @@ def analyze_opportunities(
             "ai_analysis_performed": False,
             "ai_analysis_complete": False,
             "ai_global_ranking_complete": False,
+            "ai_global_shortlist_complete": False,
             "ai_candidate_scope": 0,
             "ai_candidate_total": 0,
             "ai_batches_completed": 0,
@@ -470,10 +471,12 @@ def analyze_opportunities(
     analysis_complete = candidate_scope == len(candidates)
     global_summary = None
     global_ranking_complete = False
+    global_shortlist_complete = False
 
     if analysis_complete and len(batches) == 1:
         global_summary = batch_results[0]["summary"]
         global_ranking_complete = True
+        global_shortlist_complete = True
     elif analysis_complete and len(batches) > 1:
         # AI has now evaluated every candidate. Synthesize the batch findings
         # against the strongest deterministic candidates for a global shortlist.
@@ -506,7 +509,9 @@ def analyze_opportunities(
                 market_context=synthesis_context,
             )
             global_summary = synthesis.brief.summary
-            global_ranking_complete = True
+            # The synthesis globally ranks the strongest deterministic shortlist,
+            # not every candidate pairwise across the entire universe.
+            global_shortlist_complete = True
             total_cost += float(synthesis.provider_cost_inr)
             last_budget_snapshot = synthesis.budget_snapshot
             evidence_refs.extend(list(synthesis.brief.evidence_refs))
@@ -527,6 +532,7 @@ def analyze_opportunities(
         "ai_analysis_performed": candidate_scope > 0,
         "ai_analysis_complete": analysis_complete,
         "ai_global_ranking_complete": global_ranking_complete,
+        "ai_global_shortlist_complete": global_shortlist_complete,
         "ai_candidate_scope": candidate_scope,
         "ai_candidate_total": len(candidates),
         "ai_batches_completed": len(batch_results),
