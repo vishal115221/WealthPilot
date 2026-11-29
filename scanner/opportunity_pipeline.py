@@ -338,61 +338,207 @@ def create_proposals_from_scan(
         )
 
 
-def analyze_opportunities(scan_result: dict, *, ai_service, estimated_cost_inr: float) -> dict:
-    """Ask the configured AI service to compare deterministic candidates.
+def analyze_opportunities(
+    scan_result: dict,
+    *,
+    ai_service,
+    estimated_cost_inr: float,
+    batch_size: int = 25,
+) -> dict:
+    """Evaluate every deterministic candidate in bounded AI batches.
 
-    AI is explanatory only. The deterministic candidate set and scores remain
-    unchanged; an AI response cannot promote a candidate into approval or order.
+    Each batch is compared independently. For multi-batch scans, a final
+    synthesis compares the batch findings and the strongest deterministic
+    candidates. AI never changes scanner scores or grants approval authority.
+    estimated_cost_inr is the budget reservation per provider call.
     """
     if not isinstance(scan_result, dict) or scan_result.get("research_only") is not True:
         raise ValueError("A research-only strategy scan result is required.")
+    if isinstance(batch_size, bool) or not isinstance(batch_size, int) or not 1 <= batch_size <= 50:
+        raise ValueError("batch_size must be an integer between 1 and 50.")
     candidates = scan_result.get("candidates", [])
     if not candidates:
-        return {**scan_result, "ai_analysis_performed": False, "ai_note": "No qualifying long candidates."}
-    signals = [item["signal"] for item in candidates]
-    context = {
-        "chart_reviews": scan_result.get("chart_reviews", []),
-        "strategy_candidates": [{
-            "symbol": item["signal"].symbol,
-            "strategy_id": item["strategy_id"],
-            "strategy_name": item["strategy_name"],
-            "horizon": item["signal"].strategy,
-            "score": item["signal"].score,
-            "entry_reference": item["signal"].entry_price,
-            "stop_loss_reference": item["signal"].stop_loss,
-            "target_reference": item["signal"].target_1,
-            "as_of": item["signal"].as_of,
-            "data_source": item["signal"].data_source,
-            "rationale": list(item["signal"].rationale),
-            "risk_sizing_status": item["risk_sizing_status"],
+        return {
+            **scan_result,
+            "ai_analysis_performed": False,
+            "ai_analysis_complete": False,
+            "ai_global_ranking_complete": False,
+            "ai_candidate_scope": 0,
+            "ai_candidate_total": 0,
+            "ai_batches_completed": 0,
+            "ai_batches_total": 0,
+            "ai_note": "No qualifying long candidates.",
             "approval_eligible": False,
-        } for item in candidates],
-        "instruction": (
-            "Compare and rank the supplied deterministic candidates from strongest to weakest "
-            "using only the supplied evidence. Consider the supplied local OHLCV chart reviews, "
-            "market structure, trend, volume and data-quality limitations where available; "
-            "do not claim visual-AI interpretation because charts were reviewed locally. "
-            "Start the summary with a numbered "
-            "ranking naming the exact candidate symbols, then explain each choice "
-            "and identify candidates that should be WAIT/AVOID. Do not invent prices, "
-            "change deterministic scores, create orders, or claim approval eligibility."
-        ),
-    }
-    result = ai_service.analyze(
-        task="COMPARE_RESEARCH_CANDIDATES",
-        signals=signals,
-        estimated_cost_inr=estimated_cost_inr,
-        market_context=context,
-    )
+            "execution_performed": False,
+        }
+
+    def signal_value(signal, name, default=None):
+        return signal.get(name, default) if isinstance(signal, dict) else getattr(signal, name, default)
+
+    def candidate_context(items):
+        rows = []
+        for item in items:
+            signal = item.get("signal") if isinstance(item, dict) else None
+            if signal is None:
+                continue
+            rows.append({
+                "symbol": signal_value(signal, "symbol"),
+                "strategy_id": item.get("strategy_id"),
+                "strategy_name": item.get("strategy_name"),
+                "horizon": signal_value(signal, "strategy"),
+                "score": signal_value(signal, "score"),
+                "entry_reference": signal_value(signal, "entry_price"),
+                "stop_loss_reference": signal_value(signal, "stop_loss"),
+                "target_reference": signal_value(signal, "target_1"),
+                "as_of": signal_value(signal, "as_of"),
+                "data_source": signal_value(signal, "data_source"),
+                "rationale": list(signal_value(signal, "rationale", ()) or ()),
+                "risk_sizing_status": item.get("risk_sizing_status"),
+                "approval_eligible": False,
+            })
+        return rows
+
+    batches = [
+        candidates[index:index + batch_size]
+        for index in range(0, len(candidates), batch_size)
+    ]
+    batch_results = []
+    evidence_refs = []
+    risks = []
+    uncertainties = []
+    total_cost = 0.0
+    last_budget_snapshot = None
+    ai_error = None
+    candidate_scope = 0
+
+    for batch_number, batch in enumerate(batches, start=1):
+        signals = [item["signal"] for item in batch]
+        context = {
+            "chart_reviews": scan_result.get("chart_reviews", []),
+            "batch_number": batch_number,
+            "batch_total": len(batches),
+            "candidate_batch_size": len(batch),
+            "candidate_total": len(candidates),
+            "strategy_candidates": candidate_context(batch),
+            "instruction": (
+                "Compare and rank every candidate in this batch from strongest to weakest "
+                "using only supplied evidence. This is one batch of a larger scan; do not "
+                "claim this is the global ranking. Consider local OHLCV chart reviews, "
+                "market structure, trend, volume and data-quality limitations where available. "
+                "Start with a numbered ranking naming exact symbols and strategy IDs, then "
+                "explain WAIT/AVOID candidates. Do not invent prices, change deterministic "
+                "scores, create orders or claim approval eligibility."
+            ),
+        }
+        try:
+            result = ai_service.analyze(
+                task="COMPARE_RESEARCH_CANDIDATES",
+                signals=signals,
+                estimated_cost_inr=estimated_cost_inr,
+                market_context=context,
+            )
+        except Exception as exc:
+            ai_error = f"Batch {batch_number}/{len(batches)} failed: {type(exc).__name__}: {str(exc)[:240]}"
+            break
+
+        summary = result.brief.summary
+        refs = list(result.brief.evidence_refs)
+        batch_risks = list(result.brief.risks)
+        batch_uncertainties = list(result.brief.uncertainties)
+        symbols = list(dict.fromkeys(
+            str(signal_value(item.get("signal"), "symbol", "")).upper()
+            for item in batch if item.get("signal") is not None
+        ))
+        batch_results.append({
+            "batch_number": batch_number,
+            "batch_total": len(batches),
+            "candidate_count": len(batch),
+            "symbols": symbols,
+            "summary": summary,
+            "evidence_refs": refs,
+            "risks": batch_risks,
+            "uncertainties": batch_uncertainties,
+            "provider_cost_inr": float(result.provider_cost_inr),
+        })
+        candidate_scope += len(batch)
+        total_cost += float(result.provider_cost_inr)
+        last_budget_snapshot = result.budget_snapshot
+        evidence_refs.extend(refs)
+        risks.extend(batch_risks)
+        uncertainties.extend(batch_uncertainties)
+
+    analysis_complete = candidate_scope == len(candidates)
+    global_summary = None
+    global_ranking_complete = False
+
+    if analysis_complete and len(batches) == 1:
+        global_summary = batch_results[0]["summary"]
+        global_ranking_complete = True
+    elif analysis_complete and len(batches) > 1:
+        # AI has now evaluated every candidate. Synthesize the batch findings
+        # against the strongest deterministic candidates for a global shortlist.
+        strongest = candidates[:batch_size]
+        synthesis_context = {
+            "batch_findings": [{
+                "batch_number": item["batch_number"],
+                "candidate_count": item["candidate_count"],
+                "symbols": item["symbols"],
+                "summary": item["summary"][:700],
+                "risks": item["risks"][:5],
+                "uncertainties": item["uncertainties"][:5],
+            } for item in batch_results],
+            "strategy_candidates": candidate_context(strongest),
+            "candidate_total_evaluated": candidate_scope,
+            "instruction": (
+                "Synthesize the completed AI reviews of all candidate batches. "
+                "Produce a global ranked shortlist from the supplied strongest deterministic "
+                "candidates, using the batch findings as additional context. State that every "
+                "candidate was reviewed in batches, but the global shortlist is limited to the "
+                "supplied deterministic leaders. Explain disagreements and WAIT/AVOID cases. "
+                "Do not invent prices, modify deterministic scores, approve or execute trades."
+            ),
+        }
+        try:
+            synthesis = ai_service.analyze(
+                task="COMPARE_RESEARCH_CANDIDATES",
+                signals=[item["signal"] for item in strongest],
+                estimated_cost_inr=estimated_cost_inr,
+                market_context=synthesis_context,
+            )
+            global_summary = synthesis.brief.summary
+            global_ranking_complete = True
+            total_cost += float(synthesis.provider_cost_inr)
+            last_budget_snapshot = synthesis.budget_snapshot
+            evidence_refs.extend(list(synthesis.brief.evidence_refs))
+            risks.extend(list(synthesis.brief.risks))
+            uncertainties.extend(list(synthesis.brief.uncertainties))
+        except Exception as exc:
+            ai_error = f"Global synthesis failed: {type(exc).__name__}: {str(exc)[:240]}"
+
+    if global_summary is None:
+        global_summary = (
+            f"AI reviewed {candidate_scope} of {len(candidates)} candidates in "
+            f"{len(batch_results)} of {len(batches)} batches. "
+            "A complete global ranking is not available; see batch summaries and errors."
+        )
+
     return {
         **scan_result,
-        "ai_analysis_performed": True,
-        "ai_summary": result.brief.summary,
-        "ai_evidence_refs": list(result.brief.evidence_refs),
-        "ai_risks": list(result.brief.risks),
-        "ai_uncertainties": list(result.brief.uncertainties),
-        "ai_budget_snapshot": result.budget_snapshot,
-        "ai_cost_inr": result.provider_cost_inr,
+        "ai_analysis_performed": candidate_scope > 0,
+        "ai_analysis_complete": analysis_complete,
+        "ai_global_ranking_complete": global_ranking_complete,
+        "ai_candidate_scope": candidate_scope,
+        "ai_candidate_total": len(candidates),
+        "ai_batches_completed": len(batch_results),
+        "ai_batches_total": len(batches),
+        "ai_batch_summaries": batch_results,
+        "ai_summary": global_summary,
+        "ai_error": ai_error,
+        "ai_evidence_refs": list(dict.fromkeys(evidence_refs)),
+        "ai_risks": list(dict.fromkeys(risks)),
+        "ai_uncertainties": list(dict.fromkeys(uncertainties)),
+        "ai_budget_snapshot": last_budget_snapshot,
+        "ai_cost_inr": total_cost,
         "approval_eligible": False,
         "execution_performed": False,
     }
