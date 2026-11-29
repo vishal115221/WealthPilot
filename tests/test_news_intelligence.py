@@ -6,8 +6,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from news_intelligence.service import (
-    classify_event, collect_once, configured_feeds, get_recent_events,
-    list_recent_events, load_configured_symbol_aliases,
+    build_candidate_news_context, classify_event, collect_once, configured_feeds,
+    get_recent_events, list_recent_events, load_configured_symbol_aliases,
     load_verified_symbol_aliases, map_symbols,
     parse_feed, store_events,
 )
@@ -66,6 +66,31 @@ def test_collect_once_deduplicates_and_persists_symbol_context(tmp_path):
     assert len(events) == 1
     assert events[0]["verification_status"] == "UNVERIFIED_FEED"
     assert events[0]["execution_authority"] is False
+
+
+def test_candidate_news_context_is_exact_symbol_bounded_and_research_only(tmp_path):
+    db = tmp_path / "news.sqlite3"
+    now = datetime.now(timezone.utc)
+    store_events([{
+        "title": "Infosys wins a major contract",
+        "summary": "Company filing",
+        "url": "https://example.test/infosys-order",
+        "source_domain": "example.test",
+        "published_at": now.isoformat(),
+        "symbols": ["INFY"],
+        "feed_url": "https://example.test/rss",
+    }], db_path=db)
+
+    context = build_candidate_news_context(
+        ["INFY", "TCS"], db_path=db, max_age_hours=72
+    )
+    assert context["status"] == "AVAILABLE"
+    assert context["symbols_checked"] == ["INFY", "TCS"]
+    assert len(context["events"]) == 1
+    assert context["events"][0]["symbols"] == ["INFY"]
+    assert context["events"][0]["verification_status"] == "UNVERIFIED_FEED"
+    assert context["research_only"] is True
+    assert context["execution_authority"] is False
 
 
 def test_empty_or_unmapped_symbols_do_not_return_news(tmp_path):
