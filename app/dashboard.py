@@ -3671,6 +3671,7 @@ def render_ai_assistant():
                             "ai_analysis_performed": automatic_scan.get("ai_analysis_performed", False),
                             "ai_analysis_complete": automatic_scan.get("ai_analysis_complete", False),
                             "ai_global_ranking_complete": automatic_scan.get("ai_global_ranking_complete", False),
+                            "ai_global_shortlist_complete": automatic_scan.get("ai_global_shortlist_complete", False),
                             "ai_candidate_scope": automatic_scan.get("ai_candidate_scope", 0),
                             "ai_candidate_total": automatic_scan.get("ai_candidate_total", 0),
                             "ai_batches_completed": automatic_scan.get("ai_batches_completed", 0),
@@ -3718,7 +3719,7 @@ def render_ai_assistant():
                                 f"{automatic_scan.get('ai_batches_completed', 0)}/"
                                 f"{automatic_scan.get('ai_batches_total', 0)} batches · "
                                 f"global shortlist complete: "
-                                f"{bool(automatic_scan.get('ai_global_ranking_complete'))} · "
+                                f"{bool(automatic_scan.get('ai_global_shortlist_complete'))} · "
                                 "estimated reservation ₹2 per AI call"
                             )
                         st.caption(
