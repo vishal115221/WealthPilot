@@ -7,7 +7,8 @@ import pytest
 
 from news_intelligence.service import (
     classify_event, collect_once, configured_feeds, get_recent_events,
-    map_symbols, parse_feed, store_events,
+    list_recent_events, load_verified_symbol_aliases, map_symbols,
+    parse_feed, store_events,
 )
 
 RSS = b'''<?xml version="1.0"?><rss version="2.0"><channel><item><title>RELIANCE wins major order</title><description>Contract win announced</description><link>https://example.test/story/1</link><pubDate>Sat, 28 Nov 2026 10:00:00 GMT</pubDate></item></channel></rss>'''
@@ -186,3 +187,116 @@ def test_severe_fraud_headline_remains_high_impact():
     result = classify_event("Company accounting fraud investigation begins")
     assert result["sentiment"] == "NEGATIVE"
     assert result["impact"] == "HIGH"
+
+
+
+def test_event_categories_distinguish_regulatory_legal_market_and_sector_events():
+    assert classify_event(
+        "RBI Issues Amendment Directions on suspected money mule accounts",
+        source_domain="rbi.org.in",
+    )["event_category"] == "REGULATORY"
+    assert classify_event(
+        "RBI to conduct Overnight Variable Rate Repo auction",
+        source_domain="rbi.org.in",
+    )["event_category"] == "MARKET_OPERATIONS"
+    assert classify_event(
+        "Thirty First Meeting to Review Flow of Credit to MSME Sector",
+        source_domain="rbi.org.in",
+    )["event_category"] == "SECTOR_DEVELOPMENT"
+    assert classify_event(
+        "Completion of Recovery Certificate No. 123",
+        source_domain="www.sebi.gov.in",
+    )["event_category"] == "LEGAL_LITIGATION"
+    assert classify_event("Company announces dividend")["event_category"] == "CORPORATE_ACTION"
+
+
+def test_news_store_adds_event_category_to_existing_schema(tmp_path):
+    db = tmp_path / "legacy-news.sqlite3"
+    with sqlite3.connect(db) as con:
+        con.execute("""CREATE TABLE market_news_events (
+            event_id TEXT PRIMARY KEY, title TEXT NOT NULL, summary TEXT NOT NULL,
+            url TEXT NOT NULL, source_domain TEXT NOT NULL, published_at TEXT NOT NULL,
+            collected_at TEXT NOT NULL, symbols_json TEXT NOT NULL,
+            sentiment TEXT NOT NULL, impact TEXT NOT NULL,
+            verification_status TEXT NOT NULL DEFAULT 'UNVERIFIED_FEED',
+            market_reaction_status TEXT NOT NULL DEFAULT 'NOT_ASSESSED',
+            raw_feed_url TEXT NOT NULL
+        )""")
+    from news_intelligence.service import initialize_store
+    initialize_store(db)
+    with sqlite3.connect(db) as con:
+        columns = {row[1] for row in con.execute("PRAGMA table_info(market_news_events)")}
+    assert "event_category" in columns
+
+
+def test_zerodha_instrument_master_company_names_are_used_for_news_mapping(tmp_path):
+    from decimal import Decimal
+    from instruments import AssetClass, Instrument, InstrumentStore, InstrumentType, Market
+
+    instrument_db = tmp_path / "instruments.db"
+    store = InstrumentStore(instrument_db)
+    store.save(Instrument(
+        instrument_id="INFY-NSE-CASH",
+        symbol="INFY",
+        market=Market.INDIA,
+        exchange="NSE",
+        segment="CASH",
+        asset_class=AssetClass.EQUITY,
+        instrument_type=InstrumentType.SPOT,
+        currency="INR",
+        timezone="Asia/Kolkata",
+        tick_size=Decimal("0.05"),
+        provider_symbol="INFY",
+        provider_token="408065",
+        company_name="Infosys Limited",
+    ))
+
+    aliases = load_verified_symbol_aliases(instrument_db)
+    assert aliases == {"INFY": ["Infosys Limited"]}
+    assert map_symbols("Infosys Limited wins a major contract", aliases) == ["INFY"]
+
+
+def test_inactive_or_non_nse_company_metadata_is_not_used_for_news_mapping(tmp_path):
+    from decimal import Decimal
+    from instruments import AssetClass, Instrument, InstrumentStore, InstrumentType, Market
+
+    instrument_db = tmp_path / "instruments.db"
+    store = InstrumentStore(instrument_db)
+    store.save_many([
+        Instrument(
+            instrument_id="INFY-NSE-CASH", symbol="INFY", market=Market.INDIA,
+            exchange="NSE", segment="CASH", asset_class=AssetClass.EQUITY,
+            instrument_type=InstrumentType.SPOT, currency="INR",
+            timezone="Asia/Kolkata", tick_size=Decimal("0.05"),
+            company_name="Infosys Limited", active=False,
+        ),
+        Instrument(
+            instrument_id="AAPL-NASDAQ", symbol="AAPL", market=Market.US,
+            exchange="NASDAQ", segment="CASH", asset_class=AssetClass.EQUITY,
+            instrument_type=InstrumentType.SPOT, currency="USD",
+            timezone="America/New_York", tick_size=Decimal("0.01"),
+            company_name="Apple Inc.",
+        ),
+    ])
+    assert load_verified_symbol_aliases(instrument_db) == {}
+
+
+def test_list_recent_events_includes_unmapped_events_and_category(tmp_path):
+    db = tmp_path / "news.sqlite3"
+    event = {
+        "title": "RBI conducts Treasury Bill auction",
+        "summary": "Government securities auction",
+        "url": "https://rbi.org.in/press/treasury-bill",
+        "source_domain": "rbi.org.in",
+        "published_at": datetime(2026, 11, 29, 10, tzinfo=timezone.utc).isoformat(),
+        "symbols": [],
+        "feed_url": "https://rbi.org.in/pressreleases_rss.xml",
+    }
+    store_events([event], db_path=db)
+    listed = list_recent_events(
+        db_path=db, now=datetime(2026, 11, 29, 11, tzinfo=timezone.utc)
+    )
+    assert len(listed) == 1
+    assert listed[0]["event_category"] == "MARKET_OPERATIONS"
+    assert listed[0]["symbols"] == []
+    assert listed[0]["execution_authority"] is False
