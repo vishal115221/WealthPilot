@@ -77,3 +77,36 @@ def test_invalid_publication_date_is_not_made_fresh():
         "https://example.test/rss",
     )
     assert parsed[0]["published_at"] == ""
+
+
+
+def test_parse_feed_supports_sebi_pubdate_with_comma_and_offset():
+    xml = b'''<rss><channel><item>
+        <title>SEBI circular</title>
+        <link>https://www.sebi.gov.in/example</link>
+        <pubDate>27 Nov, 2026 +0530</pubDate>
+    </item></channel></rss>'''
+    parsed = parse_feed(xml, "https://www.sebi.gov.in/sebirss.xml")
+    assert parsed[0]["published_at"] == "2026-11-26T18:30:00+00:00"
+
+
+def test_parse_feed_supports_sebi_pubdate_with_time_and_offset():
+    xml = b'''<rss><channel><item>
+        <title>SEBI circular</title>
+        <link>https://www.sebi.gov.in/example-time</link>
+        <pubDate>27 Nov, 2026 09:15:00 +0530</pubDate>
+    </item></channel></rss>'''
+    parsed = parse_feed(xml, "https://www.sebi.gov.in/sebirss.xml")
+    assert parsed[0]["published_at"] == "2026-11-27T03:45:00+00:00"
+
+
+def test_routine_regulator_and_corporate_announcements_are_not_auto_high_impact():
+    assert classify_event("SEBI issues routine clarification")["impact"] == "LOW"
+    assert classify_event("Company announces quarterly results")["impact"] == "LOW"
+    assert classify_event("Company wins a major contract")["impact"] == "MEDIUM"
+    assert classify_event("Company announces acquisition")["impact"] == "MEDIUM"
+
+
+def test_severe_events_remain_high_impact():
+    assert classify_event("Company faces insolvency proceedings")["impact"] == "HIGH"
+    assert classify_event("Accounting fraud investigation begins")["impact"] == "HIGH"
