@@ -516,6 +516,36 @@ def get_recent_events(symbols: list[str], *, db_path: str | Path = DEFAULT_DB_PA
     return output
 
 
+def build_candidate_news_context(
+    symbols: list[str],
+    *,
+    max_age_hours: int = 72,
+    limit: int = 100,
+    db_path: str | Path = DEFAULT_DB_PATH,
+) -> dict:
+    """Build a bounded, exact-symbol news overlay for cash/F&O AI candidate review."""
+    normalized = sorted({str(symbol).strip().upper() for symbol in symbols if str(symbol).strip()})
+    events = get_recent_events(
+        normalized, db_path=db_path, max_age_hours=max_age_hours, limit=limit
+    ) if normalized else []
+    return {
+        "status": "AVAILABLE" if events else "NO_MATCHING_FRESH_EVENTS",
+        "symbols_checked": normalized,
+        "lookback_hours": max_age_hours,
+        "events": events,
+        "interpretation_rules": [
+            "Every UNVERIFIED_FEED item is an unverified lead, never a confirmed fact.",
+            "Use source, publication timestamp, headline and summary as supplied; do not invent missing details.",
+            "A deterministic category or sentiment label is not a verified measure of price impact.",
+            "Negative, mixed or severe items may reduce conviction or disqualify a candidate; positive headlines never override technical, liquidity or risk checks.",
+            "Priced-in status and market reaction are unknown unless independently measured.",
+            "News is research context only; it cannot create signals, set prices/stops/targets, approve proposals or execute orders.",
+        ],
+        "research_only": True,
+        "execution_authority": False,
+    }
+
+
 def run_worker(*, interval_seconds: int = 300, once: bool = False, db_path: str | Path = DEFAULT_DB_PATH) -> None:
     if isinstance(interval_seconds, bool) or not isinstance(interval_seconds, int) or not 60 <= interval_seconds <= 3600:
         raise ValueError("News collection interval must be between 60 and 3600 seconds.")
