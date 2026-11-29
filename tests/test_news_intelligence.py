@@ -300,3 +300,18 @@ def test_list_recent_events_includes_unmapped_events_and_category(tmp_path):
     assert listed[0]["event_category"] == "MARKET_OPERATIONS"
     assert listed[0]["symbols"] == []
     assert listed[0]["execution_authority"] is False
+
+
+
+def test_fraud_prevention_headline_is_not_misclassified_as_financial_distress():
+    result = classify_event("Company launches fraud prevention platform")
+    assert result["sentiment"] == "NEUTRAL"
+    assert result["impact"] == "LOW"
+    assert result["event_category"] == "GENERAL"
+
+
+def test_fraud_allegations_remain_high_impact():
+    result = classify_event("Company faces fraud allegations")
+    assert result["sentiment"] == "NEGATIVE"
+    assert result["impact"] == "HIGH"
+    assert result["event_category"] == "FINANCIAL_DISTRESS"
