@@ -7,7 +7,7 @@ import pytest
 
 from news_intelligence.service import (
     classify_event, collect_once, configured_feeds, get_recent_events,
-    map_symbols, parse_feed,
+    map_symbols, parse_feed, store_events,
 )
 
 RSS = b'''<?xml version="1.0"?><rss version="2.0"><channel><item><title>RELIANCE wins major order</title><description>Contract win announced</description><link>https://example.test/story/1</link><pubDate>Sat, 28 Nov 2026 10:00:00 GMT</pubDate></item></channel></rss>'''
@@ -110,3 +110,39 @@ def test_routine_regulator_and_corporate_announcements_are_not_auto_high_impact(
 def test_severe_events_remain_high_impact():
     assert classify_event("Company faces insolvency proceedings")["impact"] == "HIGH"
     assert classify_event("Accounting fraud investigation begins")["impact"] == "HIGH"
+
+
+def test_duplicate_feed_item_refreshes_date_and_classification_without_overwriting_review(tmp_path):
+    db = tmp_path / "news.sqlite3"
+    url = "https://www.sebi.gov.in/recovery/example"
+    event = {
+        "title": "SEBI issues routine clarification",
+        "summary": "",
+        "url": url,
+        "source_domain": "www.sebi.gov.in",
+        "published_at": "",
+        "symbols": [],
+        "feed_url": "https://www.sebi.gov.in/sebirss.xml",
+    }
+    assert store_events([event], db_path=db) == 1
+
+    with sqlite3.connect(db) as con:
+        con.execute("""
+            UPDATE market_news_events
+            SET impact = 'HIGH', verification_status = 'VERIFIED',
+                market_reaction_status = 'CONFIRMED'
+        """)
+
+    refreshed = {**event, "published_at": "2026-11-27T18:30:00+00:00"}
+    assert store_events([refreshed], db_path=db) == 0
+
+    with sqlite3.connect(db) as con:
+        row = con.execute("""
+            SELECT published_at, impact, verification_status,
+                   market_reaction_status
+            FROM market_news_events WHERE url = ?
+        """, (url,)).fetchone()
+
+    assert row == (
+        "2026-11-27T18:30:00+00:00", "LOW", "VERIFIED", "CONFIRMED"
+    )
