@@ -191,6 +191,68 @@ def test_horizon_scan_does_not_evaluate_symbols_with_missing_candles(monkeypatch
     assert result["status"] == "COMPLETED_WITH_DATA_ERRORS"
 
 
+
+def test_historical_fetches_run_concurrently_with_bounded_worker_pool(monkeypatch):
+    import threading
+    import time
+
+    monkeypatch.setattr(
+        "config.capabilities.require_capability", lambda *args, **kwargs: None
+    )
+    monkeypatch.setattr(full_scan, "scan_candle_batch", lambda frames, **kwargs: {
+        "strategies_evaluated": 8 * len(frames), "candidates": [], "errors": [],
+    })
+    monkeypatch.setattr(full_scan, "classify_market_regime", lambda frame: {
+        "regime": "TRENDING_BULLISH", "confidence": 0.7, "research_only": True,
+    })
+    monkeypatch.setattr(
+        full_scan, "rank_adaptive_candidates",
+        lambda candidates, regime, strategy_performance=None: candidates,
+    )
+
+    lock = threading.Lock()
+    active = 0
+    peak_active = 0
+    worker_threads = set()
+
+    def fetch(symbol, period, interval):
+        nonlocal active, peak_active
+        with lock:
+            active += 1
+            peak_active = max(peak_active, active)
+            worker_threads.add(threading.current_thread().name)
+        time.sleep(0.04)
+        with lock:
+            active -= 1
+        return _daily_frame()
+
+    instruments = [_instrument(f"S{i}") for i in range(12)]
+    progress_threads = []
+    result = full_scan.run_full_nse_horizon_scan(
+        instruments, horizon="SWING", candle_fetcher=fetch,
+        benchmark_frame=_daily_frame(), max_workers=3,
+        progress_callback=lambda state: progress_threads.append(
+            threading.current_thread().name
+        ),
+        chart_review_limit=0,
+    )
+
+    assert result["symbols_fetched"] == 12
+    assert 2 <= peak_active <= 3
+    assert len(worker_threads) >= 2
+    assert set(progress_threads) == {threading.current_thread().name}
+
+
+def test_historical_worker_count_is_bounded():
+    import pytest
+
+    with pytest.raises(ValueError, match="max_workers"):
+        full_scan.run_full_nse_horizon_scan(
+            [_instrument("RELIANCE")], horizon="SWING",
+            candle_fetcher=lambda *args: _daily_frame(),
+            benchmark_frame=_daily_frame(), max_workers=9,
+        )
+
 def test_horizon_scan_rejects_unknown_horizon():
     import pytest
 
