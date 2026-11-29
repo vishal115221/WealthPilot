@@ -53,14 +53,14 @@ def _text(element: ET.Element | None) -> str:
 
 def _parse_date(value: str) -> str:
     if not value:
-        return datetime.now(timezone.utc).isoformat()
+        return ""
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     except ValueError:
         try:
             parsed = parsedate_to_datetime(value)
         except (TypeError, ValueError, OverflowError):
-            return datetime.now(timezone.utc).isoformat()
+            return ""
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed.astimezone(timezone.utc).isoformat()
@@ -78,14 +78,16 @@ def parse_feed(xml_bytes: bytes, feed_url: str) -> list[dict]:
             continue
         fields = {child.tag.rsplit("}", 1)[-1].lower(): child for child in list(node)}
         title = _text(fields.get("title"))
-        summary = _text(fields.get("description") or fields.get("summary") or fields.get("content"))
+        summary_node = next((fields.get(key) for key in ("description", "summary", "content") if fields.get(key) is not None), None)
+        summary = _text(summary_node)
         link_node = fields.get("link")
         link = ""
         if link_node is not None:
             link = (link_node.attrib.get("href") or _text(link_node)).strip()
         if not link:
             link = _text(fields.get("guid") or fields.get("id"))
-        published = _text(fields.get("published") or fields.get("pubdate") or fields.get("updated") or fields.get("date"))
+        published_node = next((fields.get(key) for key in ("published", "pubdate", "updated", "date") if fields.get(key) is not None), None)
+        published = _text(published_node)
         if title and link:
             rows.append({
                 "title": title[:500], "summary": summary[:4000],
@@ -107,17 +109,29 @@ def classify_event(title: str, summary: str = "") -> dict:
 
 
 def map_symbols(text: str, symbol_aliases: dict[str, list[str]] | None = None) -> list[str]:
-    """Exact token/alias matching only; never infer a company from vague wording."""
+    """Match company aliases case-insensitively; require uppercase for ticker tokens.
+
+    Many NSE tickers are ordinary English words (for example RELIANCE), so a
+    case-insensitive ticker match creates false positives in normal prose.
+    """
     aliases = symbol_aliases or {}
-    haystack = f" {re.sub(r'[^A-Z0-9]+', ' ', text.upper())} "
+    normalized = f" {re.sub(r'[^A-Z0-9]+', ' ', text.upper())} "
     found = set()
     for symbol, names in aliases.items():
-        candidates = [symbol, *(names or [])]
-        for candidate in candidates:
-            token = re.sub(r"[^A-Z0-9]+", " ", str(candidate).upper()).strip()
-            if token and f" {token} " in haystack:
-                found.add(str(symbol).upper())
+        ticker = str(symbol).strip().upper()
+        # A ticker is considered explicit only when written in uppercase.
+        ticker_pattern = re.compile(
+            rf"(?<![A-Za-z0-9]){re.escape(ticker)}(?![A-Za-z0-9])"
+        )
+        ticker_match = bool(ticker and ticker_pattern.search(text))
+        alias_match = False
+        for name in names or []:
+            token = re.sub(r"[^A-Z0-9]+", " ", str(name).upper()).strip()
+            if token and f" {token} " in normalized:
+                alias_match = True
                 break
+        if ticker_match or alias_match:
+            found.add(ticker)
     return sorted(found)
 
 
