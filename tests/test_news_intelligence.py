@@ -7,7 +7,8 @@ import pytest
 
 from news_intelligence.service import (
     classify_event, collect_once, configured_feeds, get_recent_events,
-    list_recent_events, load_verified_symbol_aliases, map_symbols,
+    list_recent_events, load_configured_symbol_aliases,
+    load_verified_symbol_aliases, map_symbols,
     parse_feed, store_events,
 )
 
@@ -329,3 +330,33 @@ def test_parse_feed_strips_embedded_html_and_decodes_entities():
     assert parsed[0]["summary"] == "Liquidity & banking update Government securities"
     assert "<table>" not in parsed[0]["summary"]
     assert "ignore()" not in parsed[0]["summary"]
+
+
+
+def test_configured_aliases_merge_with_zerodha_company_master(tmp_path):
+    from decimal import Decimal
+    from instruments import AssetClass, Instrument, InstrumentStore, InstrumentType, Market
+
+    instrument_db = tmp_path / "instruments.db"
+    InstrumentStore(instrument_db).save(Instrument(
+        instrument_id="INFY-NSE-CASH", symbol="INFY", market=Market.INDIA,
+        exchange="NSE", segment="CASH", asset_class=AssetClass.EQUITY,
+        instrument_type=InstrumentType.SPOT, currency="INR",
+        timezone="Asia/Kolkata", tick_size=Decimal("0.05"),
+        company_name="Infosys Limited",
+    ))
+    aliases = load_configured_symbol_aliases(
+        instrument_db,
+        aliases_json='{"INFY": ["Infosys Ltd"], "TCS": ["Tata Consultancy Services"]}',
+    )
+    assert aliases == {
+        "INFY": ["Infosys Limited", "Infosys Ltd"],
+        "TCS": ["Tata Consultancy Services"],
+    }
+
+
+def test_configured_aliases_reject_non_list_values():
+    with pytest.raises(ValueError):
+        load_configured_symbol_aliases(
+            aliases_json='{"INFY": "Infosys Limited"}'
+        )
