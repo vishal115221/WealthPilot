@@ -5,7 +5,9 @@ candle interval and evaluates only the strategies for its selected horizon.
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
+from threading import local
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -156,14 +158,17 @@ def run_full_nse_horizon_scan(
     estimated_ai_cost_inr=0.0,
     chart_review_limit=3,
     quote_fetcher=None,
+    max_workers=4,
 ):
-    """Scan the complete NSE cash universe for exactly one horizon."""
+    """Scan the complete NSE cash universe using bounded historical I/O workers."""
     from config.capabilities import require_capability
     from data.providers.zerodha_provider import ZerodhaMarketDataProvider
 
     selected_horizon = str(horizon or "").strip().upper()
     if selected_horizon not in HORIZON_CONFIG:
         raise ValueError("horizon must be INTRADAY or SWING.")
+    if isinstance(max_workers, bool) or not isinstance(max_workers, int) or not 1 <= max_workers <= 8:
+        raise ValueError("max_workers must be an integer between 1 and 8.")
     config = HORIZON_CONFIG[selected_horizon]
     capability_kwargs = {} if capability_db_path is None else {"db_path": capability_db_path}
     require_capability(config["capability"], **capability_kwargs)
@@ -221,10 +226,24 @@ def run_full_nse_horizon_scan(
             scan_symbols = symbols
 
     if candle_fetcher is None:
-        candle_fetcher = lambda symbol, period, interval: provider.get_historical_candles(
-            symbol, period=period, interval=interval, exchange="NSE",
-            capability_db_path=capability_db_path,
-        )
+        # Each worker owns its own KiteConnect client/session. Sharing a single
+        # requests.Session across threads is avoided. Provider-level pacing is
+        # shared process-wide, so parallel workers cannot burst the API.
+        worker_state = local()
+
+        def candle_fetcher(symbol, period, interval):
+            worker_provider = getattr(worker_state, "provider", None)
+            if worker_provider is None:
+                worker_provider = ZerodhaMarketDataProvider(
+                    historical_min_interval=provider.historical_min_interval,
+                    historical_max_retries=provider.historical_max_retries,
+                    retry_base_delay=provider.retry_base_delay,
+                )
+                worker_state.provider = worker_provider
+            return worker_provider.get_historical_candles(
+                symbol, period=period, interval=interval, exchange="NSE",
+                capability_db_path=capability_db_path,
+            )
 
     benchmark_error = None
     if selected_horizon == "SWING" and benchmark_frame is None and provider is not None:
@@ -242,24 +261,58 @@ def run_full_nse_horizon_scan(
             benchmark_frame = None
 
     frames, fetch_errors = {}, []
-    for index, symbol in enumerate(scan_symbols, start=1):
+    total_symbols = len(scan_symbols)
+
+    def fetch_one(symbol):
         try:
             frame = candle_fetcher(symbol, config["period"], config["interval"])
             if not isinstance(frame, pd.DataFrame) or frame.empty:
                 raise ValueError(f"No {selected_horizon.lower()} OHLCV candles returned.")
-            if selected_horizon == "INTRADAY":
-                frame = add_intraday_strategy_features(frame)
-            elif benchmark_frame is not None:
-                frame = add_relative_strength(frame, benchmark_frame)
-            frames[symbol] = frame
+            return symbol, frame, None
         except Exception as exc:
-            fetch_errors.append({"symbol": symbol, "horizon": selected_horizon, "error": str(exc)})
-        if progress_callback is not None:
-            progress_callback({
-                "stage": "HISTORICAL_ANALYSIS",
-                "completed": index, "total": len(scan_symbols), "symbol": symbol,
-                "symbols_fetched": len(frames), "horizon": selected_horizon,
-            })
+            return symbol, None, exc
+
+    # Streamlit progress callbacks are invoked only by the main thread. Worker
+    # threads perform network I/O and return results; this avoids unsafe UI calls.
+    if progress_callback is not None:
+        progress_callback({
+            "stage": "HISTORICAL_ANALYSIS_START",
+            "completed": 0, "total": total_symbols, "symbols_fetched": 0,
+            "horizon": selected_horizon, "workers": max_workers,
+        })
+
+    completed = 0
+    with ThreadPoolExecutor(
+        max_workers=max_workers, thread_name_prefix="wealthpilot-history"
+    ) as executor:
+        futures = {executor.submit(fetch_one, symbol): symbol for symbol in scan_symbols}
+        for future in as_completed(futures):
+            symbol, frame, error = future.result()
+            completed += 1
+            if error is not None:
+                fetch_errors.append({
+                    "symbol": symbol, "horizon": selected_horizon, "error": str(error)
+                })
+            else:
+                if selected_horizon == "INTRADAY":
+                    frame = add_intraday_strategy_features(frame)
+                elif benchmark_frame is not None:
+                    frame = add_relative_strength(frame, benchmark_frame)
+                frames[symbol] = frame
+
+            if progress_callback is not None:
+                progress_callback({
+                    "stage": "HISTORICAL_ANALYSIS",
+                    "completed": completed, "total": total_symbols,
+                    "symbol": symbol, "symbols_fetched": len(frames),
+                    "failed": len(fetch_errors), "horizon": selected_horizon,
+                    "workers": max_workers,
+                })
+
+    # Keep downstream evaluation and result serialization deterministic even
+    # though network requests complete in arbitrary order.
+    frames = dict(sorted(frames.items()))
+    fetch_errors.sort(key=lambda item: item["symbol"])
 
     scan = scan_candle_batch(
         frames, horizon=selected_horizon, data_source=DATA_SOURCE,
