@@ -4413,7 +4413,6 @@ def render_news_intelligence():
                 )
                 for error in result.get("errors", []):
                     st.caption(f"{error['feed']}: {error['error']}")
-            st.rerun()
         except Exception as exc:
             st.error(f"News collection failed: {type(exc).__name__}: {exc}")
 
