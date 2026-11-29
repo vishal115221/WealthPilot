@@ -2,7 +2,7 @@
 
 Baseline branch: `fix/paper-trading-reliability-v1`
 Baseline commit at audit: `b558081deead4a989f764fecc66e0e8180dafcc8`
-Last user-reported full test run: `1,004 passed in 32.85s` (2026-11-24).
+Last user-reported full test run before the current integrated batch: `1,108 passed in 50.48s` (2026-11-29). GitHub Actions then passed `1,115 passed in 41.72s` on commit `a2bf32d`; two additional fraud-classification regression tests were added afterward and are awaiting the next CI result.
 
 This plan is the product acceptance checklist. A module is not complete merely
 because a Python module or isolated unit tests exist. Completion requires
@@ -28,21 +28,25 @@ or a CI run supplies it.
 
 ## Current verified baseline
 
-- User-reported complete test suite: 1,004 passed in 32.85 seconds.
+- User-reported complete test suite before the latest integrated changes: 1,108 passed in 50.48 seconds.
+- GitHub Actions complete regression suite on the integrated news/issuer-mapping batch: 1,115 passed in 41.72 seconds; the latest two-test classifier refinement is pending a new CI run.
 - Recent shared-capital and combined daily-loss changes passed the user's
   focused 26-test run and the full suite.
-- The current dashboard is a Streamlit application with Dashboard, Markets &
+- The current feature branch dashboard is a Streamlit application with Dashboard, Markets &
   Opportunities, Stock Scanner, F&O Scanner, F&O Approval Inbox, Portfolio,
-  Orders & Trades, Trade Approval Inbox, AI Assistant, AI Strategies, Risk
-  Management, Backtesting & Analytics, and Settings pages.
+  Orders & Trades, Trade Approval Inbox, Manual Paper Trade, News Intelligence,
+  AI Assistant, AI Strategies, Risk Management, Backtesting & Analytics, and Settings pages.
 - The repository contains an OHLCV Market Analyst and optional visual chart
   analysis service.
 - The repository contains Zerodha historical market-data provider support and
   full-market scan job infrastructure.
 - The AI gateway is research-only, budget-gated, and has Gemini-primary /
   Ollama-fallback provider adapters.
-- The repository tree at the baseline contains no dedicated `news_intelligence`
-  package and the dashboard navigation has no News Intelligence page.
+- The current feature branch now contains a dedicated `news_intelligence`
+  package, an additive event-category schema, exact issuer mapping from the
+  Zerodha NSE cash instrument master, a News Intelligence dashboard page, and
+  news context in AI Assistant research. This is a functional foundation, not
+  the full event-impact/outcome system described in Phase 2.
 - Existing strategy-to-proposal code explicitly documents that scanner
   candidates are not eligible for the approval inbox until central risk sizing
   is implemented. Do not describe the entire scanner-to-approval path as
@@ -71,38 +75,43 @@ or a CI run supplies it.
 Exit gate: one shared account, one capital pool, one portfolio risk state, no
 double counting, and all risk-reducing exits remain available.
 
-### Phase 2 — News Intelligence (currently absent as a dedicated product module)
+### Phase 2 — News Intelligence
 
-- [ ] Define normalized article/event schema with publisher, source URL,
-      published/updated timestamps, ingestion timestamp, language, entities,
-      source type, and verification status.
-- [ ] Add pluggable news-source adapters. Prefer primary sources for NSE/BSE
-      corporate announcements, company investor relations, RBI/SEBI/government
-      releases, and reputable licensed news feeds. Do not scrape restricted
-      sources or invent source coverage.
-- [ ] Add polling, retries, source health, rate limits, and stale-feed reporting.
-- [ ] Deduplicate by canonical URL and content fingerprint; group follow-up
-      coverage of the same event.
-- [ ] Resolve company names, tickers, subsidiaries, sectors, and affected peers
-      with auditable entity mappings.
-- [ ] Classify event types: earnings, guidance, orders/contracts, M&A,
-      management, regulation, litigation, fundraising, dividends, macro,
-      monetary policy, commodities, geopolitics, and sector events.
-- [ ] Distinguish primary/confirmed announcements from secondary reporting,
-      rumours, opinions, and unverified claims.
-- [ ] Add AI impact analysis with a strict structured schema: direction,
-      magnitude, horizon/duration, confidence, affected entities, evidence,
-      counter-evidence, uncertainty, and whether the move may already be priced in.
-- [ ] Keep source facts separate from AI inference; cite article IDs/URLs for
-      every material conclusion.
-- [ ] Track predicted impact against actual post-event price/volume reaction
-      over defined horizons; do not label sentiment as predictive accuracy.
-- [ ] Add News Intelligence dashboard with feed, event detail, filters,
-      affected stocks/sectors, source status, and impact history.
-- [ ] Feed verified news context into Market Analyst and proposal research;
-      news alone must never authorize a trade.
-- [ ] Add fixture-based tests; network access must be injectable and tests must
-      not depend on live RSS/API availability.
+- [x] Add a normalized RSS/Atom event schema with publisher, URL, published
+      timestamp, collection timestamp, matched symbols, sentiment, impact and
+      verification status. Language, updated timestamps and source-type
+      metadata remain outstanding.
+- [x] Add configurable RSS/Atom adapters for the explicitly configured SEBI
+      and RBI primary feeds. NSE/BSE corporate announcements, company IR and
+      licensed secondary feeds are not yet connected.
+- [~] Add opt-in polling and worker supervision. Per-feed health history,
+      in-cycle retries, rate-limit policy and stale-feed reporting remain.
+- [~] Deduplicate by canonical URL and refresh duplicate records. Content
+      fingerprints and follow-up event grouping remain.
+- [x] Resolve exact NSE ticker/company-name matches from the active Zerodha
+      NSE cash instrument master, with explicit aliases and no fuzzy inference.
+      Subsidiaries, sectors and affected peers remain.
+- [~] Add deterministic event categories for financial distress, legal/
+      litigation, market operations, macro policy, sector development,
+      regulation, corporate actions, earnings, contracts/orders and management.
+      Commodities, geopolitics and broader multi-source event classification
+      remain.
+- [ ] Distinguish independently confirmed primary announcements from
+      secondary reporting, rumours, opinions and unverified claims. Current
+      feed records remain UNVERIFIED_FEED.
+- [ ] Add structured AI impact analysis for direction, magnitude, duration,
+      confidence, affected entities, evidence, counter-evidence and priced-in
+      uncertainty.
+- [x] Keep feed facts and deterministic labels separate from AI inference;
+      preserve source URL, publisher, timestamp and verification status.
+- [ ] Track predicted impact against actual post-event price/volume reaction.
+- [~] Add News Intelligence dashboard with one-shot collection, publisher/
+      category filters, mapped/unmapped visibility and verification status.
+      Event detail, sector views and impact history remain.
+- [~] Feed exact-symbol news context and category labels into AI Assistant
+      research. Direct Market Analyst and proposal-level integration remains.
+- [x] Add fixture-based tests with injectable network fetchers; live feeds are
+      used only in explicit one-shot operational checks.
 
 Exit gate: reproducible ingestion, source provenance, deduplication, auditable
 impact analysis, dashboard visibility, and measurable post-event evaluation.
@@ -184,7 +193,8 @@ limitations.
 
 ### Phase 8 — Dashboard and product integration
 
-- [ ] Integrate News Intelligence and unified Market Analyst.
+- [~] Integrate the News Intelligence dashboard and AI Assistant context.
+      Unified Market Analyst integration remains.
 - [ ] Show scan coverage, data freshness, source health, and worker health.
 - [ ] Complete proposal/approval/portfolio/risk workflows in the dashboard.
 - [ ] Ensure every displayed action is wired to a real backend operation.
@@ -210,7 +220,9 @@ dashboard without running ad hoc scripts for normal operation.
 
 ## Working rules
 
-1. Work in small, reviewable commits on the current feature branch.
+1. Batch related work into integrated deliverables with reviewable commits;
+   validate at subsystem and end-to-end boundaries rather than stopping after
+   every isolated change.
 2. Inspect the actual current code before changing it; never infer implementation
    from a module name or old handover.
 3. Add regression tests with each behavioral change.
