@@ -3481,6 +3481,17 @@ def render_ai_assistant():
                                     f"Quote batch {state.get('batch', 0)}/{state.get('batch_total', 0)}"
                                     + (f" · {state['error']}" if state.get("error") else "")
                                 )
+                            elif stage in ("AI_CANDIDATE_REVIEW", "AI_CANDIDATE_SYNTHESIS"):
+                                scan_progress.progress(
+                                    min(completed / total, 1.0),
+                                    text=(
+                                        "F&O AI review batches: "
+                                        f"{completed}/{total} · "
+                                        f"{state.get('candidate_scope', 0):,}/"
+                                        f"{state.get('candidate_total', 0):,} contracts"
+                                    ) if stage == "AI_CANDIDATE_REVIEW" else "Synthesizing global F&O shortlist...",
+                                )
+                                progress_text.caption("Research-only AI review; budget-gated and non-executable.")
                             elif stage == "OPTION_HISTORY":
                                 scan_progress.progress(
                                     min(completed / total, 1.0),
@@ -3502,6 +3513,7 @@ def render_ai_assistant():
                             fno_scan,
                             ai_service=service,
                             estimated_cost_inr=2.0 if use_gemini else 0.0,
+                            progress_callback=update_fno_progress,
                         )
                         scan_progress.progress(1.0, text="F&O research scan completed.")
                         progress_text.empty()
@@ -3618,6 +3630,20 @@ def render_ai_assistant():
                                 progress_text.caption(
                                     f"Quote snapshots received: {state.get('quotes_received', 0):,}"
                                     + (f" · Batch issue: {state['batch_error']}" if state.get("batch_error") else "")
+                                )
+                            elif stage in ("AI_CANDIDATE_REVIEW", "AI_CANDIDATE_SYNTHESIS"):
+                                scan_progress.progress(
+                                    min(completed / total, 1.0),
+                                    text=(
+                                        "AI candidate review batches: "
+                                        f"{completed}/{total} · "
+                                        f"{state.get('candidate_scope', 0):,}/"
+                                        f"{state.get('candidate_total', 0):,} candidates"
+                                    ) if stage == "AI_CANDIDATE_REVIEW" else "Synthesizing global AI shortlist...",
+                                )
+                                progress_text.caption(
+                                    "Research-only AI review. Budget reservations apply; "
+                                    "partial coverage is reported if a batch cannot complete."
                                 )
                             elif stage == "HISTORICAL_ANALYSIS_START":
                                 scan_progress.progress(
