@@ -475,9 +475,9 @@ class InstrumentStore:
         if active_only:
             clauses.append("active=1")
         if search and str(search).strip():
-            clauses.append("(UPPER(symbol) LIKE ? OR UPPER(COALESCE(underlying_symbol, '')) LIKE ?)")
+            clauses.append("(UPPER(symbol) LIKE ? OR UPPER(COALESCE(underlying_symbol, '')) LIKE ? OR UPPER(COALESCE(company_name, '')) LIKE ?)")
             pattern = f"%{str(search).strip().upper()}%"
-            values.extend([pattern, pattern])
+            values.extend([pattern, pattern, pattern])
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
         with _connect(self.db_path) as connection:
             row = connection.execute(
