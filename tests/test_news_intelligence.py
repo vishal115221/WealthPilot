@@ -146,3 +146,43 @@ def test_duplicate_feed_item_refreshes_date_and_classification_without_overwriti
     assert row == (
         "2026-11-27T18:30:00+00:00", "LOW", "VERIFIED", "CONFIRMED"
     )
+
+
+def test_classifier_uses_headline_boundaries_not_summary_html_boilerplate():
+    result = classify_event(
+        "RBI to conduct Overnight Variable Rate Repo auction",
+        "<table><tr><td>bank liquidity and statistical loss data</td></tr></table>",
+    )
+    assert result["sentiment"] == "NEUTRAL"
+    assert result["impact"] == "LOW"
+    assert result["matched_negative_terms"] == []
+
+
+def test_rbi_money_mule_prevention_directions_are_not_classified_as_negative():
+    result = classify_event(
+        "RBI Issues Amendment Directions on Suspected Money Mule Accounts "
+        "to Prevent Cyber-enabled Financial Frauds"
+    )
+    assert result["sentiment"] == "NEUTRAL"
+    assert result["impact"] == "LOW"
+
+
+def test_negative_phrase_does_not_match_inside_bank_word():
+    result = classify_event(
+        "RBI announces support for banks",
+        "The banking system remains stable.",
+    )
+    assert result["sentiment"] == "NEUTRAL"
+    assert result["impact"] == "LOW"
+
+
+def test_explicit_negative_headline_remains_negative_and_medium():
+    result = classify_event("Company reports earnings miss")
+    assert result["sentiment"] == "NEGATIVE"
+    assert result["impact"] == "MEDIUM"
+
+
+def test_severe_fraud_headline_remains_high_impact():
+    result = classify_event("Company accounting fraud investigation begins")
+    assert result["sentiment"] == "NEGATIVE"
+    assert result["impact"] == "HIGH"
