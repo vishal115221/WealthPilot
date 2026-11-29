@@ -4494,12 +4494,12 @@ def render_news_intelligence():
         "SEBI/RBI and other configured feed events, issuer mapping, provenance and deterministic classification. Research only.",
     )
     from news_intelligence.service import (
-        collect_once, list_recent_events, load_verified_symbol_aliases,
+        collect_once, list_recent_events, load_configured_symbol_aliases,
     )
 
     if st.button("Collect configured news feeds now", key="wp_news_collect_once"):
         try:
-            result = collect_once(symbol_aliases=load_verified_symbol_aliases())
+            result = collect_once(symbol_aliases=load_configured_symbol_aliases())
             if result["status"] == "COMPLETED":
                 st.success(
                     f"Collection completed · {result['items_fetched']} fetched · "
