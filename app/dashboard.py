@@ -3457,7 +3457,9 @@ def render_ai_assistant():
                     }
                     requested_horizon = market_research_horizon(question)
                     if requested_horizon == "FNO":
-                        from scanner.fno_scanner import scan_zerodha_fno_universe
+                        from scanner.fno_scanner import (
+                            analyze_fno_opportunities, scan_zerodha_fno_universe,
+                        )
                         fno_horizon = (
                             "INTRADAY"
                             if any(term in question.lower() for term in ("intraday", "day trade", "day trading"))
@@ -3496,6 +3498,11 @@ def render_ai_assistant():
                             horizon=fno_horizon,
                             progress_callback=update_fno_progress,
                         )
+                        fno_ai_result = analyze_fno_opportunities(
+                            fno_scan,
+                            ai_service=service,
+                            estimated_cost_inr=2.0 if use_gemini else 0.0,
+                        )
                         scan_progress.progress(1.0, text="F&O research scan completed.")
                         progress_text.empty()
                         st.session_state["wp_ai_automatic_fno_scan"] = fno_scan
@@ -3525,13 +3532,36 @@ def render_ai_assistant():
                             "underlyings_scanned": fno_scan.get("universe_count", 0),
                             "directional_setups": fno_scan.get("setup_count", 0),
                             "qualified_option_candidates": fno_scan.get("candidate_count", 0),
+                            "ai_analysis_performed": fno_ai_result.get("ai_analysis_performed", False),
+                            "ai_analysis_complete": fno_ai_result.get("ai_analysis_complete", False),
+                            "ai_global_ranking_complete": fno_ai_result.get("ai_global_ranking_complete", False),
+                            "ai_global_shortlist_complete": fno_ai_result.get("ai_global_shortlist_complete", False),
+                            "ai_candidate_scope": fno_ai_result.get("ai_candidate_scope", 0),
+                            "ai_candidate_total": fno_ai_result.get("ai_candidate_total", 0),
+                            "ai_batches_completed": fno_ai_result.get("ai_batches_completed", 0),
+                            "ai_batches_total": fno_ai_result.get("ai_batches_total", 0),
+                            "ai_summary": fno_ai_result.get("ai_summary"),
+                            "ai_batch_summaries": [
+                                {
+                                    "batch_number": item.get("batch_number"),
+                                    "candidate_count": item.get("candidate_count"),
+                                    "symbols": (item.get("symbols") or [])[:8],
+                                    "summary": str(item.get("summary") or "")[:450],
+                                }
+                                for item in fno_ai_result.get("ai_batch_summaries", [])
+                            ],
+                            "ai_error": fno_ai_result.get("ai_error"),
                             "candidates": fno_candidates[:25],
                             "data_errors": (fno_scan.get("errors") or [])[:15],
                             "research_only": True,
                             "execution_authority": False,
                         }
                         market_context["candidate_selection_instructions"] = (
-                            "The user requested NSE F&O research. Analyze only automatic_fno_scan. "
+                            "The user requested NSE F&O research. Analyze automatic_fno_scan. "
+                            "The ai_batch_summaries, when present, cover all qualified option contracts "
+                            "in bounded batches. State ai_candidate_scope versus ai_candidate_total and "
+                            "whether ai_analysis_complete and ai_global_shortlist_complete are true. "
+                            "A DIRECTIONAL_SETUP without a qualified contract is not an option recommendation. "
                             "Distinguish underlying directional setups from qualified option contracts. "
                             "Rank qualified contracts using supplied score, liquidity, spread, expiry, "
                             "quote timestamp and premium candle timestamp. Never call a directional "
@@ -3542,6 +3572,15 @@ def render_ai_assistant():
                             "are not currently quote-validated or executable. Research only; never approve "
                             "or execute an order."
                         )
+                        if fno_ai_result.get("ai_analysis_performed"):
+                            st.caption(
+                                f"F&O AI review: {fno_ai_result.get('ai_candidate_scope', 0)}/"
+                                f"{fno_ai_result.get('ai_candidate_total', 0)} qualified contracts · "
+                                f"{fno_ai_result.get('ai_batches_completed', 0)}/"
+                                f"{fno_ai_result.get('ai_batches_total', 0)} batches · "
+                                f"global shortlist complete: "
+                                f"{bool(fno_ai_result.get('ai_global_shortlist_complete'))}"
+                            )
                         st.caption(
                             f"F&O {fno_horizon.lower()} scan: {fno_scan.get('universe_count', 0)} underlyings · "
                             f"{fno_scan.get('setup_count', 0)} directional setups · "
