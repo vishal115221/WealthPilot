@@ -1,0 +1,238 @@
+"""Persistent, conservative RSS news ingestion for NSE research.
+
+Feeds are configured explicitly through WEALTHPILOT_NEWS_FEEDS (semicolon-separated
+HTTP(S) RSS/Atom URLs). Feed items remain UNVERIFIED_FEED until independently
+confirmed; this module never creates trade instructions or execution authority.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import sqlite3
+import time
+import urllib.error
+import urllib.request
+import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+from urllib.parse import urlparse
+
+DEFAULT_DB_PATH = Path("data/market_news.sqlite3")
+USER_AGENT = "WealthPilotNewsResearch/1.0"
+MAX_FEED_BYTES = 2_000_000
+MAX_ITEMS_PER_FEED = 100
+
+POSITIVE_TERMS = ("order win", "contract win", "profit rises", "profit jumps", "earnings beat", "upgrade", "approval", "capacity expansion", "acquisition", "buyback", "dividend", "fund raise", "fundraising")
+NEGATIVE_TERMS = ("fraud", "investigation", "penalty", "ban", "default", "downgrade", "profit falls", "loss widens", "earnings miss", "resignation", "resigns", "probe", "regulatory action", "order cancelled", "cancellation", "debt stress")
+HIGH_IMPACT_TERMS = (" sebi ", " rbi ", " insolvency ", "default", "fraud", "ban", "earnings", "results", "order win", "contract win", "guidance", "merger", "acquisition", "regulatory action")
+
+
+def configured_feeds(value: str | None = None) -> list[str]:
+    raw = os.getenv("WEALTHPILOT_NEWS_FEEDS", "") if value is None else value
+    feeds = []
+    for item in raw.split(";"):
+        url = item.strip()
+        if not url:
+            continue
+        parsed = urlparse(url)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("Every news feed must be an absolute HTTP(S) URL.")
+        if url not in feeds:
+            feeds.append(url)
+    return feeds
+
+
+def _text(element: ET.Element | None) -> str:
+    if element is None:
+        return ""
+    return " ".join("".join(element.itertext()).split())
+
+
+def _parse_date(value: str) -> str:
+    if not value:
+        return datetime.now(timezone.utc).isoformat()
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        try:
+            parsed = parsedate_to_datetime(value)
+        except (TypeError, ValueError, OverflowError):
+            return datetime.now(timezone.utc).isoformat()
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc).isoformat()
+
+
+def parse_feed(xml_bytes: bytes, feed_url: str) -> list[dict]:
+    """Parse RSS 2.0 or Atom entries without executing embedded content."""
+    if len(xml_bytes) > MAX_FEED_BYTES:
+        raise ValueError("News feed exceeds the configured size limit.")
+    root = ET.fromstring(xml_bytes)
+    rows = []
+    for node in root.iter():
+        tag = node.tag.rsplit("}", 1)[-1].lower()
+        if tag not in {"item", "entry"}:
+            continue
+        fields = {child.tag.rsplit("}", 1)[-1].lower(): child for child in list(node)}
+        title = _text(fields.get("title"))
+        summary = _text(fields.get("description") or fields.get("summary") or fields.get("content"))
+        link_node = fields.get("link")
+        link = ""
+        if link_node is not None:
+            link = (link_node.attrib.get("href") or _text(link_node)).strip()
+        if not link:
+            link = _text(fields.get("guid") or fields.get("id"))
+        published = _text(fields.get("published") or fields.get("pubdate") or fields.get("updated") or fields.get("date"))
+        if title and link:
+            rows.append({
+                "title": title[:500], "summary": summary[:4000],
+                "url": link[:2000], "published_at": _parse_date(published),
+                "source_domain": (urlparse(feed_url).hostname or "").lower(),
+            })
+        if len(rows) >= MAX_ITEMS_PER_FEED:
+            break
+    return rows
+
+
+def classify_event(title: str, summary: str = "") -> dict:
+    text = f" {title} {summary} ".lower()
+    positive = [term for term in POSITIVE_TERMS if term in text]
+    negative = [term for term in NEGATIVE_TERMS if term in text]
+    sentiment = "MIXED" if positive and negative else ("POSITIVE" if positive else ("NEGATIVE" if negative else "NEUTRAL"))
+    impact = "HIGH" if any(term in text for term in HIGH_IMPACT_TERMS) or sentiment == "MIXED" else ("MEDIUM" if positive or negative else "LOW")
+    return {"sentiment": sentiment, "impact": impact, "matched_positive_terms": positive, "matched_negative_terms": negative}
+
+
+def map_symbols(text: str, symbol_aliases: dict[str, list[str]] | None = None) -> list[str]:
+    """Exact token/alias matching only; never infer a company from vague wording."""
+    aliases = symbol_aliases or {}
+    haystack = f" {re.sub(r'[^A-Z0-9]+', ' ', text.upper())} "
+    found = set()
+    for symbol, names in aliases.items():
+        candidates = [symbol, *(names or [])]
+        for candidate in candidates:
+            token = re.sub(r"[^A-Z0-9]+", " ", str(candidate).upper()).strip()
+            if token and f" {token} " in haystack:
+                found.add(str(symbol).upper())
+                break
+    return sorted(found)
+
+
+def initialize_store(db_path: str | Path = DEFAULT_DB_PATH) -> None:
+    path = Path(db_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(path) as con:
+        con.execute("""CREATE TABLE IF NOT EXISTS market_news_events (
+            event_id TEXT PRIMARY KEY, title TEXT NOT NULL, summary TEXT NOT NULL,
+            url TEXT NOT NULL, source_domain TEXT NOT NULL, published_at TEXT NOT NULL,
+            collected_at TEXT NOT NULL, symbols_json TEXT NOT NULL,
+            sentiment TEXT NOT NULL, impact TEXT NOT NULL,
+            verification_status TEXT NOT NULL DEFAULT 'UNVERIFIED_FEED',
+            market_reaction_status TEXT NOT NULL DEFAULT 'NOT_ASSESSED',
+            raw_feed_url TEXT NOT NULL
+        )""")
+        con.execute("CREATE INDEX IF NOT EXISTS idx_market_news_published ON market_news_events(published_at)")
+        con.execute("CREATE INDEX IF NOT EXISTS idx_market_news_domain ON market_news_events(source_domain)")
+
+
+def store_events(events: list[dict], *, db_path: str | Path = DEFAULT_DB_PATH) -> int:
+    initialize_store(db_path)
+    inserted = 0
+    with sqlite3.connect(db_path) as con:
+        for event in events:
+            canonical = event["url"].strip()
+            event_id = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+            classification = classify_event(event["title"], event.get("summary", ""))
+            cursor = con.execute("""INSERT OR IGNORE INTO market_news_events
+                (event_id,title,summary,url,source_domain,published_at,collected_at,symbols_json,sentiment,impact,verification_status,market_reaction_status,raw_feed_url)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""", (
+                event_id, event["title"], event.get("summary", ""), canonical,
+                event.get("source_domain", ""), event["published_at"],
+                datetime.now(timezone.utc).isoformat(),
+                json.dumps(event.get("symbols", [])), classification["sentiment"],
+                classification["impact"], "UNVERIFIED_FEED", "NOT_ASSESSED",
+                event.get("feed_url", ""),
+            ))
+            inserted += max(cursor.rowcount, 0)
+    return inserted
+
+
+def collect_once(*, feeds: list[str] | None = None, symbol_aliases: dict[str, list[str]] | None = None,
+                 db_path: str | Path = DEFAULT_DB_PATH, timeout_seconds: int = 12,
+                 fetcher=None) -> dict:
+    selected = configured_feeds() if feeds is None else configured_feeds(";".join(feeds))
+    initialize_store(db_path)
+    inserted = fetched = failed = 0
+    errors = []
+    for feed_url in selected:
+        try:
+            if fetcher is None:
+                request = urllib.request.Request(feed_url, headers={"User-Agent": USER_AGENT, "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml"})
+                with urllib.request.urlopen(request, timeout=timeout_seconds) as response:
+                    payload = response.read(MAX_FEED_BYTES + 1)
+            else:
+                payload = fetcher(feed_url)
+            items = parse_feed(payload, feed_url)
+            for item in items:
+                item["feed_url"] = feed_url
+                item["symbols"] = map_symbols(item["title"] + " " + item["summary"], symbol_aliases)
+            fetched += len(items)
+            inserted += store_events(items, db_path=db_path)
+        except Exception as exc:
+            failed += 1
+            errors.append({"feed": feed_url, "error": f"{type(exc).__name__}: {str(exc)[:200]}"})
+    return {"status": "COMPLETED" if not failed else ("PARTIAL" if fetched or inserted else "FAILED"),
+            "feeds_configured": len(selected), "items_fetched": fetched,
+            "events_inserted": inserted, "feeds_failed": failed,
+            "errors": errors, "research_only": True, "execution_performed": False,
+            "broker_orders_placed": 0}
+
+
+def get_recent_events(symbols: list[str], *, db_path: str | Path = DEFAULT_DB_PATH,
+                      max_age_hours: int = 72, limit: int = 30, now: datetime | None = None) -> list[dict]:
+    if max_age_hours < 1 or limit < 1:
+        raise ValueError("max_age_hours and limit must be positive.")
+    if not symbols:
+        return []
+    cutoff = (now or datetime.now(timezone.utc)) - timedelta(hours=max_age_hours)
+    wanted = {str(s).upper() for s in symbols}
+    try:
+        with sqlite3.connect(db_path) as con:
+            con.row_factory = sqlite3.Row
+            rows = con.execute("SELECT * FROM market_news_events WHERE published_at >= ? ORDER BY published_at DESC LIMIT ?", (cutoff.isoformat(), limit * 10)).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    output = []
+    for row in rows:
+        matched = sorted(wanted.intersection(json.loads(row["symbols_json"])))
+        if matched:
+            output.append({**dict(row), "symbols": matched, "research_only": True, "execution_authority": False})
+        if len(output) >= limit:
+            break
+    return output
+
+
+def run_worker(*, interval_seconds: int = 300, once: bool = False, db_path: str | Path = DEFAULT_DB_PATH) -> None:
+    if isinstance(interval_seconds, bool) or not isinstance(interval_seconds, int) or not 60 <= interval_seconds <= 3600:
+        raise ValueError("News collection interval must be between 60 and 3600 seconds.")
+    from paper_trading.monitor_worker import _ProcessLock
+    lock_path = Path(db_path).with_suffix(Path(db_path).suffix + ".news.lock")
+    aliases_raw = os.getenv("WEALTHPILOT_NEWS_SYMBOL_ALIASES", "{}")
+    try:
+        aliases = json.loads(aliases_raw)
+        if not isinstance(aliases, dict):
+            raise ValueError("Symbol aliases must be a JSON object.")
+    except (json.JSONDecodeError, ValueError) as exc:
+        raise ValueError("WEALTHPILOT_NEWS_SYMBOL_ALIASES must be a JSON object.") from exc
+    with _ProcessLock(lock_path):
+        while True:
+            result = collect_once(symbol_aliases=aliases, db_path=db_path)
+            print(f"[news] {result['status']} feeds={result['feeds_configured']} fetched={result['items_fetched']} inserted={result['events_inserted']} failed={result['feeds_failed']}", flush=True)
+            for error in result["errors"]:
+                print(f"[news] feed error: {error['error']}", flush=True)
+            if once:
+                return
+            time.sleep(interval_seconds)
