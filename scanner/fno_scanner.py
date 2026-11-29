@@ -347,7 +347,20 @@ def analyze_fno_opportunities(
                 "candidate_scope": candidate_scope,
                 "candidate_total": len(candidates),
             })
+        try:
+            from news_intelligence.service import build_candidate_news_context
+            batch_symbols = [str(row.get("underlying") or "").upper() for row in batch]
+            news_context = build_candidate_news_context(batch_symbols)
+        except Exception as news_error:
+            news_context = {
+                "status": "UNAVAILABLE",
+                "error": f"{type(news_error).__name__}: {str(news_error)[:160]}",
+                "events": [],
+                "research_only": True,
+                "execution_authority": False,
+            }
         context = {
+            "news_intelligence": news_context,
             "batch_number": number,
             "batch_total": len(batches),
             "candidate_batch_size": len(batch),
@@ -356,7 +369,7 @@ def analyze_fno_opportunities(
             "instruction": (
                 "Compare and rank every qualified option contract in this batch. "
                 "Use only supplied spot/premium references, expiry, strike, spread, volume, "
-                "open interest and timestamps. A DIRECTIONAL_SETUP without a qualified "
+                "open interest and timestamps. Use exact-symbol news_intelligence as a cautious evidence overlay. Surface relevant unverified, negative or mixed events; never treat headlines as confirmed or assume they are not priced in. A DIRECTIONAL_SETUP without a qualified "
                 "contract is not an option recommendation. Futures are research metadata only. "
                 "Do not invent Greeks, prices, catalysts or probability. State stale/missing "
                 "evidence and do not approve, size or execute any trade."
