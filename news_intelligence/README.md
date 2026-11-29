@@ -6,11 +6,12 @@ proposals, or execute orders.
 
 ## Configure feeds
 
-Set `WEALTHPILOT_NEWS_FEEDS` to a semicolon-separated list of RSS/Atom HTTP(S)
-feed URLs from sources you have reviewed. Prefer official exchange/company/
-regulator announcements and reputable financial publishers. Feed terms and
-availability are controlled by each publisher; verify that automated retrieval
-is permitted before adding a feed.
+By default, WealthPilot uses a baseline set of NSE, BSE, SEBI and RBI RSS/Atom
+feeds. Override this by setting `WEALTHPILOT_NEWS_FEEDS` to a semicolon-separated
+list of reviewed HTTP(S) feed URLs. Exchange endpoints and publisher availability
+can change; each source is reported independently and a failed source must never
+be interpreted as evidence that no market-moving news exists. Verify feed terms
+and automated retrieval permissions before adding third-party publishers.
 
 The NSE cash Zerodha instrument-master importer also stores the broker-provided
 issuer name field. The worker automatically reads active NSE cash issuer names
@@ -59,7 +60,9 @@ category are deterministic headline-based classifications, not AI fact-checks.
 Categories include financial distress, legal/litigation, regulatory, market
 operations, macro policy, sector development, corporate actions, earnings,
 contracts/orders and management. `market_reaction_status` remains
-`NOT_ASSESSED`. The AI Assistant receives only fresh, exact-symbol matches and
-is instructed to treat them as unverified context. Independent verification,
-priced-in analysis, broader entity resolution, official-source adapters, and
-user-facing news alerts remain follow-on work.
+`NOT_ASSESSED`. The AI Assistant and cash/F&O batch candidate-review pipelines receive fresh,
+exact-symbol matches as an unverified evidence overlay. News can add caution
+or context but cannot create/score/approve/size/execute trades. Market reaction
+and priced-in status remain unassessed until independently measured. Broader
+corroboration, filing-document extraction, catalyst outcome analytics and
+user-facing alerts remain follow-on work.
