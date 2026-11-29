@@ -275,7 +275,8 @@ def load_verified_symbol_aliases(instrument_db_path: str | Path = Path("data/ins
         # existing local catalogues before the read.
         from instruments.store import InstrumentStore
         instruments = InstrumentStore(path).list_instruments(
-            market="INDIA", exchange="NSE", segment="CASH", active_only=True
+            market="INDIA", exchange="NSE", segment="CASH",
+            asset_class="EQUITY", instrument_type="SPOT", active_only=True
         )
     except (sqlite3.Error, OSError, ValueError):
         return {}
