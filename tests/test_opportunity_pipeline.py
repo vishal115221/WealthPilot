@@ -60,9 +60,17 @@ def test_scan_excludes_short_and_no_trade_from_long_only_contract(tmp_path):
     assert result["approval_eligible"] is False
 
 
-def test_ai_comparison_is_optional_and_cannot_promote_to_approval(tmp_path):
+def test_ai_comparison_is_optional_and_cannot_promote_to_approval(tmp_path, monkeypatch):
+    from news_intelligence import service as news_service
+    expected_news = {"status": "AVAILABLE", "symbols_checked": ["INFY"], "events": [{"title": "INFY contract filing", "verification_status": "UNVERIFIED_FEED"}], "research_only": True, "execution_authority": False}
+    monkeypatch.setattr(news_service, "build_candidate_news_context", lambda symbols: expected_news if symbols == ["INFY"] else pytest.fail(f"Unexpected news symbols: {symbols}"))
+
     class FakeAI:
+        def __init__(self):
+            self.contexts = []
+
         def analyze(self, **kwargs):
+            self.contexts.append(kwargs["market_context"])
             assert kwargs["task"] == "COMPARE_RESEARCH_CANDIDATES"
             return type("Result", (), {
                 "brief": AIResearchBrief(
@@ -82,7 +90,10 @@ def test_ai_comparison_is_optional_and_cannot_promote_to_approval(tmp_path):
         preference_db_path=tmp_path / "strategies.db",
         capability_db_path=tmp_path / "capabilities.db",
     )
-    result = analyze_opportunities(scan, ai_service=FakeAI(), estimated_cost_inr=0)
+    provider = FakeAI()
+    result = analyze_opportunities(scan, ai_service=provider, estimated_cost_inr=0)
+    assert provider.contexts[0]["news_intelligence"] == expected_news
+    assert "unverified" in provider.contexts[0]["instruction"].lower()
     assert result["ai_analysis_performed"] is True
     assert "strongest" in result["ai_summary"]
     assert result["approval_eligible"] is False
