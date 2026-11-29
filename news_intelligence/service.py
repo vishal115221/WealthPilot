@@ -41,6 +41,52 @@ HIGH_IMPACT_TERMS = (
     "licence cancelled", "license cancellation", "licence cancellation",
 )
 
+EVENT_CATEGORY_RULES = {
+    "FINANCIAL_DISTRESS": (
+        "insolvency", "bankruptcy", "payment default", "loan default",
+        "accounting fraud", "fraud investigation", "market manipulation",
+        "trading suspension", "winding up", "wilful defaulter", "ponzi scheme",
+        "license cancelled", "licence cancelled",
+    ),
+    "LEGAL_LITIGATION": (
+        "recovery certificate", "notice of attachment", "attachment of",
+        "appeal no", "court", "tribunal", "litigation", "adjudication",
+        "notice of demand", "release order", "legal proceedings",
+    ),
+    "MARKET_OPERATIONS": (
+        "repo auction", "variable rate repo", "treasury bill",
+        "government securities", "underwriting auction", "auction results",
+        "liquidity adjustment facility", "auction of state government securities",
+    ),
+    "MACRO_POLICY": (
+        "monetary policy", "policy rate", "repo rate", "inflation",
+        "gross domestic product", "gdp", "consumer price index", "cpi",
+        "wholesale price index", "wpi", "statistical supplement", "weekly bulletin",
+    ),
+    "SECTOR_DEVELOPMENT": (
+        "msme", "flow of credit", "sector outlook", "industry outlook",
+        "industry review", "sector review", "credit growth",
+    ),
+    "CORPORATE_ACTION": (
+        "dividend", "buyback", "bonus issue", "stock split", "rights issue",
+        "merger", "acquisition", "demerger", "fundraising", "fund raise",
+        "preferential issue", "scheme of arrangement",
+    ),
+    "EARNINGS": (
+        "quarterly results", "annual results", "financial results", "earnings",
+        "profit", "revenue", "guidance", "results for the quarter",
+    ),
+    "CONTRACT_ORDER": (
+        "order win", "contract win", "wins a major contract", "wins contract",
+        "secures contract", "letter of award", "project award", "work order",
+    ),
+    "MANAGEMENT": (
+        "resignation", "resigns", "appointed as", "appointment of",
+        "chief executive officer", "managing director", "board of directors",
+        "key managerial personnel",
+    ),
+}
+
 
 def configured_feeds(value: str | None = None) -> list[str]:
     raw = os.getenv("WEALTHPILOT_NEWS_FEEDS", "") if value is None else value
@@ -144,17 +190,38 @@ def _has_phrase(normalized_text: str, phrase: str) -> bool:
     ))
 
 
-def classify_event(title: str, summary: str = "") -> dict:
-    # Headlines express the event being announced. Long RBI/SEBI summaries
-    # often contain tables, boilerplate and contextual words (e.g. "bank")
-    # that should not independently determine sentiment or impact.
+def classify_event(title: str, summary: str = "", source_domain: str = "") -> dict:
+    # Headlines express the event being announced. Long regulator summaries
+    # often contain tables, boilerplate and contextual words that must not
+    # independently determine sentiment, impact or event category.
     headline = _normalized_news_text(title)
     positive = [term for term in POSITIVE_TERMS if _has_phrase(headline, term)]
     negative = [term for term in NEGATIVE_TERMS if _has_phrase(headline, term)]
     sentiment = "MIXED" if positive and negative else ("POSITIVE" if positive else ("NEGATIVE" if negative else "NEUTRAL"))
     severe_event = any(_has_phrase(headline, term) for term in HIGH_IMPACT_TERMS)
     impact = "HIGH" if severe_event else ("MEDIUM" if positive or negative else "LOW")
-    return {"sentiment": sentiment, "impact": impact, "matched_positive_terms": positive, "matched_negative_terms": negative}
+
+    event_category = "GENERAL"
+    for category, phrases in EVENT_CATEGORY_RULES.items():
+        if any(_has_phrase(headline, phrase) for phrase in phrases):
+            event_category = category
+            break
+    if event_category == "GENERAL" and any(
+        phrase in headline for phrase in ("circular", "directions", "amendment", "regulatory", "compliance", "notice", "order")
+    ):
+        event_category = "REGULATORY"
+    if event_category == "GENERAL" and any(
+        token in str(source_domain or "").lower() for token in ("sebi.gov.in", "rbi.org.in")
+    ):
+        event_category = "REGULATORY"
+
+    return {
+        "sentiment": sentiment,
+        "impact": impact,
+        "event_category": event_category,
+        "matched_positive_terms": positive,
+        "matched_negative_terms": negative,
+    }
 
 
 def map_symbols(text: str, symbol_aliases: dict[str, list[str]] | None = None) -> list[str]:
@@ -184,6 +251,59 @@ def map_symbols(text: str, symbol_aliases: dict[str, list[str]] | None = None) -
     return sorted(found)
 
 
+def load_verified_symbol_aliases(instrument_db_path: str | Path = Path("data/instruments.db")) -> dict[str, list[str]]:
+    """Load issuer names from the locally refreshed Zerodha NSE cash master.
+
+    The importer stores the broker-provided name field on NSE cash equities.
+    No fuzzy inference or guessed company-to-ticker mapping is performed.
+    """
+    path = Path(instrument_db_path)
+    if not path.exists():
+        return {}
+    try:
+        with sqlite3.connect(path) as con:
+            columns = {row[1] for row in con.execute("PRAGMA table_info(instruments)")}
+            if "company_name" not in columns:
+                return {}
+            rows = con.execute("""
+                SELECT symbol, company_name
+                FROM instruments
+                WHERE market='INDIA' AND exchange='NSE' AND segment='CASH'
+                  AND active=1 AND company_name IS NOT NULL
+                  AND TRIM(company_name) <> ''
+                ORDER BY symbol
+            """).fetchall()
+    except sqlite3.Error:
+        return {}
+    aliases: dict[str, list[str]] = {}
+    for symbol, company_name in rows:
+        key = str(symbol).strip().upper()
+        name = str(company_name).strip()
+        if key and name:
+            aliases.setdefault(key, [])
+            if name not in aliases[key]:
+                aliases[key].append(name)
+    return aliases
+
+
+def merge_symbol_aliases(*mappings: dict[str, list[str]]) -> dict[str, list[str]]:
+    """Merge explicit user aliases with broker-master issuer names."""
+    merged: dict[str, list[str]] = {}
+    for mapping in mappings:
+        if not isinstance(mapping, dict):
+            raise ValueError("Symbol aliases must be a JSON object.")
+        for symbol, names in mapping.items():
+            key = str(symbol).strip().upper()
+            if not key or not isinstance(names, list):
+                raise ValueError("Each symbol alias entry must map a symbol to a list of names.")
+            merged.setdefault(key, [])
+            for name in names:
+                value = str(name).strip()
+                if value and value not in merged[key]:
+                    merged[key].append(value)
+    return merged
+
+
 def initialize_store(db_path: str | Path = DEFAULT_DB_PATH) -> None:
     path = Path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -193,10 +313,15 @@ def initialize_store(db_path: str | Path = DEFAULT_DB_PATH) -> None:
             url TEXT NOT NULL, source_domain TEXT NOT NULL, published_at TEXT NOT NULL,
             collected_at TEXT NOT NULL, symbols_json TEXT NOT NULL,
             sentiment TEXT NOT NULL, impact TEXT NOT NULL,
+            event_category TEXT NOT NULL DEFAULT 'GENERAL',
             verification_status TEXT NOT NULL DEFAULT 'UNVERIFIED_FEED',
             market_reaction_status TEXT NOT NULL DEFAULT 'NOT_ASSESSED',
             raw_feed_url TEXT NOT NULL
         )""")
+        columns = {row[1] for row in con.execute("PRAGMA table_info(market_news_events)")}
+        if "event_category" not in columns:
+            con.execute("ALTER TABLE market_news_events ADD COLUMN event_category TEXT NOT NULL DEFAULT 'GENERAL'")
+        con.execute("CREATE INDEX IF NOT EXISTS idx_market_news_category ON market_news_events(event_category)")
         con.execute("CREATE INDEX IF NOT EXISTS idx_market_news_published ON market_news_events(published_at)")
         con.execute("CREATE INDEX IF NOT EXISTS idx_market_news_domain ON market_news_events(source_domain)")
 
@@ -208,16 +333,16 @@ def store_events(events: list[dict], *, db_path: str | Path = DEFAULT_DB_PATH) -
         for event in events:
             canonical = event["url"].strip()
             event_id = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-            classification = classify_event(event["title"], event.get("summary", ""))
+            classification = classify_event(event["title"], event.get("summary", ""), event.get("source_domain", ""))
             cursor = con.execute("""INSERT OR IGNORE INTO market_news_events
-                (event_id,title,summary,url,source_domain,published_at,collected_at,symbols_json,sentiment,impact,verification_status,market_reaction_status,raw_feed_url)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""", (
+                (event_id,title,summary,url,source_domain,published_at,collected_at,symbols_json,sentiment,impact,event_category,verification_status,market_reaction_status,raw_feed_url)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", (
                 event_id, event["title"], event.get("summary", ""), canonical,
                 event.get("source_domain", ""), event["published_at"],
                 datetime.now(timezone.utc).isoformat(),
                 json.dumps(event.get("symbols", [])), classification["sentiment"],
-                classification["impact"], "UNVERIFIED_FEED", "NOT_ASSESSED",
-                event.get("feed_url", ""),
+                classification["impact"], classification["event_category"],
+                "UNVERIFIED_FEED", "NOT_ASSESSED", event.get("feed_url", ""),
             ))
             if cursor.rowcount > 0:
                 inserted += cursor.rowcount
@@ -232,14 +357,14 @@ def store_events(events: list[dict], *, db_path: str | Path = DEFAULT_DB_PATH) -
                         WHEN ? <> '' THEN ?
                         ELSE published_at
                     END,
-                    symbols_json = ?, sentiment = ?, impact = ?, raw_feed_url = ?
-                    WHERE event_id = ?""", (
+                    symbols_json = ?, sentiment = ?, impact = ?, event_category = ?,
+                    raw_feed_url = ? WHERE event_id = ?""", (
                     event["title"], event.get("summary", ""),
                     event.get("source_domain", ""),
                     event.get("published_at", ""), event.get("published_at", ""),
                     json.dumps(event.get("symbols", [])),
                     classification["sentiment"], classification["impact"],
-                    event.get("feed_url", ""), event_id,
+                    classification["event_category"], event.get("feed_url", ""), event_id,
                 ))
     return inserted
 
@@ -250,6 +375,8 @@ def collect_once(*, feeds: list[str] | None = None, symbol_aliases: dict[str, li
     selected = configured_feeds() if feeds is None else configured_feeds(";".join(feeds))
     initialize_store(db_path)
     inserted = fetched = failed = 0
+    mapped_articles = 0
+    mapped_symbols: set[str] = set()
     errors = []
     for feed_url in selected:
         try:
@@ -266,6 +393,9 @@ def collect_once(*, feeds: list[str] | None = None, symbol_aliases: dict[str, li
             for item in items:
                 item["feed_url"] = feed_url
                 item["symbols"] = map_symbols(item["title"] + " " + item["summary"], symbol_aliases)
+                if item["symbols"]:
+                    mapped_articles += 1
+                    mapped_symbols.update(item["symbols"])
             fetched += len(items)
             inserted += store_events(items, db_path=db_path)
         except Exception as exc:
@@ -274,8 +404,51 @@ def collect_once(*, feeds: list[str] | None = None, symbol_aliases: dict[str, li
     return {"status": ("NOT_CONFIGURED" if not selected else ("COMPLETED" if not failed else ("PARTIAL" if fetched or inserted else "FAILED"))),
             "feeds_configured": len(selected), "items_fetched": fetched,
             "events_inserted": inserted, "feeds_failed": failed,
-            "errors": errors, "research_only": True, "execution_performed": False,
+            "errors": errors, "articles_with_symbol_matches": mapped_articles,
+            "articles_without_symbol_matches": max(0, fetched - mapped_articles),
+            "symbols_matched": sorted(mapped_symbols),
+            "research_only": True, "execution_performed": False,
             "broker_orders_placed": 0}
+
+
+def list_recent_events(*, db_path: str | Path = DEFAULT_DB_PATH,
+                       max_age_hours: int = 168, limit: int = 100,
+                       source_domain: str | None = None,
+                       event_category: str | None = None,
+                       now: datetime | None = None) -> list[dict]:
+    """List recent feed events for the dashboard, including unmapped articles."""
+    if max_age_hours < 1 or limit < 1:
+        raise ValueError("max_age_hours and limit must be positive.")
+    cutoff = (now or datetime.now(timezone.utc)) - timedelta(hours=max_age_hours)
+    clauses = ["published_at >= ?"]
+    values: list[object] = [cutoff.isoformat()]
+    if source_domain:
+        clauses.append("source_domain = ?")
+        values.append(str(source_domain).strip().lower())
+    if event_category:
+        clauses.append("event_category = ?")
+        values.append(str(event_category).strip().upper())
+    try:
+        with sqlite3.connect(db_path) as con:
+            con.row_factory = sqlite3.Row
+            rows = con.execute(
+                "SELECT * FROM market_news_events WHERE "
+                + " AND ".join(clauses)
+                + " ORDER BY published_at DESC LIMIT ?",
+                [*values, limit],
+            ).fetchall()
+    except sqlite3.OperationalError:
+        return []
+    output = []
+    for row in rows:
+        item = dict(row)
+        try:
+            item["symbols"] = json.loads(item.get("symbols_json") or "[]")
+        except (TypeError, ValueError):
+            item["symbols"] = []
+        item.update({"research_only": True, "execution_authority": False})
+        output.append(item)
+    return output
 
 
 def get_recent_events(symbols: list[str], *, db_path: str | Path = DEFAULT_DB_PATH,
@@ -310,14 +483,26 @@ def run_worker(*, interval_seconds: int = 300, once: bool = False, db_path: str 
     aliases_raw = os.getenv("WEALTHPILOT_NEWS_SYMBOL_ALIASES", "{}")
     try:
         aliases = json.loads(aliases_raw)
-        if not isinstance(aliases, dict):
-            raise ValueError("Symbol aliases must be a JSON object.")
+        if not isinstance(aliases, dict) or any(
+            not isinstance(value, list) for value in aliases.values()
+        ):
+            raise ValueError("Symbol aliases must map symbols to JSON lists of company names.")
     except (json.JSONDecodeError, ValueError) as exc:
         raise ValueError("WEALTHPILOT_NEWS_SYMBOL_ALIASES must be a JSON object.") from exc
     with _ProcessLock(lock_path):
         while True:
-            result = collect_once(symbol_aliases=aliases, db_path=db_path)
-            print(f"[news] {result['status']} feeds={result['feeds_configured']} fetched={result['items_fetched']} inserted={result['events_inserted']} failed={result['feeds_failed']}", flush=True)
+            # Re-read the refreshed NSE instrument master on every cycle so
+            # newly imported issuer names become available without restarting.
+            automatic_aliases = load_verified_symbol_aliases()
+            combined_aliases = merge_symbol_aliases(automatic_aliases, aliases)
+            result = collect_once(symbol_aliases=combined_aliases, db_path=db_path)
+            print(
+                f"[news] {result['status']} feeds={result['feeds_configured']} "
+                f"fetched={result['items_fetched']} inserted={result['events_inserted']} "
+                f"mapped={result['articles_with_symbol_matches']} "
+                f"unmapped={result['articles_without_symbol_matches']} "
+                f"failed={result['feeds_failed']}", flush=True
+            )
             for error in result["errors"]:
                 print(f"[news] feed error: {error['error']}", flush=True)
             if once:
