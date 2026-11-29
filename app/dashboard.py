@@ -3871,7 +3871,7 @@ def render_ai_assistant():
                             )
                         )
                     result = service.analyze(
-                        "ANSWER_GENERAL_QUESTION", [], estimated_cost_inr=0,
+                        "ANSWER_GENERAL_QUESTION", [], estimated_cost_inr=2.0 if use_gemini else 0.0,
                         market_context=market_context,
                         on_token=show_token,
                     )
