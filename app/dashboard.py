@@ -536,7 +536,7 @@ with st.sidebar:
     pages = [
         "Dashboard", "Markets & Opportunities", "Stock Scanner", "F&O Scanner",
         "F&O Approval Inbox", "Portfolio", "Orders & Trades", "Trade Approval Inbox",
-        "Manual Paper Trade",
+        "Manual Paper Trade", "News Intelligence",
         "AI Assistant", "AI Strategies", "Risk Management",
         "Backtesting & Analytics", "Settings",
     ]
@@ -3736,7 +3736,8 @@ def render_ai_assistant():
                             "events": news_events,
                             "interpretation_rules": [
                                 "Treat every event with verification_status UNVERIFIED_FEED as an unverified lead, not a confirmed fact.",
-                                "Use only the supplied headline, summary, source domain and timestamps; never invent catalysts or claim a source verified the event.",
+                                "Use only the supplied headline, summary, source domain, deterministic event_category and timestamps; never invent catalysts or claim a source verified the event.",
+                                "Treat event_category as a deterministic routing label, not a verified fact or a measure of expected price impact.",
                                 "Mixed or negative events must be surfaced and may weaken or disqualify a technical candidate; do not let positive headlines override technical or risk evidence.",
                                 "Market reaction and priced-in status are NOT_ASSESSED unless explicit evidence is supplied.",
                                 "News is contextual research only and cannot create a trade, approval, price, stop, target or execution instruction.",
@@ -4385,6 +4386,96 @@ def render_fno_scanner():
         with st.expander(f"Underlying data errors ({len(result['errors'])})"):
             display_table(result["errors"])
 
+def render_news_intelligence():
+    page_header(
+        "News Intelligence",
+        "SEBI/RBI and other configured feed events, issuer mapping, provenance and deterministic classification. Research only.",
+    )
+    from news_intelligence.service import (
+        collect_once, list_recent_events, load_verified_symbol_aliases,
+    )
+
+    if st.button("Collect configured news feeds now", key="wp_news_collect_once"):
+        try:
+            result = collect_once(symbol_aliases=load_verified_symbol_aliases())
+            if result["status"] == "COMPLETED":
+                st.success(
+                    f"Collection completed · {result['items_fetched']} fetched · "
+                    f"{result['articles_with_symbol_matches']} mapped · "
+                    f"{result['feeds_failed']} feed failures"
+                )
+            elif result["status"] == "NOT_CONFIGURED":
+                st.warning("No feeds configured. Set WEALTHPILOT_NEWS_FEEDS first.")
+            else:
+                st.warning(
+                    f"Collection status: {result['status']} · "
+                    f"{result['feeds_failed']} feed failures"
+                )
+                for error in result.get("errors", []):
+                    st.caption(f"{error['feed']}: {error['error']}")
+            st.rerun()
+        except Exception as exc:
+            st.error(f"News collection failed: {type(exc).__name__}: {exc}")
+
+    try:
+        events = list_recent_events(max_age_hours=24 * 7, limit=200)
+    except Exception as exc:
+        st.error(f"News database could not be read: {type(exc).__name__}: {exc}")
+        return
+
+    mapped = sum(bool(item.get("symbols")) for item in events)
+    high = sum(item.get("impact") == "HIGH" for item in events)
+    unverified = sum(item.get("verification_status") == "UNVERIFIED_FEED" for item in events)
+    a, b, c, d = st.columns(4)
+    a.metric("Events · last 7 days", len(events))
+    b.metric("Issuer-mapped events", mapped)
+    c.metric("Unverified feed items", unverified)
+    d.metric("High-impact flags", high)
+
+    st.warning(
+        "Feed articles remain UNVERIFIED_FEED until independently reviewed. "
+        "Categories and impact are deterministic research labels, not fact-checks or trade instructions."
+    )
+    if not events:
+        st.info("No timestamped events are available in the last seven days. Configure feeds and run a one-shot collection.")
+        return
+
+    categories = ["ALL"] + sorted({str(item.get("event_category") or "GENERAL") for item in events})
+    sources = ["ALL"] + sorted({str(item.get("source_domain") or "") for item in events})
+    left, right = st.columns(2)
+    category_filter = left.selectbox("Event category", categories, key="wp_news_category_filter")
+    source_filter = right.selectbox("Publisher", sources, key="wp_news_source_filter")
+    filtered = [
+        item for item in events
+        if (category_filter == "ALL" or item.get("event_category") == category_filter)
+        and (source_filter == "ALL" or item.get("source_domain") == source_filter)
+    ]
+    rows = [{
+        "Published (UTC)": item.get("published_at", ""),
+        "Publisher": item.get("source_domain", ""),
+        "Category": item.get("event_category", "GENERAL"),
+        "Headline": item.get("title", ""),
+        "NSE symbols": ", ".join(item.get("symbols") or []) or "Unmapped",
+        "Sentiment": item.get("sentiment", "NEUTRAL"),
+        "Impact": item.get("impact", "LOW"),
+        "Verification": item.get("verification_status", "UNVERIFIED_FEED"),
+        "Article": item.get("url", ""),
+    } for item in filtered]
+    st.caption(f"Showing {len(filtered)} of {len(events)} recent events.")
+    display_table(rows, height=520)
+
+    if mapped == 0:
+        st.info(
+            "No event is currently linked to an NSE company. Refresh the NSE cash "
+            "instrument master in Markets & Opportunities so the Zerodha issuer-name "
+            "field can populate exact company aliases."
+        )
+    st.caption(
+        "Only exact company-name aliases from the refreshed Zerodha NSE cash master "
+        "and explicitly configured aliases are used. No fuzzy company-to-ticker inference is performed."
+    )
+
+
 def render_settings():
     page_header(
         "Settings",
@@ -4587,6 +4678,7 @@ routes = {
     "Orders & Trades": render_orders,
     "Trade Approval Inbox": render_trade_approval_inbox,
     "Manual Paper Trade": render_manual_paper_ticket,
+    "News Intelligence": render_news_intelligence,
     "AI Assistant": render_ai_assistant,
     "AI Strategies": render_strategy_catalog,
     "Risk Management": render_risk_management,
