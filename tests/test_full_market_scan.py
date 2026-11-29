@@ -454,7 +454,9 @@ def test_incomplete_quote_screen_fails_open_to_full_history_universe(monkeypatch
             "batch_errors": [{"batch": 1, "error": "partial response"}],
         },
     )
-    assert calls == [f"S{i}" for i in range(5)]
+    # Worker completion order is intentionally nondeterministic; coverage must be exact.
+    assert len(calls) == 5
+    assert set(calls) == {f"S{i}" for i in range(5)}
     assert result["historical_analysis_universe_count"] == 5
     assert result["quote_screen"]["fallback_to_full_universe"] is True
 
