@@ -11,10 +11,13 @@ import json
 import os
 import re
 import sqlite3
+import ssl
 import time
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
+
+import certifi
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
@@ -27,7 +30,15 @@ MAX_ITEMS_PER_FEED = 100
 
 POSITIVE_TERMS = ("order win", "contract win", "profit rises", "profit jumps", "earnings beat", "upgrade", "approval", "capacity expansion", "acquisition", "buyback", "dividend", "fund raise", "fundraising")
 NEGATIVE_TERMS = ("fraud", "investigation", "penalty", "ban", "default", "downgrade", "profit falls", "loss widens", "earnings miss", "resignation", "resigns", "probe", "regulatory action", "order cancelled", "cancellation", "debt stress")
-HIGH_IMPACT_TERMS = (" sebi ", " rbi ", " insolvency ", "default", "fraud", "ban", "earnings", "results", "order win", "contract win", "guidance", "merger", "acquisition", "regulatory action")
+# Reserve HIGH for events with plausible severe solvency, integrity or market-access
+# consequences. Regulator names, routine results, deals and ordinary order wins
+# are not inherently high impact.
+HIGH_IMPACT_TERMS = (
+    "insolvency", "bankruptcy", "payment default", "loan default",
+    "fraud", "accounting fraud", "market manipulation", "trading suspension",
+    "winding up", "wilful defaulter", "ponzi scheme", "license cancelled",
+    "licence cancelled", "license cancellation", "licence cancellation",
+)
 
 
 def configured_feeds(value: str | None = None) -> list[str]:
@@ -54,13 +65,30 @@ def _text(element: ET.Element | None) -> str:
 def _parse_date(value: str) -> str:
     if not value:
         return ""
+    normalized = value.strip()
     try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        parsed = datetime.fromisoformat(normalized.replace("Z", "+00:00"))
     except ValueError:
         try:
-            parsed = parsedate_to_datetime(value)
+            parsed = parsedate_to_datetime(normalized)
         except (TypeError, ValueError, OverflowError):
-            return ""
+            parsed = None
+        if parsed is None:
+            # SEBI RSS uses e.g. "27 Nov, 2026 +0530", which is not
+            # accepted by email.utils.parsedate_to_datetime.
+            for date_format in (
+                "%d %b, %Y %z",
+                "%d %b, %Y %H:%M:%S %z",
+                "%d %B, %Y %z",
+                "%d %B, %Y %H:%M:%S %z",
+            ):
+                try:
+                    parsed = datetime.strptime(normalized, date_format)
+                    break
+                except ValueError:
+                    continue
+            if parsed is None:
+                return ""
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed.astimezone(timezone.utc).isoformat()
@@ -104,7 +132,12 @@ def classify_event(title: str, summary: str = "") -> dict:
     positive = [term for term in POSITIVE_TERMS if term in text]
     negative = [term for term in NEGATIVE_TERMS if term in text]
     sentiment = "MIXED" if positive and negative else ("POSITIVE" if positive else ("NEGATIVE" if negative else "NEUTRAL"))
-    impact = "HIGH" if any(term in text for term in HIGH_IMPACT_TERMS) or sentiment == "MIXED" else ("MEDIUM" if positive or negative else "LOW")
+    padded = f" {re.sub(r'[^a-z0-9]+', ' ', text).strip()} "
+    severe_event = any(
+        f" {re.sub(r'[^a-z0-9]+', ' ', term).strip()} " in padded
+        for term in HIGH_IMPACT_TERMS
+    )
+    impact = "HIGH" if severe_event else ("MEDIUM" if positive or negative else "LOW")
     return {"sentiment": sentiment, "impact": impact, "matched_positive_terms": positive, "matched_negative_terms": negative}
 
 
@@ -185,7 +218,10 @@ def collect_once(*, feeds: list[str] | None = None, symbol_aliases: dict[str, li
         try:
             if fetcher is None:
                 request = urllib.request.Request(feed_url, headers={"User-Agent": USER_AGENT, "Accept": "application/rss+xml, application/atom+xml, application/xml, text/xml"})
-                with urllib.request.urlopen(request, timeout=timeout_seconds) as response:
+                tls_context = ssl.create_default_context(cafile=certifi.where())
+                with urllib.request.urlopen(
+                    request, timeout=timeout_seconds, context=tls_context
+                ) as response:
                     payload = response.read(MAX_FEED_BYTES + 1)
             else:
                 payload = fetcher(feed_url)
