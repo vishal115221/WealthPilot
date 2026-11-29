@@ -3580,13 +3580,30 @@ def render_ai_assistant():
                                     f"Quote snapshots received: {state.get('quotes_received', 0):,}"
                                     + (f" · Batch issue: {state['batch_error']}" if state.get("batch_error") else "")
                                 )
+                            elif stage == "HISTORICAL_ANALYSIS_START":
+                                scan_progress.progress(
+                                    0.0,
+                                    text=(
+                                        f"Starting parallel {requested_horizon.lower()} history fetch "
+                                        f"with {state.get('workers', 4)} workers · {total:,} symbols"
+                                    ),
+                                )
+                                progress_text.caption(
+                                    "Worker pool initialized. Requests are paced globally; "
+                                    "progress updates are rendered on the dashboard thread."
+                                )
                             else:
                                 scan_progress.progress(
                                     min(completed / total, 1.0),
-                                    text=f"{requested_horizon.title()} historical analysis: {completed:,}/{total:,} · {state.get('symbol', '')}",
+                                    text=(
+                                        f"{requested_horizon.title()} historical analysis: "
+                                        f"{completed:,}/{total:,} · {state.get('symbol', '')}"
+                                    ),
                                 )
                                 progress_text.caption(
                                     f"Historical candles fetched: {state.get('symbols_fetched', 0):,}"
+                                    f" · Failed: {state.get('failed', 0):,}"
+                                    f" · Workers: {state.get('workers', 4)}"
                                 )
 
                         st.caption(
