@@ -385,7 +385,7 @@ def run_full_nse_horizon_scan(
         ai_input = {
             "horizon": selected_horizon,
             "candidate_count": len(candidates),
-            "candidates": candidates[:25],
+            "candidates": candidates,
             "chart_reviews": [
                 {key: value for key, value in review.items() if key != "chart_png"}
                 for review in chart_reviews
@@ -438,7 +438,13 @@ def run_full_nse_horizon_scan(
         "ai_risks": ai_result.get("ai_risks", []) if ai_result else [],
         "ai_uncertainties": ai_result.get("ai_uncertainties", []) if ai_result else [],
         "ai_evidence_refs": ai_result.get("ai_evidence_refs", []) if ai_result else [],
-        "ai_candidate_scope": min(len(candidates), 25) if ai_service is not None else 0,
+        "ai_candidate_scope": ai_result.get("ai_candidate_scope", 0) if ai_result else 0,
+        "ai_candidate_total": ai_result.get("ai_candidate_total", 0) if ai_result else 0,
+        "ai_batches_completed": ai_result.get("ai_batches_completed", 0) if ai_result else 0,
+        "ai_batches_total": ai_result.get("ai_batches_total", 0) if ai_result else 0,
+        "ai_analysis_complete": ai_result.get("ai_analysis_complete", False) if ai_result else False,
+        "ai_global_ranking_complete": ai_result.get("ai_global_ranking_complete", False) if ai_result else False,
+        "ai_batch_summaries": ai_result.get("ai_batch_summaries", []) if ai_result else [],
         "strategy_preferences_ignored": True,
         "research_only": True,
         "approval_eligible": False,
