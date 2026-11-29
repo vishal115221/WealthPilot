@@ -431,7 +431,9 @@ def collect_once(*, feeds: list[str] | None = None, symbol_aliases: dict[str, li
             items = parse_feed(payload, feed_url)
             for item in items:
                 item["feed_url"] = feed_url
-                # Only the headline establishes issuer identity. Feed summaries often contain\n                # boilerplate or incidental references to other institutions.\n                item["symbols"] = map_symbols(item["title"], symbol_aliases)
+                # Only the headline establishes issuer identity. Feed summaries often contain
+                # boilerplate or incidental references to other institutions.
+                item["symbols"] = map_symbols(item["title"], symbol_aliases)
                 if item["symbols"]:
                     mapped_articles += 1
                     mapped_symbols.update(item["symbols"])
