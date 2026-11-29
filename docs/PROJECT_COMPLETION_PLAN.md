@@ -126,6 +126,10 @@ impact analysis, dashboard visibility, and measurable post-event evaluation.
 - [ ] Verify Intraday and Swing scans are separate and session-aware.
 - [ ] Verify candidate grouping, ranking, strategy attribution, and stale-data
       exclusion.
+- [x] Add budget-gated AI review of every deterministic cash candidate in
+      batches of 25, with explicit full/partial coverage and a global shortlist
+      synthesis from the strongest deterministic leaders. AI does not alter
+      deterministic scores or grant approval authority.
 - [ ] Add repeatable scheduled scans, job recovery, and worker health.
 - [ ] Add benchmark/sector context and market breadth/regime reporting.
 
@@ -137,7 +141,12 @@ or stale market data.
 - [ ] Validate deterministic OHLCV analysis on historical and live-session data.
 - [ ] Validate chart generation and visual analysis against the same candle
       snapshot and timestamp.
-- [ ] Combine news, OHLCV, visual chart, sector, and market-regime context.
+- [~] Combine news, OHLCV, visual chart, sector, and market-regime context.
+      News categories and exact-symbol events are available in AI Assistant
+      context; direct unified Market Analyst/proposal integration remains.
+- [x] Add batch AI review of all deterministic cash candidates and all
+      qualified F&O option contracts, with budget-aware partial coverage and
+      explicit non-execution semantics.
 - [ ] Detect conflicting evidence and return NO_TRADE / INSUFFICIENT_DATA when
       evidence is weak or contradictory.
 - [ ] Keep source evidence, deterministic findings, and AI interpretation
