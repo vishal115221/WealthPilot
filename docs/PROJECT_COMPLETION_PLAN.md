@@ -2,7 +2,7 @@
 
 Baseline branch: `fix/paper-trading-reliability-v1`
 Baseline commit at audit: `b558081deead4a989f764fecc66e0e8180dafcc8`
-Last user-reported full test run before the current integrated batch: `1,108 passed in 50.48s` (2026-11-29). GitHub Actions then passed `1,115 passed in 41.72s` on commit `a2bf32d`; two additional fraud-classification regression tests were added afterward and are awaiting the next CI result.
+Last user-reported full test run before the current integrated batch: `1,108 passed in 50.48s` (2026-11-29). GitHub Actions then passed `1,115 passed in 41.72s` on commit `a2bf32d`; three further regression tests (fraud-prevention false positives, fraud allegations and HTML feed-summary cleanup) were added afterward and are awaiting a fresh full-suite run.
 
 This plan is the product acceptance checklist. A module is not complete merely
 because a Python module or isolated unit tests exist. Completion requires
