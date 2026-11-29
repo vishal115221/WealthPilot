@@ -7,6 +7,7 @@ from __future__ import annotations
 from datetime import date, datetime, time as datetime_time, timedelta
 import re
 import time
+import threading
 from zoneinfo import ZoneInfo
 from typing import Any
 
@@ -105,6 +106,11 @@ class ZerodhaMarketDataProvider:
     """Read-only Kite Connect quotes, instruments and historical candles."""
 
     name = "zerodha_kite"
+    # Shared across provider instances and worker threads in this process.
+    # Reserve request start slots under a lock, but do not hold the lock while
+    # the HTTP request is in flight: bounded workers can overlap network waits.
+    _historical_rate_lock = threading.Lock()
+    _historical_next_call_at = 0.0
 
     def __init__(self, kite=None, *, historical_min_interval=0.35,
                  historical_max_retries=2, retry_base_delay=1.0):
@@ -113,7 +119,6 @@ class ZerodhaMarketDataProvider:
             raise ValueError("Historical pacing and retry settings cannot be negative.")
         self.kite = kite if kite is not None else get_authenticated_client()
         self._instrument_cache: dict[str | None, pd.DataFrame] = {}
-        self._last_historical_call_at = 0.0
         self.historical_min_interval = float(historical_min_interval)
         self.historical_max_retries = int(historical_max_retries)
         self.retry_base_delay = float(retry_base_delay)
@@ -138,15 +143,21 @@ class ZerodhaMarketDataProvider:
     def _historical_data_with_retry(self, **kwargs):
         """Apply bounded exponential backoff to transient historical-data failures."""
         for attempt in range(self.historical_max_retries + 1):
-            elapsed = time.monotonic() - self._last_historical_call_at
-            if self._last_historical_call_at and elapsed < self.historical_min_interval:
-                time.sleep(self.historical_min_interval - elapsed)
+            # Reserve a globally paced request-start slot. The lock is released
+            # before network I/O so requests from different worker clients can
+            # overlap without exceeding the configured start cadence.
+            with self._historical_rate_lock:
+                now = time.monotonic()
+                wait_for = max(0.0, self._historical_next_call_at - now)
+                if wait_for:
+                    time.sleep(wait_for)
+                request_started_at = time.monotonic()
+                type(self)._historical_next_call_at = (
+                    request_started_at + self.historical_min_interval
+                )
             try:
-                rows = self.kite.historical_data(**kwargs)
-                self._last_historical_call_at = time.monotonic()
-                return rows
+                return self.kite.historical_data(**kwargs)
             except Exception as exc:
-                self._last_historical_call_at = time.monotonic()
                 if attempt >= self.historical_max_retries or not self._is_retryable_historical_error(exc):
                     raise
                 time.sleep(self.retry_base_delay * (2 ** attempt))
