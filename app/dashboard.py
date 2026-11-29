@@ -3616,6 +3616,8 @@ def render_ai_assistant():
                             horizon=requested_horizon,
                             progress_callback=update_scan_progress,
                             chart_review_limit=3,
+                            ai_service=service,
+                            estimated_ai_cost_inr=2.0,
                         )
                         scan_progress.progress(1.0, text="NSE research scan completed.")
                         progress_text.empty()
@@ -3666,6 +3668,24 @@ def render_ai_assistant():
                                 for review in automatic_scan.get("chart_reviews", [])
                             ],
                             "candidate_count": automatic_scan.get("candidate_count", 0),
+                            "ai_analysis_performed": automatic_scan.get("ai_analysis_performed", False),
+                            "ai_analysis_complete": automatic_scan.get("ai_analysis_complete", False),
+                            "ai_global_ranking_complete": automatic_scan.get("ai_global_ranking_complete", False),
+                            "ai_candidate_scope": automatic_scan.get("ai_candidate_scope", 0),
+                            "ai_candidate_total": automatic_scan.get("ai_candidate_total", 0),
+                            "ai_batches_completed": automatic_scan.get("ai_batches_completed", 0),
+                            "ai_batches_total": automatic_scan.get("ai_batches_total", 0),
+                            "ai_summary": automatic_scan.get("ai_summary"),
+                            "ai_batch_summaries": [
+                                {
+                                    "batch_number": item.get("batch_number"),
+                                    "candidate_count": item.get("candidate_count"),
+                                    "symbols": (item.get("symbols") or [])[:8],
+                                    "summary": str(item.get("summary") or "")[:450],
+                                }
+                                for item in automatic_scan.get("ai_batch_summaries", [])
+                            ],
+                            "ai_error": automatic_scan.get("ai_error"),
                             "candidates": structured_candidates,
                             "data_errors": (automatic_scan.get("fetch_errors") or [])[:10],
                             "research_only": True,
