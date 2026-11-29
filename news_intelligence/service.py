@@ -30,13 +30,14 @@ MAX_FEED_BYTES = 2_000_000
 MAX_ITEMS_PER_FEED = 100
 
 POSITIVE_TERMS = ("order win", "contract win", "wins a major contract", "wins contract", "secures contract", "profit rises", "profit jumps", "earnings beat", "upgrade", "approval", "capacity expansion", "acquisition", "buyback", "dividend", "fund raise", "fundraising")
-NEGATIVE_TERMS = ("penalty", "ban", "default", "downgrade", "profit falls", "loss widens", "earnings miss", "resignation", "resigns", "fraud investigation", "accounting fraud", "market manipulation", "regulatory action", "order cancelled", "cancellation", "debt stress")
+NEGATIVE_TERMS = ("penalty", "ban", "default", "downgrade", "profit falls", "loss widens", "earnings miss", "resignation", "resigns", "fraud investigation", "fraud allegations", "fraud charges", "accounting fraud", "market manipulation", "regulatory action", "order cancelled", "cancellation", "debt stress")
 # Reserve HIGH for events with plausible severe solvency, integrity or market-access
 # consequences. Regulator names, routine results, deals and ordinary order wins
 # are not inherently high impact.
 HIGH_IMPACT_TERMS = (
     "insolvency", "bankruptcy", "payment default", "loan default",
-    "fraud", "accounting fraud", "market manipulation", "trading suspension",
+    "fraud investigation", "fraud allegations", "fraud charges",
+    "accounting fraud", "investment fraud", "market manipulation", "trading suspension",
     "winding up", "wilful defaulter", "ponzi scheme", "license cancelled",
     "licence cancelled", "license cancellation", "licence cancellation",
 )
@@ -44,7 +45,8 @@ HIGH_IMPACT_TERMS = (
 EVENT_CATEGORY_RULES = {
     "FINANCIAL_DISTRESS": (
         "insolvency", "bankruptcy", "payment default", "loan default",
-        "accounting fraud", "fraud investigation", "market manipulation",
+        "accounting fraud", "fraud investigation", "fraud allegations",
+        "fraud charges", "investment fraud", "market manipulation",
         "trading suspension", "winding up", "wilful defaulter", "ponzi scheme",
         "license cancelled", "licence cancelled",
     ),
