@@ -344,6 +344,7 @@ def analyze_opportunities(
     ai_service,
     estimated_cost_inr: float,
     batch_size: int = 25,
+    progress_callback=None,
 ) -> dict:
     """Evaluate every deterministic candidate in bounded AI batches.
 
@@ -413,6 +414,14 @@ def analyze_opportunities(
     candidate_scope = 0
 
     for batch_number, batch in enumerate(batches, start=1):
+        if progress_callback:
+            progress_callback({
+                "stage": "AI_CANDIDATE_REVIEW",
+                "completed": batch_number - 1,
+                "total": len(batches),
+                "candidate_scope": candidate_scope,
+                "candidate_total": len(candidates),
+            })
         signals = [item["signal"] for item in batch]
         context = {
             "chart_reviews": scan_result.get("chart_reviews", []),
@@ -467,6 +476,14 @@ def analyze_opportunities(
         evidence_refs.extend(refs)
         risks.extend(batch_risks)
         uncertainties.extend(batch_uncertainties)
+        if progress_callback:
+            progress_callback({
+                "stage": "AI_CANDIDATE_REVIEW",
+                "completed": batch_number,
+                "total": len(batches),
+                "candidate_scope": candidate_scope,
+                "candidate_total": len(candidates),
+            })
 
     analysis_complete = candidate_scope == len(candidates)
     global_summary = None
@@ -478,6 +495,14 @@ def analyze_opportunities(
         global_ranking_complete = True
         global_shortlist_complete = True
     elif analysis_complete and len(batches) > 1:
+        if progress_callback:
+            progress_callback({
+                "stage": "AI_CANDIDATE_SYNTHESIS",
+                "completed": 0,
+                "total": 1,
+                "candidate_scope": candidate_scope,
+                "candidate_total": len(candidates),
+            })
         # AI has now evaluated every candidate. Synthesize the batch findings
         # against the strongest deterministic candidates for a global shortlist.
         strongest = candidates[:batch_size]
@@ -512,6 +537,14 @@ def analyze_opportunities(
             # The synthesis globally ranks the strongest deterministic shortlist,
             # not every candidate pairwise across the entire universe.
             global_shortlist_complete = True
+            if progress_callback:
+                progress_callback({
+                    "stage": "AI_CANDIDATE_SYNTHESIS",
+                    "completed": 1,
+                    "total": 1,
+                    "candidate_scope": candidate_scope,
+                    "candidate_total": len(candidates),
+                })
             total_cost += float(synthesis.provider_cost_inr)
             last_budget_snapshot = synthesis.budget_snapshot
             evidence_refs.extend(list(synthesis.brief.evidence_refs))
