@@ -56,6 +56,7 @@ def test_parse_nse_equity_row():
     assert instrument.segment == "CASH"
     assert instrument.instrument_type is InstrumentType.SPOT
     assert instrument.provider_token == "408065"
+    assert instrument.company_name == "INFOSYS"
     assert instrument.tick_size == Decimal("0.05")
 
 
