@@ -296,6 +296,7 @@ def analyze_fno_opportunities(
             "ai_batches_completed": 0,
             "ai_batches_total": 0,
             "ai_note": "No qualified option contracts passed quote, spread and premium-history checks.",
+            "approval_eligible": False,
             "execution_performed": False,
         }
 
@@ -454,6 +455,7 @@ def analyze_fno_opportunities(
         "ai_uncertainties": list(dict.fromkeys(uncertainties)),
         "ai_budget_snapshot": last_budget_snapshot,
         "ai_cost_inr": total_cost,
+        "approval_eligible": False,
         "execution_performed": False,
     }
 
