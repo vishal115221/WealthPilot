@@ -184,7 +184,7 @@ def collect_once(*, feeds: list[str] | None = None, symbol_aliases: dict[str, li
         except Exception as exc:
             failed += 1
             errors.append({"feed": feed_url, "error": f"{type(exc).__name__}: {str(exc)[:200]}"})
-    return {"status": "COMPLETED" if not failed else ("PARTIAL" if fetched or inserted else "FAILED"),
+    return {"status": ("NOT_CONFIGURED" if not selected else ("COMPLETED" if not failed else ("PARTIAL" if fetched or inserted else "FAILED"))),
             "feeds_configured": len(selected), "items_fetched": fetched,
             "events_inserted": inserted, "feeds_failed": failed,
             "errors": errors, "research_only": True, "execution_performed": False,
