@@ -12,8 +12,14 @@ regulator announcements and reputable financial publishers. Feed terms and
 availability are controlled by each publisher; verify that automated retrieval
 is permitted before adding a feed.
 
-Set `WEALTHPILOT_NEWS_SYMBOL_ALIASES` to a JSON object mapping NSE symbols to
-exact company-name aliases. Example (replace with your own verified mapping):
+The NSE cash Zerodha instrument-master importer also stores the broker-provided
+issuer name field. The worker automatically reads active NSE cash issuer names
+from data/instruments.db on every collection cycle and combines them with any
+explicit aliases configured below. Refresh the NSE instrument master to update
+this mapping. This is exact issuer-name matching, not fuzzy inference.
+
+Set WEALTHPILOT_NEWS_SYMBOL_ALIASES to a JSON object for additional exact
+aliases you have independently reviewed. Example:
 
 ```json
 {"RELIANCE":["Reliance Industries"],"TCS":["Tata Consultancy Services"]}
@@ -47,8 +53,11 @@ A genuinely continuous service requires deployment to an always-on host.
 
 ## Evidence semantics
 
-All ingested items are labelled `UNVERIFIED_FEED`; sentiment/impact are simple
-keyword classifications, not AI fact-checks. `market_reaction_status` remains
+All ingested items are labelled UNVERIFIED_FEED; sentiment/impact and event
+category are deterministic headline-based classifications, not AI fact-checks.
+Categories include financial distress, legal/litigation, regulatory, market
+operations, macro policy, sector development, corporate actions, earnings,
+contracts/orders and management. `market_reaction_status` remains
 `NOT_ASSESSED`. The AI Assistant receives only fresh, exact-symbol matches and
 is instructed to treat them as unverified context. Independent verification,
 priced-in analysis, broader entity resolution, official-source adapters, and
