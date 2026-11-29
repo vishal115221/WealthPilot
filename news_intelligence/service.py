@@ -261,24 +261,18 @@ def load_verified_symbol_aliases(instrument_db_path: str | Path = Path("data/ins
     if not path.exists():
         return {}
     try:
-        with sqlite3.connect(path) as con:
-            columns = {row[1] for row in con.execute("PRAGMA table_info(instruments)")}
-            if "company_name" not in columns:
-                return {}
-            rows = con.execute("""
-                SELECT symbol, company_name
-                FROM instruments
-                WHERE market='INDIA' AND exchange='NSE' AND segment='CASH'
-                  AND active=1 AND company_name IS NOT NULL
-                  AND TRIM(company_name) <> ''
-                ORDER BY symbol
-            """).fetchall()
-    except sqlite3.Error:
+        # InstrumentStore performs the additive company_name migration for
+        # existing local catalogues before the read.
+        from instruments.store import InstrumentStore
+        instruments = InstrumentStore(path).list_instruments(
+            market="INDIA", exchange="NSE", segment="CASH", active_only=True
+        )
+    except (sqlite3.Error, OSError, ValueError):
         return {}
     aliases: dict[str, list[str]] = {}
-    for symbol, company_name in rows:
-        key = str(symbol).strip().upper()
-        name = str(company_name).strip()
+    for instrument in instruments:
+        key = str(instrument.symbol).strip().upper()
+        name = str(instrument.company_name or "").strip()
         if key and name:
             aliases.setdefault(key, [])
             if name not in aliases[key]:
@@ -419,6 +413,7 @@ def list_recent_events(*, db_path: str | Path = DEFAULT_DB_PATH,
     """List recent feed events for the dashboard, including unmapped articles."""
     if max_age_hours < 1 or limit < 1:
         raise ValueError("max_age_hours and limit must be positive.")
+    initialize_store(db_path)
     cutoff = (now or datetime.now(timezone.utc)) - timedelta(hours=max_age_hours)
     clauses = ["published_at >= ?"]
     values: list[object] = [cutoff.isoformat()]
@@ -457,6 +452,7 @@ def get_recent_events(symbols: list[str], *, db_path: str | Path = DEFAULT_DB_PA
         raise ValueError("max_age_hours and limit must be positive.")
     if not symbols:
         return []
+    initialize_store(db_path)
     cutoff = (now or datetime.now(timezone.utc)) - timedelta(hours=max_age_hours)
     wanted = {str(s).upper() for s in symbols}
     try:
