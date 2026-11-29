@@ -28,7 +28,7 @@ USER_AGENT = "WealthPilotNewsResearch/1.0"
 MAX_FEED_BYTES = 2_000_000
 MAX_ITEMS_PER_FEED = 100
 
-POSITIVE_TERMS = ("order win", "contract win", "profit rises", "profit jumps", "earnings beat", "upgrade", "approval", "capacity expansion", "acquisition", "buyback", "dividend", "fund raise", "fundraising")
+POSITIVE_TERMS = ("order win", "contract win", "wins a major contract", "wins contract", "secures contract", "profit rises", "profit jumps", "earnings beat", "upgrade", "approval", "capacity expansion", "acquisition", "buyback", "dividend", "fund raise", "fundraising")
 NEGATIVE_TERMS = ("fraud", "investigation", "penalty", "ban", "default", "downgrade", "profit falls", "loss widens", "earnings miss", "resignation", "resigns", "probe", "regulatory action", "order cancelled", "cancellation", "debt stress")
 # Reserve HIGH for events with plausible severe solvency, integrity or market-access
 # consequences. Regulator names, routine results, deals and ordinary order wins
