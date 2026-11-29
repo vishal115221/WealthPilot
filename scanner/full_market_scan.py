@@ -398,6 +398,7 @@ def run_full_nse_horizon_scan(
             ai_result = analyze_opportunities(
                 ai_input, ai_service=ai_service,
                 estimated_cost_inr=estimated_ai_cost_inr,
+                progress_callback=progress_callback,
             )
         except Exception as exc:
             ai_result = {
