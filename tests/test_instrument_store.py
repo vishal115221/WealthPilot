@@ -215,6 +215,7 @@ def test_store_round_trips_verified_company_name_and_searches_it(tmp_path):
     loaded = store.get(original.instrument_id)
     assert loaded.company_name == "Infosys Limited"
     assert store.list_instruments(search="infosys", active_only=True)[0].symbol == "INFY"
+    assert store.count_instruments(search="infosys", active_only=True) == 1
 
 
 def test_existing_instrument_database_gets_additive_company_name_migration(tmp_path):
