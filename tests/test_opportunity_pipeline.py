@@ -364,7 +364,8 @@ def test_ai_comparison_reviews_all_candidates_in_batches_and_synthesizes_global_
     assert result["ai_batches_completed"] == 3
     assert result["ai_batches_total"] == 3
     assert result["ai_analysis_complete"] is True
-    assert result["ai_global_ranking_complete"] is True
+    assert result["ai_global_ranking_complete"] is False
+    assert result["ai_global_shortlist_complete"] is True
     assert result["ai_summary"].startswith("Global synthesis")
     assert result["ai_cost_inr"] == 1.0
     assert result["approval_eligible"] is False
