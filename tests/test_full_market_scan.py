@@ -573,7 +573,8 @@ def test_full_market_scan_ai_reviews_every_candidate_instead_of_truncating_at_25
     assert result["ai_candidate_scope"] == 31
     assert result["ai_candidate_total"] == 31
     assert result["ai_analysis_complete"] is True
-    assert result["ai_global_ranking_complete"] is True
+    assert result["ai_global_ranking_complete"] is False
+    assert result["ai_global_shortlist_complete"] is True
     assert result["ai_batches_completed"] == 2
     assert result["ai_batches_total"] == 2
     assert result["ai_summary"] == "Global shortlist synthesis."
