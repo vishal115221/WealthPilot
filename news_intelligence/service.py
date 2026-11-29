@@ -203,7 +203,28 @@ def store_events(events: list[dict], *, db_path: str | Path = DEFAULT_DB_PATH) -
                 classification["impact"], "UNVERIFIED_FEED", "NOT_ASSESSED",
                 event.get("feed_url", ""),
             ))
-            inserted += max(cursor.rowcount, 0)
+            if cursor.rowcount > 0:
+                inserted += cursor.rowcount
+            else:
+                # A feed item may already exist from an earlier collector run
+                # with an unsupported publication date or older classification.
+                # Refresh feed-derived fields while preserving any independent
+                # verification and market-reaction annotations.
+                con.execute("""UPDATE market_news_events SET
+                    title = ?, summary = ?, source_domain = ?,
+                    published_at = CASE
+                        WHEN ? <> '' THEN ?
+                        ELSE published_at
+                    END,
+                    symbols_json = ?, sentiment = ?, impact = ?, raw_feed_url = ?
+                    WHERE event_id = ?""", (
+                    event["title"], event.get("summary", ""),
+                    event.get("source_domain", ""),
+                    event.get("published_at", ""), event.get("published_at", ""),
+                    json.dumps(event.get("symbols", [])),
+                    classification["sentiment"], classification["impact"],
+                    event.get("feed_url", ""), event_id,
+                ))
     return inserted
 
 
