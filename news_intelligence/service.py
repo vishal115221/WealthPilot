@@ -108,7 +108,15 @@ def configured_feeds(value: str | None = None) -> list[str]:
 def _text(element: ET.Element | None) -> str:
     if element is None:
         return ""
-    return " ".join("".join(element.itertext()).split())
+    value = html.unescape("".join(element.itertext()))
+    value = re.sub(
+        r"<(script|style)\\b[^>]*>.*?</\\1>",
+        " ",
+        value,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    value = re.sub(r"<[^>]*>", " ", value)
+    return " ".join(value.split())
 
 
 def _parse_date(value: str) -> str:
