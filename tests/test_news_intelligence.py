@@ -1,0 +1,62 @@
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from news_intelligence.service import (
+    classify_event, collect_once, configured_feeds, get_recent_events,
+    map_symbols, parse_feed,
+)
+
+RSS = b'''<?xml version="1.0"?><rss version="2.0"><channel><item><title>RELIANCE wins major order</title><description>Contract win announced</description><link>https://example.test/story/1</link><pubDate>Sat, 28 Nov 2026 10:00:00 GMT</pubDate></item></channel></rss>'''
+
+
+def test_configured_feeds_validates_and_deduplicates():
+    assert configured_feeds("https://a.test/rss;https://a.test/rss") == ["https://a.test/rss"]
+    with pytest.raises(ValueError):
+        configured_feeds("file:///etc/passwd")
+
+
+def test_parse_feed_reads_rss_and_atom_link():
+    rows = parse_feed(RSS, "https://example.test/rss")
+    assert rows[0]["title"] == "RELIANCE wins major order"
+    assert rows[0]["source_domain"] == "example.test"
+    atom = b'''<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>TCS update</title><link href="https://example.test/tcs"/><updated>2026-11-28T10:00:00Z</updated></entry></feed>'''
+    assert parse_feed(atom, "https://example.test/atom")[0]["url"].endswith("/tcs")
+
+
+def test_parse_feed_rejects_oversized_payload():
+    with pytest.raises(ValueError):
+        parse_feed(b"x" * 2_000_001, "https://example.test/rss")
+
+
+def test_event_classifier_marks_mixed_headlines_as_mixed():
+    result = classify_event("Profit rises but fraud investigation begins")
+    assert result["sentiment"] == "MIXED"
+    assert result["impact"] == "HIGH"
+
+
+def test_symbol_mapping_requires_exact_tokens_and_aliases():
+    assert map_symbols("Reliance Industries wins order", {"RELIANCE": ["Reliance Industries"], "TCS": ["Tata Consultancy Services"]}) == ["RELIANCE"]
+    assert map_symbols("Reliance on growth is improving", {"RELIANCE": ["Reliance Industries"]}) == []
+
+
+def test_collect_once_deduplicates_and_persists_symbol_context(tmp_path):
+    db = tmp_path / "news.sqlite3"
+    fetcher = lambda url: RSS
+    first = collect_once(feeds=["https://example.test/rss"], symbol_aliases={"RELIANCE": ["Reliance"]}, db_path=db, fetcher=fetcher)
+    second = collect_once(feeds=["https://example.test/rss"], symbol_aliases={"RELIANCE": ["Reliance"]}, db_path=db, fetcher=fetcher)
+    assert first["events_inserted"] == 1
+    assert second["events_inserted"] == 0
+    events = get_recent_events(["RELIANCE"], db_path=db, max_age_hours=24 * 3650)
+    assert len(events) == 1
+    assert events[0]["verification_status"] == "UNVERIFIED_FEED"
+    assert events[0]["execution_authority"] is False
+
+
+def test_empty_or_unmapped_symbols_do_not_return_news(tmp_path):
+    db = tmp_path / "news.sqlite3"
+    collect_once(feeds=["https://example.test/rss"], symbol_aliases={}, db_path=db, fetcher=lambda _: RSS)
+    assert get_recent_events(["TCS"], db_path=db, max_age_hours=24 * 3650) == []
