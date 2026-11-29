@@ -49,6 +49,7 @@ def _to_record(instrument):
         instrument.provider_token,
         int(instrument.active),
         instrument.canonical_key,
+        instrument.company_name,
     )
 
 
@@ -73,6 +74,7 @@ def _from_row(row):
         provider_symbol=row["provider_symbol"],
         provider_token=row["provider_token"],
         active=bool(row["active"]),
+        company_name=row["company_name"],
     )
 
 
@@ -112,10 +114,14 @@ class InstrumentStore:
                     provider_token TEXT,
                     active INTEGER NOT NULL CHECK (active IN (0, 1)),
                     canonical_key TEXT NOT NULL UNIQUE,
+                    company_name TEXT,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 )
             """)
+            columns = {row["name"] for row in connection.execute("PRAGMA table_info(instruments)")}
+            if "company_name" not in columns:
+                connection.execute("ALTER TABLE instruments ADD COLUMN company_name TEXT")
             connection.execute("""
                 CREATE INDEX IF NOT EXISTS idx_instruments_market_segment
                 ON instruments (market, exchange, segment, active)
@@ -160,7 +166,7 @@ class InstrumentStore:
             raise ValueError("Batch contains duplicate instrument contracts.")
 
         now = datetime.now(timezone.utc).isoformat()
-        placeholders = ",".join(["?"] * 20)
+        placeholders = ",".join(["?"] * 21)
 
         with _connect(self.db_path) as connection:
             connection.executemany(
@@ -170,7 +176,7 @@ class InstrumentStore:
                     asset_class, instrument_type, currency, timezone,
                     tick_size, lot_size, contract_multiplier, expiry, strike,
                     option_type, underlying_symbol, provider_symbol,
-                    provider_token, active, canonical_key,
+                    provider_token, active, canonical_key, company_name,
                     created_at, updated_at
                 )
                 VALUES ({placeholders}, ?, ?)
@@ -257,7 +263,7 @@ class InstrumentStore:
                 ).fetchone()
 
                 if existing is None:
-                    placeholders = ",".join(["?"] * 22)
+                    placeholders = ",".join(["?"] * 23)
                     connection.execute(
                         f"""
                         INSERT INTO instruments (
@@ -265,7 +271,7 @@ class InstrumentStore:
                             asset_class, instrument_type, currency, timezone,
                             tick_size, lot_size, contract_multiplier, expiry, strike,
                             option_type, underlying_symbol, provider_symbol,
-                            provider_token, active, canonical_key,
+                            provider_token, active, canonical_key, company_name,
                             created_at, updated_at
                         ) VALUES ({placeholders})
                         """,
@@ -284,7 +290,7 @@ class InstrumentStore:
                     instrument_type=?, currency=?, timezone=?, tick_size=?,
                     lot_size=?, contract_multiplier=?, expiry=?, strike=?,
                     option_type=?, underlying_symbol=?, provider_symbol=?,
-                    provider_token=?, active=?, canonical_key=?, updated_at=?
+                    provider_token=?, active=?, canonical_key=?, company_name=?, updated_at=?
                 """
                 connection.execute(
                     f"UPDATE instruments SET {assignments} WHERE instrument_id=?",
@@ -343,7 +349,7 @@ class InstrumentStore:
             instrument_type=?, currency=?, timezone=?, tick_size=?,
             lot_size=?, contract_multiplier=?, expiry=?, strike=?,
             option_type=?, underlying_symbol=?, provider_symbol=?,
-            provider_token=?, active=?, canonical_key=?, updated_at=?
+            provider_token=?, active=?, canonical_key=?, company_name=?, updated_at=?
         """
 
         with _connect(self.db_path) as connection:
@@ -413,9 +419,9 @@ class InstrumentStore:
         if active_only:
             clauses.append("active=1")
         if search and str(search).strip():
-            clauses.append("(UPPER(symbol) LIKE ? OR UPPER(COALESCE(underlying_symbol, '')) LIKE ?)")
+            clauses.append("(UPPER(symbol) LIKE ? OR UPPER(COALESCE(underlying_symbol, '')) LIKE ? OR UPPER(COALESCE(company_name, '')) LIKE ?)")
             pattern = f"%{str(search).strip().upper()}%"
-            values.extend([pattern, pattern])
+            values.extend([pattern, pattern, pattern])
 
         if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
             raise ValueError("offset must be a non-negative integer.")
