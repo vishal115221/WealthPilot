@@ -123,7 +123,26 @@ def fetch_nse_daily_leaderboard(
             "quote_date": timestamp_date,
             "quote_is_for_requested_market_date": timestamp_date == current.date().isoformat(),
         })
-    rows.sort(key=lambda item: (item["change_pct"], item["volume"], item["symbol"]), reverse=True)
+    # Very large one-session moves can be real, but are also common symptoms
+    # of special-security classification, corporate actions or bad quote data.
+    # Keep them visible for review, but do not let an unverified outlier become
+    # the headline "market winner".
+    anomalies = [
+        item for item in rows
+        if abs(item["change_pct"]) > 100.0
+    ]
+    anomaly_symbols = {item["symbol"] for item in anomalies}
+    ranked_rows = [
+        item for item in rows if item["symbol"] not in anomaly_symbols
+    ]
+    ranked_rows.sort(
+        key=lambda item: (item["change_pct"], item["volume"], item["symbol"]),
+        reverse=True,
+    )
+    anomalies.sort(
+        key=lambda item: (abs(item["change_pct"]), item["volume"]),
+        reverse=True,
+    )
     complete = (
         bool(snapshot.get("complete"))
         and len(rows) == len(symbols)
@@ -139,12 +158,14 @@ def fetch_nse_daily_leaderboard(
         "quoted_count": len(rows),
         "coverage_complete": complete,
         "batch_errors": (snapshot.get("batch_errors") or [])[:5],
-        "leaders": rows[:limit],
-        "laggards": sorted(rows, key=lambda item: (item["change_pct"], -item["volume"]))[:limit],
+        "leaders": ranked_rows[:limit],
+        "laggards": sorted(ranked_rows, key=lambda item: (item["change_pct"], -item["volume"]))[:limit],
+        "anomalies_requiring_review": anomalies[:limit],
+        "anomaly_threshold_pct": 100.0,
         "research_only": True,
         "execution_authority": False,
         "note": (
-            "Complete coverage of the stored active NSE cash-equity catalogue."
+            "Complete coverage of the stored active NSE cash-equity catalogue; extreme moves are separated for review."
             if complete else
             "Partial or missing quote coverage. Do not claim these are definitive market-wide winners."
         ),
