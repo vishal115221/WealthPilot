@@ -18,19 +18,28 @@ MAX_QUOTES_IN_CONTEXT = 15
 
 
 def is_daily_leaderboard_question(question: str) -> bool:
-    """Recognize requests for today's/this-session market winners and losers."""
+    """Recognize natural-language requests for today's/this-session leaders."""
+    import re
+
     if not isinstance(question, str):
         return False
     text = " ".join(question.lower().replace("-", " ").split())
-    terms = (
-        "winner stock", "winning stock", "top gainer", "top gainers",
-        "best performing stock", "best performer", "highest gainer",
-        "which stock gained", "which stock performed", "market winner",
-        "biggest gainer", "top loser", "top losers", "biggest loser",
-        "worst performing stock", "which stock was up",
+    temporal = bool(re.search(
+        r"\\b(today|todays|this session|right now|currently|at the moment)\\b",
+        text,
+    ))
+    if not temporal:
+        return False
+
+    # Match both "winner stock" and "which stock is winner today", as well as
+    # common natural variants that put the instrument noun before the ranking.
+    ranking_terms = (
+        r"\\b(winner|winning|gainer|gainers|top performer|best performer|"
+        r"best performing|highest gaining|biggest gainer|loser|losers|"
+        r"biggest loser|worst performer|worst performing)\\b"
     )
-    temporal = any(term in text for term in ("today", "todays", "today's", "this session", "currently", "right now"))
-    return any(term in text for term in terms) and (temporal or "winner stock" in text or "top gainer" in text)
+    instrument_terms = r"\\b(stock|stocks|share|shares|equity|equities|scrip)\\b"
+    return bool(re.search(ranking_terms, text) and re.search(instrument_terms, text))
 
 
 def fetch_nse_daily_leaderboard(
