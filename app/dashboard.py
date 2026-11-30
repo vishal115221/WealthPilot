@@ -3440,13 +3440,10 @@ def render_ai_assistant():
     ai_available = capability_active("ai.assistant")
     if not ai_available:
         st.info("AI Assistant is disabled or unavailable. Enable it in Settings after its readiness requirements are met.")
-    enabled = st.checkbox(
-        "Enable AI for this session",
-        value=False,
-        key="wp_local_ai_enabled",
-        disabled=not ai_available,
-        help="No request is sent until you enable this checkbox and submit a question.",
-    )
+    # Local Ollama is the default provider and stays on this computer.
+    # Do not require a second opt-in checkbox just to unlock the chat composer;
+    # no provider request is made until the user submits a message.
+    enabled = ai_available
     import os
     gemini_key_available = bool(os.getenv("GEMINI_API_KEY", "").strip())
     use_gemini = False
@@ -3510,7 +3507,7 @@ def render_ai_assistant():
 
     question = st.chat_input(
         "Message WealthPilot... Ask anything.",
-        disabled=not enabled or not ai_available,
+        disabled=not ai_available,
     )
     if question:
         history.append({"role": "user", "content": question})
