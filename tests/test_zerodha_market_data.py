@@ -71,6 +71,20 @@ def test_historical_candles_resolve_token_and_normalize():
     assert kite.historical_args["interval"] == "5minute"
 
 
+def test_historical_candles_accept_pre_resolved_instrument_token():
+    kite = FakeKite()
+    result = ZerodhaMarketDataProvider(kite).get_historical_candles(
+        "RELIANCE",
+        from_date=datetime(2026, 11, 16, tzinfo=timezone.utc),
+        to_date=datetime(2026, 11, 16, 12, tzinfo=timezone.utc),
+        interval="5m",
+        instrument_token=98765,
+    )
+    assert len(result) == 1
+    assert kite.instrument_calls == 0
+    assert kite.historical_args["instrument_token"] == 98765
+
+
 def test_historical_rejects_invalid_interval():
     with pytest.raises(ValueError, match="Unsupported Kite interval"):
         ZerodhaMarketDataProvider(FakeKite()).get_historical_candles(
