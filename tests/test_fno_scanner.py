@@ -104,6 +104,8 @@ def test_full_fno_scan_selects_liquid_atm_option_and_calculates_premium_risk(tmp
     assert result["universe_count"] == 1
     assert result["setup_count"] == 1
     assert result["candidate_count"] == 1
+    assert result["status_counts"] == {"RESEARCH_CANDIDATE": 1}
+    assert result["rejection_examples"] == {}
     candidate = result["results"][0]
     assert candidate["recommendation"] == "BUY CALL"
     assert candidate["contract_symbol"] == "ABC26DEC110CE"
