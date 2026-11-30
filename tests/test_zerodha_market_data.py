@@ -342,6 +342,29 @@ def test_batched_quotes_cover_universe_in_chunks_and_report_completeness():
     assert [len(batch) for batch in kite.quote_batches] == [500, 500, 1]
 
 
+
+def test_batched_quotes_validate_capability_once_per_exchange(monkeypatch):
+    import data.providers.zerodha_provider as provider_module
+
+    checks = []
+    monkeypatch.setattr(
+        provider_module,
+        "_require_exchange_capability",
+        lambda exchange, **kwargs: checks.append(exchange),
+    )
+
+    class BatchKite(FakeKite):
+        def quote(self, instruments):
+            return {item: {"last_price": 100.0} for item in instruments}
+
+    result = ZerodhaMarketDataProvider(BatchKite()).get_quotes_batched(
+        [f"S{i}" for i in range(1001)], batch_size=500,
+    )
+
+    assert result["complete"] is True
+    assert checks == ["NSE"]
+
+
 def test_batched_quotes_report_partial_batch_failures_without_claiming_complete():
     class PartialKite(FakeKite):
         def __init__(self):
