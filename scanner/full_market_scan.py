@@ -5,9 +5,10 @@ candle interval and evaluates only the strategies for its selected horizon.
 """
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from datetime import datetime
 from threading import local
+import time
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -305,10 +306,40 @@ def run_full_nse_horizon_scan(
     with ThreadPoolExecutor(
         max_workers=max_workers, thread_name_prefix="wealthpilot-history"
     ) as executor:
-        futures = {executor.submit(fetch_one, symbol): symbol for symbol in scan_symbols}
-        for future in as_completed(futures):
-            symbol, frame, error = future.result()
-            completed += 1
+        submitted_at = time.monotonic()
+        futures = {
+            executor.submit(fetch_one, symbol): {
+                "symbol": symbol, "started_at": submitted_at,
+            }
+            for symbol in scan_symbols
+        }
+        while futures:
+            done, _ = wait(tuple(futures), timeout=1.0, return_when=FIRST_COMPLETED)
+            if not done:
+                if progress_callback is not None:
+                    now_monotonic = time.monotonic()
+                    inflight = [
+                        {
+                            "symbol": item["symbol"],
+                            "elapsed_seconds": round(now_monotonic - item["started_at"], 1),
+                        }
+                        for item in futures.values()
+                    ]
+                    progress_callback({
+                        "stage": "HISTORICAL_ANALYSIS_HEARTBEAT",
+                        "completed": completed, "total": total_symbols,
+                        "symbols_fetched": len(frames),
+                        "failed": len(fetch_errors), "horizon": selected_horizon,
+                        "workers": max_workers, "inflight": inflight,
+                        "longest_request_seconds": max(
+                            (item["elapsed_seconds"] for item in inflight), default=0,
+                        ),
+                    })
+                continue
+            for future in done:
+                task = futures.pop(future)
+                symbol, frame, error = future.result()
+                completed += 1
             if error is not None:
                 fetch_errors.append({
                     "symbol": symbol, "horizon": selected_horizon, "error": str(error)
@@ -320,14 +351,14 @@ def run_full_nse_horizon_scan(
                     frame = add_relative_strength(frame, benchmark_frame)
                 frames[symbol] = frame
 
-            if progress_callback is not None:
-                progress_callback({
-                    "stage": "HISTORICAL_ANALYSIS",
-                    "completed": completed, "total": total_symbols,
-                    "symbol": symbol, "symbols_fetched": len(frames),
-                    "failed": len(fetch_errors), "horizon": selected_horizon,
-                    "workers": max_workers,
-                })
+                if progress_callback is not None:
+                    progress_callback({
+                        "stage": "HISTORICAL_ANALYSIS",
+                        "completed": completed, "total": total_symbols,
+                        "symbol": symbol, "symbols_fetched": len(frames),
+                        "failed": len(fetch_errors), "workers": max_workers,
+                        "horizon": selected_horizon,
+                    })
 
     # Keep downstream evaluation and result serialization deterministic even
     # though network requests complete in arbitrary order.
