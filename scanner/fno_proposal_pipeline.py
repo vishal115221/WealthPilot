@@ -427,6 +427,8 @@ def run_zerodha_fno_scan_to_approval_inbox(
             "universe_count": scan_result.get("universe_count", 0),
             "setup_count": scan_result.get("setup_count", 0),
             "candidate_count": scan_result.get("candidate_count", 0),
+            "status_counts": scan_result.get("status_counts", {}),
+            "rejection_examples": scan_result.get("rejection_examples", {}),
             "error_count": len(scan_result.get("errors", [])),
             "errors": scan_result.get("errors", []),
             "research_only": scan_result.get("research_only") is True,
