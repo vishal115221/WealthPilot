@@ -1,8 +1,15 @@
-"""Read-only quality diagnostics for the NSE cash-equity news alias catalogue.
+"""Read-only diagnostics for issuer-name coverage in the NSE cash catalogue.
+
+Kite NSE/EQ rows are imported as NSE cash/EQUITY/SPOT. That exchange row type
+can include cash-market securities that are not ordinary operating-company
+shares. The importer stores the source ``name`` as ``company_name`` only when
+Kite supplies it. Missing names are therefore unresolved issuer metadata, not
+proof of a broken import and never a reason to infer a company name.
+
+Only rows with a non-empty company_name are eligible for broker-master news
+issuer aliases. This audit never writes to the catalogue.
 
 Run with: python -m news_intelligence.alias_audit
-The report exposes missing-name samples and metadata, plus exact alias collisions.
-It does not change instruments or claim broker-provided names are ground truth.
 """
 from __future__ import annotations
 
@@ -43,7 +50,10 @@ def audit_instrument_aliases(instrument_db_path: str | Path = Path("data/instrum
         "status": "NOT_AVAILABLE", "read_only": True,
         "instrument_db_exists": False, "active_nse_cash_equity_rows": 0,
         "distinct_symbols": 0, "symbols_with_company_names": 0,
-        "rows_missing_company_names": 0, "duplicate_symbol_rows": 0,
+        "rows_missing_company_names": 0,
+        "news_alias_eligible_distinct_symbols": 0,
+        "unnamed_rows_excluded_from_news_aliases": 0,
+        "duplicate_symbol_rows": 0,
         "missing_name_metadata_counts": {},
         "missing_name_samples": [],
         "missing_name_samples_truncated": False,
@@ -120,6 +130,10 @@ def audit_instrument_aliases(instrument_db_path: str | Path = Path("data/instrum
         "distinct_symbols": len(symbol_rows),
         "symbols_with_company_names": sum(any(names) for names in symbol_rows.values()),
         "rows_missing_company_names": len(missing_rows),
+        "news_alias_eligible_distinct_symbols": sum(
+            any(names) for names in symbol_rows.values()
+        ),
+        "unnamed_rows_excluded_from_news_aliases": len(missing_rows),
         "missing_name_metadata_counts": dict(sorted(metadata_counts.items())),
         "missing_name_samples": missing_rows[:50],
         "missing_name_samples_truncated": len(missing_rows) > 50,
