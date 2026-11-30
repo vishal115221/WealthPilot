@@ -3559,7 +3559,9 @@ def render_ai_assistant():
                     from ai_layer.market_leaderboard import (
                         is_daily_leaderboard_question,
                         fetch_nse_daily_leaderboard,
+                        format_daily_leaderboard_answer,
                     )
+                    leaderboard_data = None
                     if is_daily_leaderboard_question(question):
                         leaderboard_progress = st.empty()
                         try:
@@ -3589,6 +3591,7 @@ def render_ai_assistant():
                             leaderboard = fetch_nse_daily_leaderboard(
                                 progress_callback=update_leaderboard_progress,
                             )
+                            leaderboard_data = leaderboard
                             quote_progress.empty()
                             market_context["nse_daily_leaderboard"] = leaderboard
                             market_context["market_data_instructions"] = (
@@ -3617,7 +3620,7 @@ def render_ai_assistant():
                                 f"{leaderboard.get('status', 'UNKNOWN')}"
                             )
                         except Exception as market_data_error:
-                            market_context["nse_daily_leaderboard"] = {
+                            leaderboard_data = {
                                 "status": "UNAVAILABLE",
                                 "error": (
                                     f"{type(market_data_error).__name__}: "
@@ -3627,6 +3630,7 @@ def render_ai_assistant():
                                 "research_only": True,
                                 "execution_authority": False,
                             }
+                            market_context["nse_daily_leaderboard"] = leaderboard_data
                             market_context["market_data_instructions"] = (
                                 "The user asked for today's market winner/loser, but "
                                 "the live quote lookup failed. Report the supplied error "
@@ -4048,23 +4052,31 @@ def render_ai_assistant():
                                 max_candidates=20,
                             )
                         )
-                    result = service.analyze(
-                        "ANSWER_GENERAL_QUESTION", [], estimated_cost_inr=2.0 if use_gemini else 0.0,
-                        market_context=market_context,
-                        on_token=show_token,
-                    )
+                    if leaderboard_data is not None:
+                        # Deterministic market-data response: do not let an LLM
+                        # rewrite, truncate, or invent ranked quote rows.
+                        answer = format_daily_leaderboard_answer(
+                            leaderboard_data, question, limit=10,
+                        )
+                        response_area.markdown(answer)
+                    else:
+                        result = service.analyze(
+                            "ANSWER_GENERAL_QUESTION", [], estimated_cost_inr=2.0 if use_gemini else 0.0,
+                            market_context=market_context,
+                            on_token=show_token,
+                        )
 
-                brief = result.brief
-                answer = brief.summary
-                if brief.risks:
-                    answer += "\n\n**Risks / cautions**\n" + "\n".join(
-                        f"- {item}" for item in brief.risks
-                    )
-                if brief.uncertainties:
-                    answer += "\n\n**Uncertainties**\n" + "\n".join(
-                        f"- {item}" for item in brief.uncertainties
-                    )
-                response_area.markdown(answer)
+                        brief = result.brief
+                        answer = brief.summary
+                        if brief.risks:
+                            answer += "\n\n**Risks / cautions**\n" + "\n".join(
+                                f"- {item}" for item in brief.risks
+                            )
+                        if brief.uncertainties:
+                            answer += "\n\n**Uncertainties**\n" + "\n".join(
+                                f"- {item}" for item in brief.uncertainties
+                            )
+                        response_area.markdown(answer)
             history.append({"role": "assistant", "content": answer})
         except Exception as exc:
             error_message = (
