@@ -20,6 +20,8 @@ def test_detects_daily_winner_and_loser_questions():
     assert is_daily_leaderboard_question("Which shares are the strongest performers today?")
     assert is_daily_leaderboard_question("Which stocks are the top performers today?")
     assert is_daily_leaderboard_question("Which shares are underperforming today?")
+    assert is_daily_leaderboard_question("Which stocks are outperforming today?")
+    assert is_daily_leaderboard_question("Show the worst performing shares today")
 
 
 def test_does_not_route_general_stock_questions_to_leaderboard():
