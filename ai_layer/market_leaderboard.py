@@ -88,6 +88,14 @@ def fetch_nse_daily_leaderboard(
             continue
         if last <= 0 or previous_close <= 0:
             continue
+        quote_timestamp = (
+            quote.get("timestamp") or quote.get("last_trade_time")
+            or quote.get("last_trade_timestamp")
+        )
+        if hasattr(quote_timestamp, "isoformat"):
+            quote_timestamp = quote_timestamp.isoformat()
+        elif quote_timestamp is not None:
+            quote_timestamp = str(quote_timestamp)
         rows.append({
             "symbol": symbol,
             "last_price": round(last, 2),
@@ -95,10 +103,7 @@ def fetch_nse_daily_leaderboard(
             "change_pct": round(change_pct, 2),
             "change_inr": round(last - previous_close, 2),
             "volume": int(quote.get("volume") or 0),
-            "quote_timestamp": (
-                quote.get("timestamp") or quote.get("last_trade_time")
-                or quote.get("last_trade_timestamp")
-            ),
+            "quote_timestamp": quote_timestamp,
         })
     rows.sort(key=lambda item: (item["change_pct"], item["volume"], item["symbol"]), reverse=True)
     complete = bool(snapshot.get("complete")) and len(rows) == len(symbols)
