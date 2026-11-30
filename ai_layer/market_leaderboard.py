@@ -96,6 +96,17 @@ def fetch_nse_daily_leaderboard(
             quote_timestamp = quote_timestamp.isoformat()
         elif quote_timestamp is not None:
             quote_timestamp = str(quote_timestamp)
+        timestamp_date = None
+        if quote_timestamp:
+            try:
+                parsed_timestamp = datetime.fromisoformat(
+                    quote_timestamp.replace("Z", "+00:00")
+                )
+                if parsed_timestamp.tzinfo is None:
+                    parsed_timestamp = parsed_timestamp.replace(tzinfo=IST)
+                timestamp_date = parsed_timestamp.astimezone(IST).date().isoformat()
+            except (TypeError, ValueError):
+                timestamp_date = None
         rows.append({
             "symbol": symbol,
             "last_price": round(last, 2),
@@ -104,9 +115,15 @@ def fetch_nse_daily_leaderboard(
             "change_inr": round(last - previous_close, 2),
             "volume": int(quote.get("volume") or 0),
             "quote_timestamp": quote_timestamp,
+            "quote_date": timestamp_date,
+            "quote_is_for_requested_market_date": timestamp_date == current.date().isoformat(),
         })
     rows.sort(key=lambda item: (item["change_pct"], item["volume"], item["symbol"]), reverse=True)
-    complete = bool(snapshot.get("complete")) and len(rows) == len(symbols)
+    complete = (
+        bool(snapshot.get("complete"))
+        and len(rows) == len(symbols)
+        and all(item["quote_is_for_requested_market_date"] for item in rows)
+    )
     status = "COMPLETED" if complete else ("PARTIAL" if rows else "NO_QUOTES")
     return {
         "status": status,
