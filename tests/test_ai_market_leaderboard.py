@@ -16,6 +16,8 @@ def test_detects_daily_winner_and_loser_questions():
     assert is_daily_leaderboard_question("Show me today's top gainers")
     assert is_daily_leaderboard_question("Which was the biggest loser this session?")
     assert is_daily_leaderboard_question("which stock is looser of the day")
+    assert is_daily_leaderboard_question("Which are the top 10 losing active stocks today?")
+    assert is_daily_leaderboard_question("show today's top decliners")
     assert is_daily_leaderboard_question("Which shares performed best today?")
     assert is_daily_leaderboard_question("Which stocks performed worst today?")
     assert is_daily_leaderboard_question("Which shares are the strongest performers today?")
