@@ -68,6 +68,23 @@ def test_collect_once_deduplicates_and_persists_symbol_context(tmp_path):
     assert events[0]["execution_authority"] is False
 
 
+def test_company_alias_matching_normalizes_limited_and_private_suffixes():
+    assert map_symbols(
+        "Infosys Ltd. wins a major contract",
+        {"INFY": ["Infosys Limited"]},
+    ) == ["INFY"]
+    assert map_symbols(
+        "ABC Private Limited announces expansion",
+        {"ABC": ["ABC Pvt. Ltd."]},
+    ) == ["ABC"]
+
+
+def test_company_alias_matching_still_requires_full_phrase_boundaries():
+    aliases = {"INFY": ["Infosys Limited"]}
+    assert map_symbols("Infosys Limited wins order", aliases) == ["INFY"]
+    assert map_symbols("Infosystem Limited wins order", aliases) == []
+
+
 def test_reserve_bank_of_india_name_does_not_match_bank_of_india_company_alias():
     aliases = {"BANKINDIA": ["Bank of India"]}
     assert map_symbols(
