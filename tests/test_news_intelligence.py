@@ -68,6 +68,18 @@ def test_collect_once_deduplicates_and_persists_symbol_context(tmp_path):
     assert events[0]["execution_authority"] is False
 
 
+def test_reserve_bank_of_india_name_does_not_match_bank_of_india_company_alias():
+    aliases = {"BANKINDIA": ["Bank of India"]}
+    assert map_symbols(
+        "Reserve Bank of India publishes weekly statistical supplement",
+        aliases,
+    ) == []
+    assert map_symbols(
+        "RBI imposes restrictions on Bank of India",
+        aliases,
+    ) == ["BANKINDIA"]
+
+
 def test_collect_once_does_not_map_company_mentioned_only_in_regulator_summary(tmp_path):
     db = tmp_path / "news.sqlite3"
     xml = b'''<?xml version="1.0"?><rss><channel><item>
