@@ -502,3 +502,67 @@ def test_configured_aliases_reject_non_list_values():
         load_configured_symbol_aliases(
             aliases_json='{"INFY": "Infosys Limited"}'
         )
+
+
+def test_curated_nse_issuer_mapping_validation_matrix():
+    aliases = {
+        "INFY": ["Infosys Limited"],
+        "TCS": ["Tata Consultancy Services"],
+        "HDFCBANK": ["HDFC Bank Limited"],
+        "ICICIBANK": ["ICICI Bank Limited"],
+        "RELIANCE": ["Reliance Industries Limited"],
+        "SBIN": ["State Bank of India"],
+        "LT": ["Larsen & Toubro Limited"],
+        "BHARTIARTL": ["Bharti Airtel Limited"],
+        "HINDUNILVR": ["Hindustan Unilever Limited"],
+        "AXISBANK": ["Axis Bank Limited"],
+    }
+    cases = [
+        ("Infosys Ltd. wins a contract", ["INFY"]),
+        ("Tata Consultancy Services announces results", ["TCS"]),
+        ("HDFC Bank Limited reports earnings", ["HDFCBANK"]),
+        ("ICICI Bank Ltd announces dividend", ["ICICIBANK"]),
+        ("Reliance Industries Limited wins an order", ["RELIANCE"]),
+        ("State Bank of India announces results", ["SBIN"]),
+        ("Larsen and Toubro Limited secures contract", ["LT"]),
+        ("Bharti Airtel Ltd announces expansion", ["BHARTIARTL"]),
+        ("Hindustan Unilever Limited reports revenue", ["HINDUNILVR"]),
+        ("Axis Bank Limited announces results", ["AXISBANK"]),
+        ("Reliance on policy support improves", []),
+        ("The axis of the issue remains unclear", []),
+        ("State bank liquidity improves", []),
+    ]
+    for headline, expected in cases:
+        assert map_symbols(headline, aliases) == expected, headline
+
+
+def test_alias_audit_reports_catalogue_coverage_and_name_collisions_read_only(tmp_path):
+    from decimal import Decimal
+    from instruments import AssetClass, Instrument, InstrumentStore, InstrumentType, Market
+    from news_intelligence.alias_audit import audit_instrument_aliases
+
+    path = tmp_path / "instruments.db"
+    store = InstrumentStore(path)
+    def instrument(instrument_id, symbol, company_name):
+        return Instrument(
+            instrument_id=instrument_id, symbol=symbol, market=Market.INDIA,
+            exchange="NSE", segment="CASH", asset_class=AssetClass.EQUITY,
+            instrument_type=InstrumentType.SPOT, currency="INR",
+            timezone="Asia/Kolkata", tick_size=Decimal("0.05"),
+            company_name=company_name,
+        )
+    store.save_many([
+        instrument("A", "AAA", "Shared Holdings Limited"),
+        instrument("B", "BBB", "Shared Holdings Ltd."),
+        instrument("C", "CCC", None),
+    ])
+    before = len(store)
+    report = audit_instrument_aliases(path)
+    assert report["read_only"] is True
+    assert report["active_nse_cash_equity_rows"] == 3
+    assert report["distinct_symbols"] == 3
+    assert report["symbols_with_company_names"] == 2
+    assert report["rows_missing_company_names"] == 1
+    assert report["normalized_alias_collision_count"] == 1
+    assert report["alias_collisions"][0]["symbols"] == ["AAA", "BBB"]
+    assert len(store) == before
