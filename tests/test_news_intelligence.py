@@ -563,6 +563,8 @@ def test_alias_audit_reports_catalogue_coverage_and_name_collisions_read_only(tm
     assert report["distinct_symbols"] == 3
     assert report["symbols_with_company_names"] == 2
     assert report["rows_missing_company_names"] == 1
+    assert report["news_alias_eligible_distinct_symbols"] == 2
+    assert report["unnamed_rows_excluded_from_news_aliases"] == 1
     assert report["normalized_alias_collision_count"] == 1
     assert report["alias_collisions"][0]["symbols"] == ["AAA", "BBB"]
     assert report["missing_name_samples"][0]["symbol"] == "CCC"
