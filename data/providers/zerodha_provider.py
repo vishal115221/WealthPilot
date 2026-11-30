@@ -169,11 +169,14 @@ class ZerodhaMarketDataProvider:
     ) -> dict:
         if not symbols:
             raise ValueError("Provide at least one trading symbol.")
-        for symbol in symbols:
-            effective_exchange = (
-                str(symbol).split(":", 1)[0]
-                if ":" in str(symbol) else exchange
-            )
+        # All symbols in a normal batch share one exchange/segment policy.
+        # Validate once per distinct exchange, not once per symbol.
+        effective_exchanges = {
+            str(symbol).split(":", 1)[0].upper()
+            if ":" in str(symbol) else str(exchange).upper()
+            for symbol in symbols
+        }
+        for effective_exchange in effective_exchanges:
             _require_exchange_capability(
                 effective_exchange, segment_id=segment_id,
                 capability_db_path=capability_db_path,
@@ -203,12 +206,17 @@ class ZerodhaMarketDataProvider:
 
         normalized = []
         seen = set()
-        for symbol in symbols:
-            effective_exchange = str(symbol).split(":", 1)[0] if ":" in str(symbol) else exchange
+        effective_exchanges = {
+            str(symbol).split(":", 1)[0].upper()
+            if ":" in str(symbol) else str(exchange).upper()
+            for symbol in symbols
+        }
+        for effective_exchange in effective_exchanges:
             _require_exchange_capability(
                 effective_exchange, segment_id=segment_id,
                 capability_db_path=capability_db_path,
             )
+        for symbol in symbols:
             qualified = _exchange_symbol(symbol, exchange)
             if qualified not in seen:
                 seen.add(qualified)
