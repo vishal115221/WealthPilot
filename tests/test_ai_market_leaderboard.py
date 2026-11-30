@@ -5,6 +5,7 @@ import pytest
 
 from ai_layer.market_leaderboard import (
     fetch_nse_daily_leaderboard,
+    format_daily_leaderboard_answer,
     is_daily_leaderboard_question,
 )
 
@@ -28,6 +29,58 @@ def test_detects_daily_winner_and_loser_questions():
     # Short follow-up prompts inherit the current-session default.
     assert is_daily_leaderboard_question("give only for top gainers")
     assert is_daily_leaderboard_question("show top gainers")
+
+
+
+def test_deterministic_renderer_uses_laggards_for_top_losers():
+    data = {
+        "status": "COMPLETED",
+        "market_date": "2026-11-30",
+        "as_of": "2026-11-30T15:30:00+05:30",
+        "source": "Zerodha Kite quote snapshots",
+        "universe_count": 2000,
+        "quoted_count": 2000,
+        "coverage_complete": True,
+        "excluded_count": 12,
+        "leaders": [
+            {"symbol": "WINNER", "last_price": 120, "previous_close": 100,
+             "change_pct": 20.0, "volume": 10000, "quote_date": "2026-11-30"},
+        ],
+        "laggards": [
+            {"symbol": "LOSER1", "last_price": 80, "previous_close": 100,
+             "change_pct": -20.0, "volume": 5000, "quote_date": "2026-11-30"},
+            {"symbol": "LOSER2", "last_price": 90, "previous_close": 100,
+             "change_pct": -10.0, "volume": 3000, "quote_date": "2026-11-30"},
+        ],
+        "anomalies_requiring_review": [],
+    }
+
+    answer = format_daily_leaderboard_answer(data, "top 10 losers", limit=10)
+
+    assert "Top NSE active-stock losers" in answer
+    assert "LOSER1" in answer and "LOSER2" in answer
+    assert "WINNER" not in answer
+    assert "-20.00%" in answer
+    assert "2,000/2,000 eligible symbols quoted" in answer
+
+
+def test_deterministic_renderer_marks_partial_coverage_provisional():
+    data = {
+        "status": "PARTIAL",
+        "market_date": "2026-11-30",
+        "as_of": "2026-11-30T15:30:00+05:30",
+        "universe_count": 2000,
+        "quoted_count": 1500,
+        "coverage_complete": False,
+        "laggards": [],
+        "leaders": [],
+    }
+
+    answer = format_daily_leaderboard_answer(data, "top losers")
+
+    assert "Partial — provisional ranking" in answer
+    assert "not a definitive market-wide ranking" in answer
+
 
 
 def test_does_not_route_general_stock_questions_to_leaderboard():
