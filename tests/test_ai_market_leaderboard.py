@@ -95,6 +95,7 @@ def test_leaderboard_excludes_inav_etf_and_rights_entitlement_rows(monkeypatch):
                 Instrument("SETFGOINAV", "SETF GOLD"),
                 Instrument("NIFTYBEES", "NIPPON INDIA ETF NIFTY 50"),
                 Instrument("PRAXIS-RE3-BE", "PRAXIS HOME RETAIL LIMITED"),
+                Instrument("815TACA29-N0", "TATA CAPITAL LIMITED NCD"),
             ]
 
     class Provider:
@@ -120,9 +121,10 @@ def test_leaderboard_excludes_inav_etf_and_rights_entitlement_rows(monkeypatch):
     assert [row["symbol"] for row in result["leaders"]] == ["INFY"]
     assert result["universe_count"] == 1
     assert result["eligible_stock_count"] == 1
-    assert result["excluded_count"] == 3
+    assert result["excluded_count"] == 4
     assert {row["reason"] for row in result["excluded_instruments"]} == {
         "inav_ticker", "fund_or_etf_name", "rights_entitlement",
+        "debt_security_series",
     }
 
 
