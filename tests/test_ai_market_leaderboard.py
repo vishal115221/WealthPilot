@@ -75,6 +75,57 @@ def test_fetches_and_ranks_nse_quote_snapshots(monkeypatch):
 
 
 
+
+def test_leaderboard_excludes_inav_etf_and_rights_entitlement_rows(monkeypatch):
+    monkeypatch.setattr(
+        "ai_layer.market_leaderboard.require_capabilities",
+        lambda *args, **kwargs: None,
+    )
+
+    class Instrument:
+        def __init__(self, symbol, company_name=None):
+            self.provider_symbol = symbol
+            self.symbol = symbol
+            self.company_name = company_name
+
+    class Store:
+        def list_instruments(self, **kwargs):
+            return [
+                Instrument("INFY", "INFOSYS LIMITED"),
+                Instrument("SETFGOINAV", "SETF GOLD"),
+                Instrument("NIFTYBEES", "NIPPON INDIA ETF NIFTY 50"),
+                Instrument("PRAXIS-RE3-BE", "PRAXIS HOME RETAIL LIMITED"),
+            ]
+
+    class Provider:
+        def get_quotes_batched(self, symbols, **kwargs):
+            assert symbols == ["INFY"]
+            return {
+                "complete": True,
+                "batch_errors": [],
+                "quotes": {
+                    "NSE:INFY": {
+                        "last_price": 110, "ohlc": {"close": 100},
+                        "volume": 1000, "timestamp": "2026-11-30T15:29:00+05:30",
+                    },
+                },
+            }
+
+    result = fetch_nse_daily_leaderboard(
+        instrument_store=Store(),
+        provider=Provider(),
+        now=datetime(2026, 11, 30, 15, 30, tzinfo=ZoneInfo("Asia/Kolkata")),
+    )
+
+    assert [row["symbol"] for row in result["leaders"]] == ["INFY"]
+    assert result["universe_count"] == 1
+    assert result["eligible_stock_count"] == 1
+    assert result["excluded_count"] == 3
+    assert {row["reason"] for row in result["excluded_instruments"]} == {
+        "inav_ticker", "fund_or_etf_name", "rights_entitlement",
+    }
+
+
 def test_extreme_daily_move_is_flagged_not_named_as_market_winner(monkeypatch):
     monkeypatch.setattr(
         "ai_layer.market_leaderboard.require_capabilities",
