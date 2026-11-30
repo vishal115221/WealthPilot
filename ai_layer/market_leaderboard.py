@@ -33,6 +33,10 @@ def _is_regular_listed_equity(instrument):
         return False, "inav_ticker"
     if re.search(r"(?:^|-)RE\d+(?:-BE)?$", symbol):
         return False, "rights_entitlement"
+    # NSE debt/NCD securities use dedicated series such as N0, N1, etc.
+    # They can appear in broker dumps beside cash equities but are not stocks.
+    if re.search(r"-N[0-9]$", symbol):
+        return False, "debt_security_series"
     fund_terms = (
         "ETF", "EXCHANGE TRADED FUND", "MUTUAL FUND",
         "INDEX FUND", "GOLD FUND", "SILVER FUND",
