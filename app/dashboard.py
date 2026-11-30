@@ -3554,6 +3554,54 @@ def render_ai_assistant():
                         "conversation_history": conversation_context,
                     }
                     requested_horizon = market_research_horizon(question)
+                    # Daily winner/loser questions need quote snapshots, not
+                    # a generic LLM answer or the historical strategy scanner.
+                    from ai_layer.market_leaderboard import (
+                        is_daily_leaderboard_question,
+                        fetch_nse_daily_leaderboard,
+                    )
+                    if is_daily_leaderboard_question(question):
+                        leaderboard_progress = st.empty()
+                        try:
+                            leaderboard_progress.caption(
+                                "Checking current Zerodha NSE quote snapshots across the active cash-equity catalogue..."
+                            )
+                            leaderboard = fetch_nse_daily_leaderboard()
+                            market_context["nse_daily_leaderboard"] = leaderboard
+                            market_context["market_data_instructions"] = (
+                                "The user asked for today's market winner/loser. Use only "
+                                "nse_daily_leaderboard. Rank by supplied daily change_pct, "
+                                "not by AI opinion. State market_date, as_of, source, "
+                                "quoted_count/universe_count and coverage_complete. "
+                                "If coverage is partial, explicitly call the list provisional "
+                                "and never claim a definitive market-wide winner. If no quotes "
+                                "are available, state that the data could not be retrieved. "
+                                "Do not infer missing prices, volumes, timestamps or symbols. "
+                                "This is descriptive market data, not a recommendation or trade signal."
+                            )
+                            leaderboard_progress.caption(
+                                f"NSE quote coverage: {leaderboard.get('quoted_count', 0):,}/"
+                                f"{leaderboard.get('universe_count', 0):,} symbols · "
+                                f"{leaderboard.get('status', 'UNKNOWN')}"
+                            )
+                        except Exception as market_data_error:
+                            market_context["nse_daily_leaderboard"] = {
+                                "status": "UNAVAILABLE",
+                                "error": (
+                                    f"{type(market_data_error).__name__}: "
+                                    f"{str(market_data_error)[:240]}"
+                                ),
+                                "source": "Zerodha Kite quote snapshots",
+                                "research_only": True,
+                                "execution_authority": False,
+                            }
+                            market_context["market_data_instructions"] = (
+                                "The user asked for today's market winner/loser, but "
+                                "the live quote lookup failed. Report the supplied error "
+                                "clearly. Do not guess a winner or substitute stale historical data."
+                            )
+                        finally:
+                            leaderboard_progress.empty()
                     if requested_horizon == "FNO":
                         from scanner.fno_scanner import (
                             analyze_fno_opportunities, scan_zerodha_fno_universe,
