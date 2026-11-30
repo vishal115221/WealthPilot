@@ -249,16 +249,17 @@ def classify_event(title: str, summary: str = "", source_domain: str = "") -> di
 
 
 def map_symbols(text: str, symbol_aliases: dict[str, list[str]] | None = None) -> list[str]:
-    """Match company aliases case-insensitively; require uppercase for ticker tokens.
+    """Match unique company aliases case-insensitively; require uppercase ticker tokens.
 
-    Many NSE tickers are ordinary English words (for example RELIANCE), so a
-    case-insensitive ticker match creates false positives in normal prose.
+    Ambiguous issuer names shared by multiple instruments are deliberately not
+    assigned to any symbol. Explicit uppercase ticker tokens remain usable.
     """
     aliases = symbol_aliases or {}
+
     def normalize_match(value: str) -> str:
-        tokens = re.sub(r"[^A-Z0-9]+", " ", str(value).upper()).split()
-        # Broker masters and exchange headlines inconsistently expand common
-        # legal suffixes (e.g. "Infosys Limited" vs "Infosys Ltd.").
+        # "&" and "and" are interchangeable in common legal issuer names.
+        value = re.sub(r"\\s*&\\s*", " AND ", str(value))
+        tokens = re.sub(r"[^A-Z0-9]+", " ", value.upper()).split()
         tokens = ["LTD" if token == "LIMITED" else token for token in tokens]
         tokens = ["PVT" if token == "PRIVATE" else token for token in tokens]
         return " ".join(tokens)
@@ -267,20 +268,32 @@ def map_symbols(text: str, symbol_aliases: dict[str, list[str]] | None = None) -
     # "Bank of India" is a substring of the regulator's name "Reserve Bank
     # of India"; that regulator reference must not identify the listed bank.
     normalized = normalized.replace(" RESERVE BANK OF INDIA ", " ")
-    found = set()
+
+    alias_owners: dict[str, set[str]] = {}
     for symbol, names in aliases.items():
         ticker = str(symbol).strip().upper()
-        # A ticker is considered explicit only when written in uppercase.
+        if not ticker:
+            continue
+        for name in names or []:
+            token = normalize_match(name)
+            if token:
+                alias_owners.setdefault(token, set()).add(ticker)
+
+    found = set()
+    for symbol in aliases:
+        ticker = str(symbol).strip().upper()
+        if not ticker:
+            continue
         ticker_pattern = re.compile(
             rf"(?<![A-Za-z0-9]){re.escape(ticker)}(?![A-Za-z0-9])"
         )
-        ticker_match = bool(ticker and ticker_pattern.search(text))
-        alias_match = False
-        for name in names or []:
-            token = normalize_match(name)
-            if token and f" {token} " in normalized:
-                alias_match = True
-                break
+        ticker_match = bool(ticker_pattern.search(text))
+        alias_match = any(
+            len(alias_owners.get(token, ())) == 1
+            and ticker in alias_owners[token]
+            and f" {token} " in normalized
+            for token in (normalize_match(name) for name in aliases.get(symbol) or [])
+        )
         if ticker_match or alias_match:
             found.add(ticker)
     return sorted(found)
