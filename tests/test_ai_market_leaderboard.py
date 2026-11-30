@@ -1,0 +1,98 @@
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from ai_layer.market_leaderboard import (
+    fetch_nse_daily_leaderboard,
+    is_daily_leaderboard_question,
+)
+
+
+def test_detects_daily_winner_and_loser_questions():
+    assert is_daily_leaderboard_question("which was the the winner stock for today")
+    assert is_daily_leaderboard_question("Show me today's top gainers")
+    assert is_daily_leaderboard_question("Which was the biggest loser this session?")
+
+
+def test_does_not_route_general_stock_questions_to_leaderboard():
+    assert not is_daily_leaderboard_question("Explain how RSI works")
+    assert not is_daily_leaderboard_question("Find swing trading stocks for next week")
+
+
+def test_fetches_and_ranks_nse_quote_snapshots(monkeypatch):
+    monkeypatch.setattr(
+        "ai_layer.market_leaderboard.require_capabilities",
+        lambda *args, **kwargs: None,
+    )
+
+    class Instrument:
+        def __init__(self, symbol):
+            self.provider_symbol = symbol
+            self.symbol = symbol
+
+    class Store:
+        def list_instruments(self, **kwargs):
+            return [Instrument("AAA"), Instrument("BBB"), Instrument("CCC")]
+
+    class Provider:
+        def get_quotes_batched(self, symbols, **kwargs):
+            assert symbols == ["AAA", "BBB", "CCC"]
+            return {
+                "complete": True,
+                "batch_errors": [],
+                "quotes": {
+                    "NSE:AAA": {"last_price": 110, "change": 10, "ohlc": {"close": 100}, "volume": 1000},
+                    "NSE:BBB": {"last_price": 95, "change": -5, "ohlc": {"close": 100}, "volume": 2000},
+                    "NSE:CCC": {"last_price": 104, "change": 4, "ohlc": {"close": 100}, "volume": 1500},
+                },
+            }
+
+    result = fetch_nse_daily_leaderboard(
+        instrument_store=Store(),
+        provider=Provider(),
+        now=datetime(2026, 11, 30, 15, 30, tzinfo=ZoneInfo("Asia/Kolkata")),
+    )
+
+    assert result["status"] == "COMPLETED"
+    assert result["coverage_complete"] is True
+    assert [item["symbol"] for item in result["leaders"]] == ["AAA", "CCC", "BBB"]
+    assert result["leaders"][0]["change_pct"] == 10
+    assert result["research_only"] is True
+    assert result["execution_authority"] is False
+
+
+def test_partial_quote_coverage_is_never_called_complete(monkeypatch):
+    monkeypatch.setattr(
+        "ai_layer.market_leaderboard.require_capabilities",
+        lambda *args, **kwargs: None,
+    )
+
+    class Instrument:
+        def __init__(self, symbol):
+            self.provider_symbol = symbol
+            self.symbol = symbol
+
+    class Store:
+        def list_instruments(self, **kwargs):
+            return [Instrument("AAA"), Instrument("BBB")]
+
+    class Provider:
+        def get_quotes_batched(self, symbols, **kwargs):
+            return {
+                "complete": False,
+                "batch_errors": [{"batch": 1, "error": "timeout"}],
+                "quotes": {
+                    "NSE:AAA": {"last_price": 110, "change": 10, "ohlc": {"close": 100}},
+                },
+            }
+
+    result = fetch_nse_daily_leaderboard(
+        instrument_store=Store(), provider=Provider()
+    )
+
+    assert result["status"] == "PARTIAL"
+    assert result["coverage_complete"] is False
+    assert result["quoted_count"] == 1
+    assert result["universe_count"] == 2
+    assert "Partial" in result["note"]
