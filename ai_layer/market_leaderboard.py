@@ -1,0 +1,124 @@
+"""Read-only NSE cash-equity daily leaders from Zerodha quote snapshots.
+
+This is a cross-sectional market leaderboard, not a prediction or trading signal.
+It never accesses orders, positions or account credentials for AI context.
+"""
+from __future__ import annotations
+
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from config.capabilities import require_capabilities
+from instruments.models import AssetClass, InstrumentType, Market
+from instruments.store import InstrumentStore
+from data.providers.zerodha_provider import ZerodhaMarketDataProvider
+
+IST = ZoneInfo("Asia/Kolkata")
+MAX_QUOTES_IN_CONTEXT = 15
+
+
+def is_daily_leaderboard_question(question: str) -> bool:
+    """Recognize requests for today's/this-session market winners and losers."""
+    if not isinstance(question, str):
+        return False
+    text = " ".join(question.lower().replace("-", " ").split())
+    terms = (
+        "winner stock", "winning stock", "top gainer", "top gainers",
+        "best performing stock", "best performer", "highest gainer",
+        "which stock gained", "which stock performed", "market winner",
+        "biggest gainer", "top loser", "top losers", "biggest loser",
+        "worst performing stock", "which stock was up",
+    )
+    temporal = any(term in text for term in ("today", "todays", "today's", "this session", "currently", "right now"))
+    return any(term in text for term in terms) and (temporal or "winner stock" in text or "top gainer" in text)
+
+
+def fetch_nse_daily_leaderboard(
+    *,
+    instrument_store=None,
+    provider=None,
+    now=None,
+    limit=MAX_QUOTES_IN_CONTEXT,
+):
+    """Fetch and rank available NSE cash-equity quote snapshots by daily change %.
+
+    Partial quote batches are reported as partial coverage and are never
+    described as a complete-market winner. Provider and store are injectable
+    for deterministic tests.
+    """
+    require_capabilities(("market.india", "exchange.nse", "segment.nse_cash"))
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50:
+        raise ValueError("limit must be an integer from 1 to 50.")
+    current = now or datetime.now(IST)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=IST)
+    else:
+        current = current.astimezone(IST)
+
+    store = instrument_store or InstrumentStore()
+    instruments = store.list_instruments(
+        market=Market.INDIA, exchange="NSE", segment="CASH",
+        asset_class=AssetClass.EQUITY, instrument_type=InstrumentType.SPOT,
+        active_only=True,
+    )
+    symbols = sorted({
+        str(item.provider_symbol or item.symbol).strip().upper()
+        for item in instruments if (item.provider_symbol or item.symbol)
+    })
+    if not symbols:
+        return {
+            "status": "NO_UNIVERSE", "message": "No active NSE cash-equity instruments are loaded.",
+            "universe_count": 0, "quoted_count": 0, "coverage_complete": False,
+            "leaders": [], "as_of": current.isoformat(), "source": "Zerodha Kite quote snapshots",
+        }
+
+    market_data = provider or ZerodhaMarketDataProvider()
+    snapshot = market_data.get_quotes_batched(symbols, exchange="NSE", batch_size=500)
+    quotes = snapshot.get("quotes") or {}
+    rows = []
+    for symbol in symbols:
+        quote = quotes.get(f"NSE:{symbol}") or quotes.get(symbol)
+        if not isinstance(quote, dict):
+            continue
+        try:
+            last = float(quote.get("last_price") or 0)
+            change_pct = float(quote.get("change"))
+            previous_close = float((quote.get("ohlc") or {}).get("close") or 0)
+        except (TypeError, ValueError):
+            continue
+        if last <= 0 or previous_close <= 0:
+            continue
+        rows.append({
+            "symbol": symbol,
+            "last_price": round(last, 2),
+            "previous_close": round(previous_close, 2),
+            "change_pct": round(change_pct, 2),
+            "change_inr": round(last - previous_close, 2),
+            "volume": int(quote.get("volume") or 0),
+            "quote_timestamp": (
+                quote.get("timestamp") or quote.get("last_trade_time")
+                or quote.get("last_trade_timestamp")
+            ),
+        })
+    rows.sort(key=lambda item: (item["change_pct"], item["volume"], item["symbol"]), reverse=True)
+    complete = bool(snapshot.get("complete")) and len(rows) == len(symbols)
+    status = "COMPLETED" if complete else ("PARTIAL" if rows else "NO_QUOTES")
+    return {
+        "status": status,
+        "as_of": current.isoformat(),
+        "market_date": current.date().isoformat(),
+        "source": "Zerodha Kite quote snapshots",
+        "universe_count": len(symbols),
+        "quoted_count": len(rows),
+        "coverage_complete": complete,
+        "batch_errors": (snapshot.get("batch_errors") or [])[:5],
+        "leaders": rows[:limit],
+        "laggards": sorted(rows, key=lambda item: (item["change_pct"], -item["volume"]))[:limit],
+        "research_only": True,
+        "execution_authority": False,
+        "note": (
+            "Complete coverage of the stored active NSE cash-equity catalogue."
+            if complete else
+            "Partial or missing quote coverage. Do not claim these are definitive market-wide winners."
+        ),
+    }
