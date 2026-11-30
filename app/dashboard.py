@@ -3210,42 +3210,143 @@ def render_trade_approval_inbox():
                 st.caption("This proposal is terminal and cannot be changed.")
 
 def render_fno_approval_inbox():
-    from trading_modes.derivative_trade_approval import decide_derivative_trade_proposal, list_derivative_trade_proposals, execute_approved_derivative_paper_proposal
+    from trading_modes.derivative_trade_approval import (
+        decide_derivative_trade_proposal,
+        list_derivative_trade_proposals,
+        execute_approved_derivative_paper_proposal,
+    )
     from trading_modes.runtime_settings import get_operating_mode
-    mode=get_operating_mode(default=settings.operating_mode)
-    page_header("F&O Approval Inbox","Options-only paper proposals · human approval · fresh quote and risk revalidation")
-    st.metric("Operating mode",mode)
-    if mode!="SEMI_AUTOMATED": st.warning("Set Operating mode to SEMI_AUTOMATED in the sidebar before approving and executing proposals.")
-    status=st.selectbox("Proposal status",["PENDING","APPROVED","REJECTED","EXPIRED","ALL"],key="wp_fno_approval_filter")
-    items=list_derivative_trade_proposals(state=None if status=="ALL" else status,limit=200)
-    if not items: st.info("No F&O proposals. Create one from a qualified option candidate in F&O Scanner."); return
+
+    mode = get_operating_mode(default=settings.operating_mode)
+    page_header(
+        "F&O Approval Inbox",
+        "Options-only Paper proposals · one explicit approval · automatic risk-checked Paper execution",
+    )
+    st.metric("Operating mode", mode)
+    if mode != "SEMI_AUTOMATED":
+        st.warning("Set Operating mode to SEMI_AUTOMATED in the sidebar before approving proposals.")
+
+    status = st.selectbox(
+        "Proposal status", ["PENDING", "APPROVED", "REJECTED", "EXPIRED", "ALL"],
+        key="wp_fno_approval_filter",
+    )
+    items = list_derivative_trade_proposals(
+        state=None if status == "ALL" else status, limit=200,
+    )
+    if not items:
+        st.info("No F&O proposals. WealthPilot will add qualified option candidates here when automatic scanning is running.")
+        return
+
+    def execute_paper_proposal(proposal_id, proposal):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        from brokers.zerodha.client import get_authenticated_client
+        from data.providers.zerodha_provider import ZerodhaMarketDataProvider
+
+        provider = ZerodhaMarketDataProvider(kite=get_authenticated_client())
+        key = f'NFO:{proposal["symbol"]}'
+        raw = provider.get_quote(
+            [key], exchange="NFO", segment_id="segment.nfo_options",
+        ).get(key) or {}
+        depth = raw.get("depth") or {}
+        buys = depth.get("buy") or []
+        sells = depth.get("sell") or []
+        stamp = raw.get("timestamp")
+        if not buys or not sells or stamp is None:
+            raise ValueError("Fresh quote must include bid, ask and exchange timestamp.")
+        return execute_approved_derivative_paper_proposal(
+            proposal_id,
+            quote={
+                "bid": buys[0].get("price"),
+                "ask": sells[0].get("price"),
+                "timestamp": stamp,
+            },
+            now=datetime.now(ZoneInfo("Asia/Kolkata")),
+        )
+
     for item in items:
-        pid,p=item["proposal_id"],item["proposal"]
-        with st.expander(f'{p["symbol"]} · {p["underlying"]} · {p["expiry"]} · {item["state"]}'):
-            st.write({"Right":p["option_right"],"Strike":p["strike"],"Lots":p["lots"],"Lot size":p["lot_size"],"Stop":p["stop_price"],"Research timestamp":p["data_as_of"],"Execution":item["execution_status"],"Paper order":item["execution_order_id"]})
-            for reason in p["rationale"]: st.write("• "+reason)
-            if item["state"]=="PENDING":
-                a,b=st.columns(2)
-                if a.button("Approve proposal",key=f"wp_fno_approve_{pid}",disabled=mode!="SEMI_AUTOMATED"):
-                    decide_derivative_trade_proposal(pid,"APPROVE",decided_by="dashboard_user",reason="Explicit approval in F&O Approval Inbox."); st.success("Approval recorded; no order executed yet."); st.rerun()
-                if b.button("Reject proposal",key=f"wp_fno_reject_{pid}",disabled=mode!="SEMI_AUTOMATED"):
-                    decide_derivative_trade_proposal(pid,"REJECT",decided_by="dashboard_user",reason="Rejected in F&O Approval Inbox."); st.info("Proposal rejected."); st.rerun()
-            if item["state"]=="APPROVED" and item["execution_status"]!="EXECUTED":
-                st.warning("Approval is consent only. Fresh quote and all paper risk checks run at execution.")
-                if st.button("Execute approved Paper entry",key=f"wp_fno_execute_{pid}",disabled=mode!="SEMI_AUTOMATED"):
+        proposal_id = item["proposal_id"]
+        proposal = item["proposal"]
+        with st.expander(
+            f'{proposal["symbol"]} · {proposal["underlying"]} · '
+            f'{proposal["expiry"]} · {item["state"]}'
+        ):
+            st.write({
+                "Right": proposal["option_right"],
+                "Strike": proposal["strike"],
+                "Lots": proposal["lots"],
+                "Lot size": proposal["lot_size"],
+                "Stop": proposal["stop_price"],
+                "Research timestamp": proposal["data_as_of"],
+                "Execution": item["execution_status"],
+                "Paper order": item["execution_order_id"],
+            })
+            for reason in proposal["rationale"]:
+                st.write("• " + reason)
+
+            if item["state"] == "PENDING":
+                approve_col, reject_col = st.columns(2)
+                if approve_col.button(
+                    "Approve & execute Paper trade",
+                    type="primary",
+                    key=f"wp_fno_approve_execute_{proposal_id}",
+                    disabled=mode != "SEMI_AUTOMATED",
+                ):
                     try:
-                        from datetime import datetime
-                        from zoneinfo import ZoneInfo
-                        from brokers.zerodha.client import get_authenticated_client
-                        from data.providers.zerodha_provider import ZerodhaMarketDataProvider
-                        provider=ZerodhaMarketDataProvider(kite=get_authenticated_client()); key=f'NFO:{p["symbol"]}'
-                        raw=provider.get_quote([key],exchange="NFO",segment_id="segment.nfo_options").get(key) or {}
-                        depth=raw.get("depth") or {}; buys=depth.get("buy") or []; sells=depth.get("sell") or []; stamp=raw.get("timestamp")
-                        if not buys or not sells or stamp is None: raise ValueError("Fresh quote must include bid, ask and exchange timestamp.")
-                        result=execute_approved_derivative_paper_proposal(pid,quote={"bid":buys[0].get("price"),"ask":sells[0].get("price"),"timestamp":stamp},now=datetime.now(ZoneInfo("Asia/Kolkata")))
-                        st.success(f'Paper fill: {result["quantity"]} units at ₹{result["execution_price"]:.2f}; order #{result["order_id"]}. No broker order placed.'); st.rerun()
-                    except Exception as exc: st.error(f"Paper execution blocked or failed: {exc}. No live order was placed.")
-            if item["execution_status"]=="EXECUTED": st.success(f'Executed in Paper ledger · order #{item["execution_order_id"]}')
+                        decision = decide_derivative_trade_proposal(
+                            proposal_id, "APPROVE", decided_by="dashboard_user",
+                            reason="Explicit approval for risk-checked Paper execution in F&O Approval Inbox.",
+                        )
+                        if decision.get("execution_performed"):
+                            raise RuntimeError("Unexpected execution occurred while recording approval.")
+                        result = execute_paper_proposal(proposal_id, proposal)
+                        st.success(
+                            f'Approved and Paper-filled: {result["quantity"]} units '
+                            f'at ₹{result["execution_price"]:.2f}; order #{result["order_id"]}. '
+                            "No broker order placed."
+                        )
+                        st.rerun()
+                    except Exception as exc:
+                        st.error(
+                            f"Approval may be recorded but Paper execution was blocked: {exc}. "
+                            "Check proposal status before retrying. No live broker order was placed."
+                        )
+                if reject_col.button(
+                    "Reject proposal",
+                    key=f"wp_fno_reject_{proposal_id}",
+                    disabled=mode != "SEMI_AUTOMATED",
+                ):
+                    try:
+                        decide_derivative_trade_proposal(
+                            proposal_id, "REJECT", decided_by="dashboard_user",
+                            reason="Rejected in F&O Approval Inbox.",
+                        )
+                        st.info("Proposal rejected. No order was placed.")
+                        st.rerun()
+                    except Exception as exc:
+                        st.error(f"Rejection failed: {exc}")
+
+            elif item["state"] == "APPROVED" and item["execution_status"] != "EXECUTED":
+                st.warning(
+                    "Approval is recorded, but execution did not complete. "
+                    "A retry rechecks fresh quotes and every Paper risk gate."
+                )
+                if st.button(
+                    "Retry approved Paper execution",
+                    key=f"wp_fno_execute_{proposal_id}",
+                    disabled=mode != "SEMI_AUTOMATED",
+                ):
+                    try:
+                        result = execute_paper_proposal(proposal_id, proposal)
+                        st.success(
+                            f'Paper fill: {result["quantity"]} units at '
+                            f'₹{result["execution_price"]:.2f}; order #{result["order_id"]}.'
+                        )
+                        st.rerun()
+                    except Exception as exc:
+                        st.error(f"Paper execution blocked or failed: {exc}. No live order was placed.")
+            elif item["execution_status"] == "EXECUTED":
+                st.success(f'Executed in Paper ledger · order #{item["execution_order_id"]}')
 
 
 def render_orders():
