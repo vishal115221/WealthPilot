@@ -38,8 +38,9 @@ def is_daily_leaderboard_question(question: str) -> bool:
         r"best performing|highest gaining|biggest gainer|loser|losers|"
         r"biggest loser|worst performer|worst performing)\b"
     )
-    instrument_terms = r"\b(stock|stocks|share|shares|equity|equities|scrip)\b"
-    return bool(re.search(ranking_terms, text) and re.search(instrument_terms, text))
+    # "top gainers" / "top losers" are complete market-ranking requests;
+    # they do not need an explicit stock/share noun.
+    return bool(re.search(ranking_terms, text))
 
 
 def fetch_nse_daily_leaderboard(
