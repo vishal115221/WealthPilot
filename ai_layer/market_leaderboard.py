@@ -17,6 +17,31 @@ IST = ZoneInfo("Asia/Kolkata")
 MAX_QUOTES_IN_CONTEXT = 15
 
 
+def _is_regular_listed_equity(instrument):
+    """Exclude fund/iNAV and rights-entitlement rows from the stock universe.
+
+    Zerodha exposes ETFs and ordinary shares with the same NSE/EQ metadata,
+    so use conservative name/symbol classification in addition to store filters.
+    """
+    import re
+
+    symbol = str(instrument.provider_symbol or instrument.symbol or "").strip().upper()
+    name = str(getattr(instrument, "company_name", "") or "").strip().upper()
+    if not symbol:
+        return False, "missing_symbol"
+    if symbol.endswith("NAV"):
+        return False, "inav_ticker"
+    if re.search(r"(?:^|-)RE\\d+(?:-BE)?$", symbol):
+        return False, "rights_entitlement"
+    fund_terms = (
+        "ETF", "EXCHANGE TRADED FUND", "MUTUAL FUND",
+        "INDEX FUND", "GOLD FUND", "SILVER FUND",
+    )
+    if any(term in name for term in fund_terms):
+        return False, "fund_or_etf_name"
+    return True, None
+
+
 def is_daily_leaderboard_question(question: str) -> bool:
     """Recognize natural-language requests for today's/this-session leaders."""
     import re
@@ -77,14 +102,27 @@ def fetch_nse_daily_leaderboard(
         asset_class=AssetClass.EQUITY, instrument_type=InstrumentType.SPOT,
         active_only=True,
     )
+    eligible_instruments = []
+    excluded_instruments = []
+    for instrument in instruments:
+        eligible, reason = _is_regular_listed_equity(instrument)
+        if eligible:
+            eligible_instruments.append(instrument)
+        else:
+            excluded_instruments.append({
+                "symbol": str(instrument.provider_symbol or instrument.symbol or "").strip().upper(),
+                "reason": reason,
+            })
     symbols = sorted({
         str(item.provider_symbol or item.symbol).strip().upper()
-        for item in instruments if (item.provider_symbol or item.symbol)
+        for item in eligible_instruments
     })
     if not symbols:
         return {
             "status": "NO_UNIVERSE", "message": "No active NSE cash-equity instruments are loaded.",
             "universe_count": 0, "quoted_count": 0, "coverage_complete": False,
+            "excluded_count": len(excluded_instruments),
+            "excluded_instruments": excluded_instruments[:50],
             "leaders": [], "as_of": current.isoformat(), "source": "Zerodha Kite quote snapshots",
         }
 
@@ -170,6 +208,9 @@ def fetch_nse_daily_leaderboard(
         "market_date": current.date().isoformat(),
         "source": "Zerodha Kite quote snapshots",
         "universe_count": len(symbols),
+        "eligible_stock_count": len(symbols),
+        "excluded_count": len(excluded_instruments),
+        "excluded_instruments": excluded_instruments[:50],
         "quoted_count": len(rows),
         "coverage_complete": complete,
         "batch_errors": (snapshot.get("batch_errors") or [])[:5],
