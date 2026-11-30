@@ -66,7 +66,7 @@ def is_daily_leaderboard_question(question: str) -> bool:
         r"performing best|strongest performer|strongest performers|"
         r"high performer|high performers|"
         r"outperform(?:s|ed|ing|er|ers)?|underperform(?:s|ed|ing|er|ers)?|"
-        r"highest gaining|biggest gainer|loser|losers|performed worst|"
+        r"highest gaining|biggest gainer|loser|losers|looser|loosers|performed worst|"
         r"performing worst|biggest loser|worst performer|worst performers|"
         r"worst performing)\b"
     )
