@@ -8,10 +8,10 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 from collections import defaultdict
 from pathlib import Path
 
-from instruments.store import InstrumentStore
 
 
 def _normalize_alias(value: str) -> str:
@@ -33,15 +33,30 @@ def audit_instrument_aliases(instrument_db_path: str | Path = Path("data/instrum
             "normalized_alias_collision_count": 0, "alias_collisions": [],
         }
 
-    instruments = InstrumentStore(path).list_instruments(
-        market="INDIA", exchange="NSE", segment="CASH",
-        asset_class="EQUITY", instrument_type="SPOT", active_only=True,
-    )
+    uri = path.resolve().as_uri() + "?mode=ro"
+    with sqlite3.connect(uri, uri=True) as connection:
+        connection.row_factory = sqlite3.Row
+        columns = {row["name"] for row in connection.execute("PRAGMA table_info(instruments)")}
+        if not columns:
+            return {
+                "status": "INVALID_SCHEMA", "read_only": True,
+                "instrument_db_exists": True, "active_nse_cash_equity_rows": 0,
+                "distinct_symbols": 0, "symbols_with_company_names": 0,
+                "rows_missing_company_names": 0, "duplicate_symbol_rows": 0,
+                "normalized_alias_collision_count": 0, "alias_collisions": [],
+            }
+        name_column = "company_name" if "company_name" in columns else "NULL AS company_name"
+        rows = connection.execute(
+            "SELECT symbol, " + name_column + " FROM instruments "
+            "WHERE market='INDIA' AND exchange='NSE' AND segment='CASH' "
+            "AND asset_class='EQUITY' AND instrument_type='SPOT' AND active=1"
+        ).fetchall()
+
     symbol_rows = defaultdict(list)
     alias_symbols = defaultdict(set)
-    for instrument in instruments:
-        symbol = str(instrument.symbol or "").strip().upper()
-        name = str(instrument.company_name or "").strip()
+    for instrument in rows:
+        symbol = str(instrument["symbol"] or "").strip().upper()
+        name = str(instrument["company_name"] or "").strip()
         if symbol:
             symbol_rows[symbol].append(name)
         if symbol and name:
@@ -57,7 +72,7 @@ def audit_instrument_aliases(instrument_db_path: str | Path = Path("data/instrum
     return {
         "status": "COMPLETED", "read_only": True,
         "instrument_db_exists": True,
-        "active_nse_cash_equity_rows": len(instruments),
+        "active_nse_cash_equity_rows": len(rows),
         "distinct_symbols": len(symbol_rows),
         "symbols_with_company_names": sum(any(names) for names in symbol_rows.values()),
         "rows_missing_company_names": sum(not bool(name) for names in symbol_rows.values() for name in names),
