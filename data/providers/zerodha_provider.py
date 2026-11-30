@@ -332,6 +332,7 @@ class ZerodhaMarketDataProvider:
         oi: bool = False,
         capability_db_path=None,
         segment_id: str | None = None,
+        instrument_token: int | None = None,
     ) -> pd.DataFrame:
         """Fetch historical candles using explicit dates or a period such as 5y.
 
@@ -373,12 +374,17 @@ class ZerodhaMarketDataProvider:
             to_date = _as_ist_datetime(to_date, end=True)
         if from_date > to_date:
             raise ValueError("from_date must be on or before to_date.")
-        token = self.resolve_instrument_token(
-            symbol,
-            exchange=effective_exchange,
-            capability_db_path=capability_db_path,
-            segment_id=segment_id,
-        )
+        if instrument_token is None:
+            token = self.resolve_instrument_token(
+                symbol,
+                exchange=effective_exchange,
+                capability_db_path=capability_db_path,
+                segment_id=segment_id,
+            )
+        else:
+            if isinstance(instrument_token, bool) or not isinstance(instrument_token, int) or instrument_token <= 0:
+                raise ValueError("instrument_token must be a positive integer.")
+            token = instrument_token
         kite_interval = KITE_INTERVALS[interval]
         max_chunk_days = {
             "minute": 25,
