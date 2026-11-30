@@ -251,9 +251,23 @@ def scan_fno_universe(store: InstrumentStore, *, horizon="INTRADAY",
                 })
 
     results.sort(key=lambda x: (x["status"] == "RESEARCH_CANDIDATE", x.get("score", 0)), reverse=True)
+    # Keep the scan outcome explainable: each underlying ends in one explicit
+    # status, while fetch/classification exceptions are counted separately.
+    status_counts = {}
+    rejection_examples = {}
+    for row in results:
+        status = str(row.get("status") or "UNKNOWN")
+        status_counts[status] = status_counts.get(status, 0) + 1
+        if status != "RESEARCH_CANDIDATE" and len(rejection_examples.get(status, [])) < 3:
+            example = {"underlying": row.get("underlying")}
+            if row.get("contract_error"):
+                example["detail"] = str(row["contract_error"])[:180]
+            rejection_examples.setdefault(status, []).append(example)
     return {"horizon": horizon, "universe_count": len(underlyings),
             "setup_count": sum(x["direction"] != "NEUTRAL" for x in results),
             "candidate_count": sum(x["status"] == "RESEARCH_CANDIDATE" for x in results),
+            "status_counts": dict(sorted(status_counts.items())),
+            "rejection_examples": rejection_examples,
             "results": results, "errors": errors,
             "data_source": "Zerodha Kite; NSE underlying + NFO contract data", "research_only": True}
 
