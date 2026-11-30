@@ -31,7 +31,7 @@ def _is_regular_listed_equity(instrument):
         return False, "missing_symbol"
     if symbol.endswith("NAV"):
         return False, "inav_ticker"
-    if re.search(r"(?:^|-)RE\\d+(?:-BE)?$", symbol):
+    if re.search(r"(?:^|-)RE\d+(?:-BE)?$", symbol):
         return False, "rights_entitlement"
     fund_terms = (
         "ETF", "EXCHANGE TRADED FUND", "MUTUAL FUND",
