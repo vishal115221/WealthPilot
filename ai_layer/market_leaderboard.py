@@ -28,8 +28,6 @@ def is_daily_leaderboard_question(question: str) -> bool:
         r"\b(today|todays|this session|right now|currently|at the moment)\b",
         text,
     ))
-    if not temporal:
-        return False
 
     # Match both "winner stock" and "which stock is winner today", as well as
     # common natural variants that put the instrument noun before the ranking.
@@ -43,9 +41,10 @@ def is_daily_leaderboard_question(question: str) -> bool:
         r"performing worst|biggest loser|worst performer|worst performers|"
         r"worst performing)\b"
     )
-    # "top gainers" / "top losers" are complete market-ranking requests;
-    # do not require an explicit stock/share noun. Include the common
-    # grammatical forms of outperform/underperform in the same stem match.
+    # A ranking request without a time qualifier defaults to the current
+    # trading session. This supports short follow-ups such as "only top
+    # gainers" after a user has already asked about today's market.
+    # Non-ranking research questions still fall through to normal chat.
     return bool(re.search(ranking_terms, text))
 
 
