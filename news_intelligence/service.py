@@ -255,7 +255,15 @@ def map_symbols(text: str, symbol_aliases: dict[str, list[str]] | None = None) -
     case-insensitive ticker match creates false positives in normal prose.
     """
     aliases = symbol_aliases or {}
-    normalized = f" {re.sub(r'[^A-Z0-9]+', ' ', text.upper())} "
+    def normalize_match(value: str) -> str:
+        tokens = re.sub(r"[^A-Z0-9]+", " ", str(value).upper()).split()
+        # Broker masters and exchange headlines inconsistently expand common
+        # legal suffixes (e.g. "Infosys Limited" vs "Infosys Ltd.").
+        tokens = ["LTD" if token == "LIMITED" else token for token in tokens]
+        tokens = ["PVT" if token == "PRIVATE" else token for token in tokens]
+        return " ".join(tokens)
+
+    normalized = f" {normalize_match(text)} "
     # "Bank of India" is a substring of the regulator's name "Reserve Bank
     # of India"; that regulator reference must not identify the listed bank.
     normalized = normalized.replace(" RESERVE BANK OF INDIA ", " ")
@@ -269,7 +277,7 @@ def map_symbols(text: str, symbol_aliases: dict[str, list[str]] | None = None) -
         ticker_match = bool(ticker and ticker_pattern.search(text))
         alias_match = False
         for name in names or []:
-            token = re.sub(r"[^A-Z0-9]+", " ", str(name).upper()).strip()
+            token = normalize_match(name)
             if token and f" {token} " in normalized:
                 alias_match = True
                 break
