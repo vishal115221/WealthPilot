@@ -3827,6 +3827,28 @@ def render_ai_assistant():
                                     "Research-only AI review. Budget reservations apply; "
                                     "partial coverage is reported if a batch cannot complete."
                                 )
+                            elif stage == "HISTORICAL_ANALYSIS_HEARTBEAT":
+                                inflight = state.get("inflight") or []
+                                longest = state.get("longest_request_seconds", 0)
+                                scan_progress.progress(
+                                    min(completed / total, 1.0),
+                                    text=(
+                                        f"{requested_horizon.title()} history: {completed:,}/{total:,} complete · "
+                                        f"{len(inflight)} requests active"
+                                    ),
+                                )
+                                active_text = ", ".join(
+                                    f"{item['symbol']} ({item['elapsed_seconds']:.0f}s)"
+                                    for item in sorted(
+                                        inflight,
+                                        key=lambda item: item.get("elapsed_seconds", 0),
+                                        reverse=True,
+                                    )[:4]
+                                )
+                                progress_text.caption(
+                                    f"Longest active request: {longest:.0f}s"
+                                    + (f" · In flight: {active_text}" if active_text else "")
+                                )
                             elif stage == "HISTORICAL_ANALYSIS_START":
                                 scan_progress.progress(
                                     0.0,
