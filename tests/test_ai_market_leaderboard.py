@@ -62,6 +62,50 @@ def test_fetches_and_ranks_nse_quote_snapshots(monkeypatch):
     assert result["execution_authority"] is False
 
 
+
+def test_extreme_daily_move_is_flagged_not_named_as_market_winner(monkeypatch):
+    monkeypatch.setattr(
+        "ai_layer.market_leaderboard.require_capabilities",
+        lambda *args, **kwargs: None,
+    )
+
+    class Instrument:
+        def __init__(self, symbol):
+            self.provider_symbol = symbol
+            self.symbol = symbol
+
+    class Store:
+        def list_instruments(self, **kwargs):
+            return [Instrument("NORMAL"), Instrument("OUTLIER")]
+
+    class Provider:
+        def get_quotes_batched(self, symbols, **kwargs):
+            return {
+                "complete": True,
+                "batch_errors": [],
+                "quotes": {
+                    "NSE:NORMAL": {
+                        "last_price": 120, "ohlc": {"close": 100},
+                        "volume": 10000, "timestamp": "2026-11-30T15:29:00+05:30",
+                    },
+                    "NSE:OUTLIER": {
+                        "last_price": 289, "ohlc": {"close": 10},
+                        "volume": 100, "timestamp": "2026-11-30T15:29:00+05:30",
+                    },
+                },
+            }
+
+    result = fetch_nse_daily_leaderboard(
+        instrument_store=Store(),
+        provider=Provider(),
+        now=datetime(2026, 11, 30, 15, 30, tzinfo=ZoneInfo("Asia/Kolkata")),
+    )
+
+    assert [row["symbol"] for row in result["leaders"]] == ["NORMAL"]
+    assert result["anomalies_requiring_review"][0]["symbol"] == "OUTLIER"
+    assert result["anomalies_requiring_review"][0]["change_pct"] == 2790.0
+
+
 def test_partial_quote_coverage_is_never_called_complete(monkeypatch):
     monkeypatch.setattr(
         "ai_layer.market_leaderboard.require_capabilities",
