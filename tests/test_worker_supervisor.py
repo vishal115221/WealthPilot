@@ -17,6 +17,7 @@ def test_supervisor_builds_explicit_paper_worker_commands():
     monitor = worker_command("monitor", interval_seconds=30)
     fno = worker_command("fno", interval_seconds=300)
     cash = worker_command("cash", interval_seconds=300)
+    instruments = worker_command("instruments", interval_seconds=21600)
 
     assert monitor[:3] == [sys.executable, "-m", "paper_trading.monitor_worker"]
     assert monitor[-2:] == ["--interval", "30"]
@@ -27,11 +28,14 @@ def test_supervisor_builds_explicit_paper_worker_commands():
     assert cash[:3] == [sys.executable, "-m", "scanner.cash_worker"]
     assert cash[-2:] == ["--interval", "300"]
     assert "--enable" in cash
+    assert instruments[:3] == [sys.executable, "-m", "instruments.refresh_worker"]
+    assert instruments[-2:] == ["--interval", "21600"]
+    assert "--enable" in instruments
 
 
 @pytest.mark.parametrize(
     ("name", "interval"),
-    [("monitor", 9), ("monitor", 301), ("fno", 59), ("fno", 1801), ("cash", 59), ("cash", 1801)],
+    [("monitor", 9), ("monitor", 301), ("fno", 59), ("fno", 1801), ("cash", 59), ("cash", 1801), ("instruments", 3599), ("instruments", 86401)],
 )
 def test_worker_command_rejects_invalid_intervals(name, interval):
     with pytest.raises(ValueError):
@@ -151,3 +155,27 @@ def test_supervisor_records_and_retries_worker_launch_failure(tmp_path, monkeypa
     assert worker["restart_count"] == 1
     assert worker["last_exit_code"] is None
     assert "simulated executable launch failure" in worker["last_error"]
+
+
+def test_instrument_refresh_worker_reconciles_both_exchanges(monkeypatch):
+    from types import SimpleNamespace
+    import instruments.refresh_worker as refresh
+
+    calls = []
+
+    def fake_refresh(client, store, *, exchange):
+        calls.append(exchange)
+        return SimpleNamespace(
+            received_count=10, imported_count=8, inserted_count=1,
+            updated_count=2, unchanged_count=5, deactivated_count=0,
+            skipped_count=2,
+        )
+
+    monkeypatch.setattr(refresh.ZerodhaInstrumentImporter, "fetch_and_refresh", fake_refresh)
+    result = refresh.run_refresh_cycle(client=object(), store=object())
+
+    assert calls == ["NSE", "NFO"]
+    assert result["status"] == "COMPLETED"
+    assert result["exchanges"]["NSE"]["imported"] == 8
+    assert result["exchanges"]["NFO"]["status"] == "COMPLETED"
+    assert result["broker_orders_placed"] == 0
