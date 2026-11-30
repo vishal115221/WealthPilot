@@ -42,9 +42,9 @@ def test_fetches_and_ranks_nse_quote_snapshots(monkeypatch):
                 "complete": True,
                 "batch_errors": [],
                 "quotes": {
-                    "NSE:AAA": {"last_price": 110, "change": 10, "ohlc": {"close": 100}, "volume": 1000},
-                    "NSE:BBB": {"last_price": 95, "change": -5, "ohlc": {"close": 100}, "volume": 2000},
-                    "NSE:CCC": {"last_price": 104, "change": 4, "ohlc": {"close": 100}, "volume": 1500},
+                    "NSE:AAA": {"last_price": 110, "change": 10, "ohlc": {"close": 100}, "volume": 1000, "timestamp": "2026-11-30T15:29:00+05:30"},
+                    "NSE:BBB": {"last_price": 95, "change": -5, "ohlc": {"close": 100}, "volume": 2000, "timestamp": "2026-11-30T15:29:00+05:30"},
+                    "NSE:CCC": {"last_price": 104, "change": 4, "ohlc": {"close": 100}, "volume": 1500, "timestamp": "2026-11-30T15:29:00+05:30"},
                 },
             }
 
