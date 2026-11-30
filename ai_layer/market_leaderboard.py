@@ -77,6 +77,69 @@ def is_daily_leaderboard_question(question: str) -> bool:
     return bool(re.search(ranking_terms, text))
 
 
+def format_daily_leaderboard_answer(leaderboard, question, limit=10):
+    """Render verified quote rows directly; never ask an LLM to recreate rankings."""
+    import re
+
+    if not isinstance(leaderboard, dict):
+        return "Market leaderboard data is unavailable."
+    status = str(leaderboard.get("status") or "UNKNOWN").upper()
+    if status == "UNAVAILABLE":
+        detail = leaderboard.get("error") or "Zerodha quote retrieval failed."
+        return f"**Live NSE leaderboard unavailable.** {detail}"
+    rows_key = (
+        "laggards"
+        if re.search(r"\\b(loser|losers|looser|loosers|losing|decliner|decliners|declining|fell|falling)\\b", str(question).lower())
+        else "leaders"
+    )
+    rows = leaderboard.get(rows_key) or []
+    title = "Top NSE active-stock losers" if rows_key == "laggards" else "Top NSE active-stock gainers"
+    market_date = leaderboard.get("market_date") or "unknown"
+    as_of = leaderboard.get("as_of") or "unknown"
+    quoted = int(leaderboard.get("quoted_count") or 0)
+    universe = int(leaderboard.get("universe_count") or 0)
+    complete = bool(leaderboard.get("coverage_complete"))
+    coverage = "Complete" if complete else "Partial — provisional ranking"
+    lines = [
+        f"### {title} — {market_date}",
+        f"**Coverage:** {coverage} ({quoted:,}/{universe:,} eligible symbols quoted)",
+        f"**As of:** {as_of}  ",
+        f"**Source:** {leaderboard.get('source') or 'Zerodha Kite quote snapshots'}",
+    ]
+    if not rows:
+        lines.append("\nNo eligible, valid quote rows are available for this ranking.")
+    else:
+        lines.extend([
+            "",
+            "| Rank | Symbol | Last price | Previous close | Daily change | Volume | Quote date |",
+            "|---:|---|---:|---:|---:|---:|---|",
+        ])
+        for rank, row in enumerate(rows[:max(1, min(int(limit), 50))], start=1):
+            lines.append(
+                f"| {rank} | {row.get('symbol', '—')} | "
+                f"₹{float(row.get('last_price') or 0):,.2f} | "
+                f"₹{float(row.get('previous_close') or 0):,.2f} | "
+                f"{float(row.get('change_pct') or 0):+.2f}% | "
+                f"{int(row.get('volume') or 0):,} | {row.get('quote_date') or 'unknown'} |"
+            )
+    excluded = int(leaderboard.get("excluded_count") or 0)
+    if excluded:
+        lines.append(f"\nExcluded non-equity/ineligible instruments: {excluded:,}.")
+    anomalies = leaderboard.get("anomalies_requiring_review") or []
+    if anomalies:
+        lines.append(
+            f"\n{len(anomalies)} extreme-move instrument(s) were separated for manual review "
+            f"and are not included in this ranking."
+        )
+    if not complete:
+        lines.append(
+            "\n**Important:** Quote coverage is incomplete or stale. This is not a definitive "
+            "market-wide ranking; missing symbols may change the order."
+        )
+    lines.append("\nResearch data only — not a buy/sell recommendation.")
+    return "\n".join(lines)
+
+
 def fetch_nse_daily_leaderboard(
     *,
     instrument_store=None,
