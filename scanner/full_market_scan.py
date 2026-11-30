@@ -182,6 +182,24 @@ def run_full_nse_horizon_scan(
     # tests and offline runs). Only construct the authenticated Zerodha provider
     # when the scanner itself owns data retrieval.
     provider = ZerodhaMarketDataProvider() if candle_fetcher is None else None
+    # Download the NSE instrument master once and share its immutable token map
+    # with workers. Without this, each worker downloads/resolves the full master
+    # independently before its first candle request.
+    instrument_tokens = {}
+    instrument_master_error = None
+    if provider is not None:
+        try:
+            master = provider.get_instruments("NSE")
+            if {"tradingsymbol", "instrument_token"}.issubset(master.columns):
+                instrument_tokens = {
+                    str(row.tradingsymbol).strip().upper(): int(row.instrument_token)
+                    for row in master[["tradingsymbol", "instrument_token"]].itertuples(index=False)
+                    if str(row.tradingsymbol).strip() and int(row.instrument_token) > 0
+                }
+            else:
+                instrument_master_error = "NSE instrument master lacks tradingsymbol/instrument_token columns."
+        except Exception as exc:
+            instrument_master_error = f"{type(exc).__name__}: {str(exc)[:200]}"
 
     quote_screen = None
     scan_symbols = symbols
@@ -238,9 +256,13 @@ def run_full_nse_horizon_scan(
                 # kwargs also keeps lightweight injected provider adapters usable.
                 worker_provider = ZerodhaMarketDataProvider()
                 worker_state.provider = worker_provider
+            token = instrument_tokens.get(str(symbol).strip().upper())
+            if token is None and instrument_tokens:
+                raise LookupError(f"No NSE instrument token found for {symbol}.")
             return worker_provider.get_historical_candles(
                 symbol, period=period, interval=interval, exchange="NSE",
                 capability_db_path=capability_db_path,
+                instrument_token=token,
             )
 
     benchmark_error = None
@@ -412,6 +434,8 @@ def run_full_nse_horizon_scan(
         "horizon": selected_horizon,
         "universe_count": len(symbols),
         "quote_screen": quote_screen,
+        "instrument_master_symbols": len(instrument_tokens),
+        "instrument_master_error": instrument_master_error,
         "quote_screened_count": (quote_screen or {}).get("quoted_symbols", 0),
         "historical_analysis_universe_count": len(scan_symbols),
         "symbols_fetched": len(frames),
