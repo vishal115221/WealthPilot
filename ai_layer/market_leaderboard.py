@@ -40,7 +40,7 @@ def is_daily_leaderboard_question(question: str) -> bool:
         r"high performer|high performers|outperformer|outperformers|"
         r"highest gaining|biggest gainer|loser|losers|performed worst|"
         r"performing worst|biggest loser|worst performer|worst performers|"
-        r"worst performing|underperformer|underperformers)\b"
+        r"worst performing|underperformer|underperformers|underperforming)\b"
     )
     # "top gainers" / "top losers" are complete market-ranking requests;
     # they do not need an explicit stock/share noun.
