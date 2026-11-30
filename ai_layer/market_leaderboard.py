@@ -34,10 +34,13 @@ def is_daily_leaderboard_question(question: str) -> bool:
     # Match both "winner stock" and "which stock is winner today", as well as
     # common natural variants that put the instrument noun before the ranking.
     ranking_terms = (
-        r"\b(winner|winning|gainer|gainers|top performer|best performer|"
-        r"best performing|performed best|performing best|strongest performer|"
+        r"\b(winner|winning|gainer|gainers|top performer|top performers|"
+        r"best performer|best performers|best performing|performed best|"
+        r"performing best|strongest performer|strongest performers|"
+        r"high performer|high performers|outperformer|outperformers|"
         r"highest gaining|biggest gainer|loser|losers|performed worst|"
-        r"performing worst|biggest loser|worst performer|worst performing)\b"
+        r"performing worst|biggest loser|worst performer|worst performers|"
+        r"worst performing|underperformer|underperformers)\b"
     )
     # "top gainers" / "top losers" are complete market-ranking requests;
     # they do not need an explicit stock/share noun.
