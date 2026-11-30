@@ -135,6 +135,47 @@ def test_collect_once_maps_company_explicitly_named_in_regulator_headline(tmp_pa
     assert events[0]["symbols"] == ["BANKINDIA"]
 
 
+def test_mapping_audit_reports_false_positive_and_missed_mappings_read_only(tmp_path):
+    from news_intelligence.mapping_audit import audit_symbol_mappings
+
+    db = tmp_path / "news.sqlite3"
+    now = datetime.now(timezone.utc).isoformat()
+    store_events([
+        {
+            "title": "Infosys Ltd. wins a major contract",
+            "summary": "",
+            "url": "https://example.test/infosys",
+            "source_domain": "example.test",
+            "published_at": now,
+            "symbols": ["TCS"],
+            "feed_url": "https://example.test/rss",
+        },
+        {
+            "title": "TCS announces expansion",
+            "summary": "",
+            "url": "https://example.test/tcs",
+            "source_domain": "example.test",
+            "published_at": now,
+            "symbols": ["TCS"],
+            "feed_url": "https://example.test/rss",
+        },
+    ], db_path=db)
+
+    report = audit_symbol_mappings(
+        news_db_path=db,
+        instrument_db_path=tmp_path / "missing-instruments.db",
+        aliases_json='{"INFY": ["Infosys Limited"], "TCS": ["Tata Consultancy Services"]}',
+    )
+
+    assert report["read_only"] is True
+    assert report["events_audited"] == 2
+    assert report["mapping_mismatch_events"] == 1
+    assert report["stored_only_symbol_mappings"] == 1
+    assert report["newly_detected_symbol_mappings"] == 1
+    assert report["mismatch_samples"][0]["stored_only_symbols"] == ["TCS"]
+    assert report["mismatch_samples"][0]["newly_detected_symbols"] == ["INFY"]
+
+
 def test_candidate_news_context_is_exact_symbol_bounded_and_research_only(tmp_path):
     db = tmp_path / "news.sqlite3"
     now = datetime.now(timezone.utc)
