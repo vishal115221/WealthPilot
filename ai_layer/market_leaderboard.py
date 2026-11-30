@@ -25,7 +25,7 @@ def is_daily_leaderboard_question(question: str) -> bool:
         return False
     text = " ".join(question.lower().replace("-", " ").split())
     temporal = bool(re.search(
-        r"\\b(today|todays|this session|right now|currently|at the moment)\\b",
+        r"\b(today|todays|this session|right now|currently|at the moment)\b",
         text,
     ))
     if not temporal:
@@ -34,11 +34,11 @@ def is_daily_leaderboard_question(question: str) -> bool:
     # Match both "winner stock" and "which stock is winner today", as well as
     # common natural variants that put the instrument noun before the ranking.
     ranking_terms = (
-        r"\\b(winner|winning|gainer|gainers|top performer|best performer|"
+        r"\b(winner|winning|gainer|gainers|top performer|best performer|"
         r"best performing|highest gaining|biggest gainer|loser|losers|"
-        r"biggest loser|worst performer|worst performing)\\b"
+        r"biggest loser|worst performer|worst performing)\b"
     )
-    instrument_terms = r"\\b(stock|stocks|share|shares|equity|equities|scrip)\\b"
+    instrument_terms = r"\b(stock|stocks|share|shares|equity|equities|scrip)\b"
     return bool(re.search(ranking_terms, text) and re.search(instrument_terms, text))
 
 
