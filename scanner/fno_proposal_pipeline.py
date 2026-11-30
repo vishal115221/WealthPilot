@@ -396,12 +396,27 @@ def run_zerodha_fno_scan_to_approval_inbox(
         store=store,
         progress_callback=progress_callback,
     )
+    # Scanning the full F&O universe can take several minutes. The risk
+    # snapshot captured by the worker at cycle start is not suitable for the
+    # final 120-second freshness gate. Re-read the persisted tracker record
+    # immediately before proposal creation and timestamp validation at this
+    # point. Missing/stale records still fail closed in the proposal validator.
+    from paper_trading.derivative_ledger import (
+        DEFAULT_DB_PATH, get_derivative_daily_risk,
+    )
+    ledger_path = DEFAULT_DB_PATH if derivative_db_path is None else derivative_db_path
+    if not isinstance(daily_risk, dict) or not isinstance(daily_risk.get("trading_day"), str):
+        raise ValueError("A current derivative daily-risk snapshot is required.")
+    latest_risk = get_derivative_daily_risk(daily_risk["trading_day"], ledger_path)
+    if latest_risk is None:
+        raise ValueError("Persisted daily-risk snapshot is unavailable; proposals blocked.")
+    proposal_now = datetime.now(UTC)
     proposals = create_option_proposals_from_scan(
         scan_result,
-        now=now,
-        daily_risk=daily_risk,
+        now=proposal_now,
+        daily_risk=latest_risk,
         approval_db_path=approval_db_path,
-        derivative_db_path=derivative_db_path,
+        derivative_db_path=ledger_path,
         capability_db_path=capability_db_path,
         max_quote_age_seconds=max_quote_age_seconds,
         max_daily_risk_age_seconds=max_daily_risk_age_seconds,
