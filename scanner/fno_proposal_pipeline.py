@@ -79,16 +79,19 @@ def _create_option_proposals_from_scan_unlocked(
         raise ValueError("Only Zerodha F&O scan data can create derivative proposals.")
     if not isinstance(daily_risk.get("trading_day"), str):
         raise ValueError("Daily-risk trading_day is required.")
-    if daily_risk.get("breached") is not False:
-        raise ValueError("Daily-risk snapshot is breached or unavailable; proposals blocked.")
 
     ledger_path = DEFAULT_DB_PATH if derivative_db_path is None else derivative_db_path
+    # The monitor refreshes the persisted risk snapshot while the market scan
+    # is fetching candles/quotes. The caller's snapshot may therefore be older
+    # than the authoritative ledger row by the time proposal creation begins.
+    # Re-read the current row and validate that snapshot instead of rejecting
+    # a safe scan merely because updated_at/daily P&L changed during scanning.
     persisted_risk = get_derivative_daily_risk(daily_risk["trading_day"], ledger_path)
-    if persisted_risk is None or any(
-        persisted_risk.get(key) != daily_risk.get(key)
-        for key in ("trading_day", "daily_pnl", "loss_limit", "breached", "updated_at")
-    ):
-        raise ValueError("Daily-risk snapshot does not match the persisted Paper ledger record.")
+    if persisted_risk is None:
+        raise ValueError("Persisted daily-risk snapshot is unavailable; proposals blocked.")
+    daily_risk = persisted_risk
+    if daily_risk.get("breached") is not False:
+        raise ValueError("Persisted daily-risk snapshot is breached; proposals blocked.")
 
     # The tracker stores updated_at with SQLite CURRENT_TIMESTAMP in UTC,
     # which is intentionally naive; interpret that database field as UTC.
