@@ -35,8 +35,9 @@ def is_daily_leaderboard_question(question: str) -> bool:
     # common natural variants that put the instrument noun before the ranking.
     ranking_terms = (
         r"\b(winner|winning|gainer|gainers|top performer|best performer|"
-        r"best performing|highest gaining|biggest gainer|loser|losers|"
-        r"biggest loser|worst performer|worst performing)\b"
+        r"best performing|performed best|performing best|strongest performer|"
+        r"highest gaining|biggest gainer|loser|losers|performed worst|"
+        r"performing worst|biggest loser|worst performer|worst performing)\b"
     )
     # "top gainers" / "top losers" are complete market-ranking requests;
     # they do not need an explicit stock/share noun.
