@@ -86,12 +86,13 @@ def fetch_nse_daily_leaderboard(
             continue
         try:
             last = float(quote.get("last_price") or 0)
-            change_pct = float(quote.get("change"))
             previous_close = float((quote.get("ohlc") or {}).get("close") or 0)
         except (TypeError, ValueError):
             continue
         if last <= 0 or previous_close <= 0:
             continue
+        # Kite's quote.change is an absolute rupee move, not a percentage.
+        change_pct = ((last - previous_close) / previous_close) * 100.0
         quote_timestamp = (
             quote.get("timestamp") or quote.get("last_trade_time")
             or quote.get("last_trade_timestamp")
