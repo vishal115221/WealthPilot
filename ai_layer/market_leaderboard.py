@@ -39,6 +39,7 @@ def fetch_nse_daily_leaderboard(
     provider=None,
     now=None,
     limit=MAX_QUOTES_IN_CONTEXT,
+    progress_callback=None,
 ):
     """Fetch and rank available NSE cash-equity quote snapshots by daily change %.
 
@@ -73,7 +74,10 @@ def fetch_nse_daily_leaderboard(
         }
 
     market_data = provider or ZerodhaMarketDataProvider()
-    snapshot = market_data.get_quotes_batched(symbols, exchange="NSE", batch_size=500)
+    snapshot = market_data.get_quotes_batched(
+        symbols, exchange="NSE", batch_size=500,
+        progress_callback=progress_callback,
+    )
     quotes = snapshot.get("quotes") or {}
     rows = []
     for symbol in symbols:
