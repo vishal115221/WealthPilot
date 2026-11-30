@@ -34,16 +34,18 @@ def is_daily_leaderboard_question(question: str) -> bool:
     # Match both "winner stock" and "which stock is winner today", as well as
     # common natural variants that put the instrument noun before the ranking.
     ranking_terms = (
-        r"\b(winner|winning|gainer|gainers|top performer|top performers|"
+        r"\b(?:winner|winning|gainer|gainers|top performer|top performers|"
         r"best performer|best performers|best performing|performed best|"
         r"performing best|strongest performer|strongest performers|"
-        r"high performer|high performers|outperformer|outperformers|"
+        r"high performer|high performers|"
+        r"outperform(?:s|ed|ing|er|ers)?|underperform(?:s|ed|ing|er|ers)?|"
         r"highest gaining|biggest gainer|loser|losers|performed worst|"
         r"performing worst|biggest loser|worst performer|worst performers|"
-        r"worst performing|underperformer|underperformers|underperforming)\b"
+        r"worst performing)\b"
     )
     # "top gainers" / "top losers" are complete market-ranking requests;
-    # they do not need an explicit stock/share noun.
+    # do not require an explicit stock/share noun. Include the common
+    # grammatical forms of outperform/underperform in the same stem match.
     return bool(re.search(ranking_terms, text))
 
 
