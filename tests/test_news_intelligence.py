@@ -566,3 +566,19 @@ def test_alias_audit_reports_catalogue_coverage_and_name_collisions_read_only(tm
     assert report["normalized_alias_collision_count"] == 1
     assert report["alias_collisions"][0]["symbols"] == ["AAA", "BBB"]
     assert len(store) == before
+
+
+def test_issuer_alias_matching_normalizes_ampersand_to_and():
+    assert map_symbols(
+        "Larsen and Toubro Limited secures contract",
+        {"LT": ["Larsen & Toubro Limited"]},
+    ) == ["LT"]
+
+
+def test_ambiguous_company_alias_is_not_assigned_to_multiple_symbols():
+    aliases = {
+        "AAA": ["Shared Holdings Limited"],
+        "BBB": ["Shared Holdings Ltd."],
+    }
+    assert map_symbols("Shared Holdings Limited announces results", aliases) == []
+    assert map_symbols("AAA announces results", aliases) == ["AAA"]
