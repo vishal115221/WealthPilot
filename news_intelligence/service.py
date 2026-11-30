@@ -258,7 +258,7 @@ def map_symbols(text: str, symbol_aliases: dict[str, list[str]] | None = None) -
 
     def normalize_match(value: str) -> str:
         # "&" and "and" are interchangeable in common legal issuer names.
-        value = re.sub(r"\\s*&\\s*", " AND ", str(value))
+        value = re.sub(r"\s*&\s*", " AND ", str(value))
         tokens = re.sub(r"[^A-Z0-9]+", " ", value.upper()).split()
         tokens = ["LTD" if token == "LIMITED" else token for token in tokens]
         tokens = ["PVT" if token == "PRIVATE" else token for token in tokens]
