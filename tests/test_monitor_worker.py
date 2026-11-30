@@ -1,4 +1,6 @@
 from datetime import datetime
+
+import pytest
 from zoneinfo import ZoneInfo
 
 from paper_trading.ledger import initialize_ledger, get_paper_risk_audit
@@ -6,6 +8,16 @@ from paper_trading.monitor_worker import run_monitoring_cycle, _market_session_o
 
 
 IST = ZoneInfo("Asia/Kolkata")
+
+
+@pytest.fixture(autouse=True)
+def direct_paper_execution_uses_isolated_manual_mode(monkeypatch):
+    # These worker tests seed positions through the direct manual paper API.
+    # Production SEMI_AUTOMATED mode remains covered by authorization tests.
+    monkeypatch.setattr(
+        "paper_trading.derivative_execution.get_operating_mode",
+        lambda **kwargs: "MANUAL",
+    )
 
 
 def test_worker_does_not_connect_to_broker_when_no_positions(tmp_path):

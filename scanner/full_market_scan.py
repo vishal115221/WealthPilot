@@ -5,9 +5,10 @@ candle interval and evaluates only the strategies for its selected horizon.
 """
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from datetime import datetime
 from threading import local
+import time
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -182,6 +183,24 @@ def run_full_nse_horizon_scan(
     # tests and offline runs). Only construct the authenticated Zerodha provider
     # when the scanner itself owns data retrieval.
     provider = ZerodhaMarketDataProvider() if candle_fetcher is None else None
+    # Download the NSE instrument master once and share its immutable token map
+    # with workers. Without this, each worker downloads/resolves the full master
+    # independently before its first candle request.
+    instrument_tokens = {}
+    instrument_master_error = None
+    if provider is not None:
+        try:
+            master = provider.get_instruments("NSE")
+            if {"tradingsymbol", "instrument_token"}.issubset(master.columns):
+                instrument_tokens = {
+                    str(row.tradingsymbol).strip().upper(): int(row.instrument_token)
+                    for row in master[["tradingsymbol", "instrument_token"]].itertuples(index=False)
+                    if str(row.tradingsymbol).strip() and int(row.instrument_token) > 0
+                }
+            else:
+                instrument_master_error = "NSE instrument master lacks tradingsymbol/instrument_token columns."
+        except Exception as exc:
+            instrument_master_error = f"{type(exc).__name__}: {str(exc)[:200]}"
 
     quote_screen = None
     scan_symbols = symbols
@@ -238,9 +257,13 @@ def run_full_nse_horizon_scan(
                 # kwargs also keeps lightweight injected provider adapters usable.
                 worker_provider = ZerodhaMarketDataProvider()
                 worker_state.provider = worker_provider
+            token = instrument_tokens.get(str(symbol).strip().upper())
+            if token is None and instrument_tokens:
+                raise LookupError(f"No NSE instrument token found for {symbol}.")
             return worker_provider.get_historical_candles(
                 symbol, period=period, interval=interval, exchange="NSE",
                 capability_db_path=capability_db_path,
+                instrument_token=token,
             )
 
     benchmark_error = None
@@ -283,29 +306,68 @@ def run_full_nse_horizon_scan(
     with ThreadPoolExecutor(
         max_workers=max_workers, thread_name_prefix="wealthpilot-history"
     ) as executor:
-        futures = {executor.submit(fetch_one, symbol): symbol for symbol in scan_symbols}
-        for future in as_completed(futures):
-            symbol, frame, error = future.result()
-            completed += 1
-            if error is not None:
-                fetch_errors.append({
-                    "symbol": symbol, "horizon": selected_horizon, "error": str(error)
-                })
-            else:
-                if selected_horizon == "INTRADAY":
-                    frame = add_intraday_strategy_features(frame)
-                elif benchmark_frame is not None:
-                    frame = add_relative_strength(frame, benchmark_frame)
-                frames[symbol] = frame
+        pending_symbols = iter(scan_symbols)
+        futures = {}
 
-            if progress_callback is not None:
-                progress_callback({
-                    "stage": "HISTORICAL_ANALYSIS",
-                    "completed": completed, "total": total_symbols,
-                    "symbol": symbol, "symbols_fetched": len(frames),
-                    "failed": len(fetch_errors), "horizon": selected_horizon,
-                    "workers": max_workers,
-                })
+        def submit_next():
+            try:
+                symbol = next(pending_symbols)
+            except StopIteration:
+                return False
+            futures[executor.submit(fetch_one, symbol)] = {
+                "symbol": symbol, "started_at": time.monotonic(),
+            }
+            return True
+
+        for _ in range(min(max_workers, len(scan_symbols))):
+            submit_next()
+        while futures:
+            done, _ = wait(tuple(futures), timeout=1.0, return_when=FIRST_COMPLETED)
+            if not done:
+                if progress_callback is not None:
+                    now_monotonic = time.monotonic()
+                    inflight = [
+                        {
+                            "symbol": item["symbol"],
+                            "elapsed_seconds": round(now_monotonic - item["started_at"], 1),
+                        }
+                        for item in futures.values()
+                    ]
+                    progress_callback({
+                        "stage": "HISTORICAL_ANALYSIS_HEARTBEAT",
+                        "completed": completed, "total": total_symbols,
+                        "symbols_fetched": len(frames),
+                        "failed": len(fetch_errors), "horizon": selected_horizon,
+                        "workers": max_workers, "inflight": inflight,
+                        "longest_request_seconds": max(
+                            (item["elapsed_seconds"] for item in inflight), default=0,
+                        ),
+                    })
+                continue
+            for future in done:
+                futures.pop(future)
+                symbol, frame, error = future.result()
+                completed += 1
+                submit_next()
+                if error is not None:
+                    fetch_errors.append({
+                        "symbol": symbol, "horizon": selected_horizon, "error": str(error)
+                    })
+                else:
+                    if selected_horizon == "INTRADAY":
+                        frame = add_intraday_strategy_features(frame)
+                    elif benchmark_frame is not None:
+                        frame = add_relative_strength(frame, benchmark_frame)
+                    frames[symbol] = frame
+
+                if progress_callback is not None:
+                    progress_callback({
+                        "stage": "HISTORICAL_ANALYSIS",
+                        "completed": completed, "total": total_symbols,
+                        "symbol": symbol, "symbols_fetched": len(frames),
+                        "failed": len(fetch_errors), "workers": max_workers,
+                        "horizon": selected_horizon,
+                    })
 
     # Keep downstream evaluation and result serialization deterministic even
     # though network requests complete in arbitrary order.
@@ -385,7 +447,7 @@ def run_full_nse_horizon_scan(
         ai_input = {
             "horizon": selected_horizon,
             "candidate_count": len(candidates),
-            "candidates": candidates[:25],
+            "candidates": candidates,
             "chart_reviews": [
                 {key: value for key, value in review.items() if key != "chart_png"}
                 for review in chart_reviews
@@ -398,6 +460,7 @@ def run_full_nse_horizon_scan(
             ai_result = analyze_opportunities(
                 ai_input, ai_service=ai_service,
                 estimated_cost_inr=estimated_ai_cost_inr,
+                progress_callback=progress_callback,
             )
         except Exception as exc:
             ai_result = {
@@ -411,6 +474,8 @@ def run_full_nse_horizon_scan(
         "horizon": selected_horizon,
         "universe_count": len(symbols),
         "quote_screen": quote_screen,
+        "instrument_master_symbols": len(instrument_tokens),
+        "instrument_master_error": instrument_master_error,
         "quote_screened_count": (quote_screen or {}).get("quoted_symbols", 0),
         "historical_analysis_universe_count": len(scan_symbols),
         "symbols_fetched": len(frames),
@@ -438,7 +503,14 @@ def run_full_nse_horizon_scan(
         "ai_risks": ai_result.get("ai_risks", []) if ai_result else [],
         "ai_uncertainties": ai_result.get("ai_uncertainties", []) if ai_result else [],
         "ai_evidence_refs": ai_result.get("ai_evidence_refs", []) if ai_result else [],
-        "ai_candidate_scope": min(len(candidates), 25) if ai_service is not None else 0,
+        "ai_candidate_scope": ai_result.get("ai_candidate_scope", 0) if ai_result else 0,
+        "ai_candidate_total": ai_result.get("ai_candidate_total", 0) if ai_result else 0,
+        "ai_batches_completed": ai_result.get("ai_batches_completed", 0) if ai_result else 0,
+        "ai_batches_total": ai_result.get("ai_batches_total", 0) if ai_result else 0,
+        "ai_analysis_complete": ai_result.get("ai_analysis_complete", False) if ai_result else False,
+        "ai_global_ranking_complete": ai_result.get("ai_global_ranking_complete", False) if ai_result else False,
+        "ai_global_shortlist_complete": ai_result.get("ai_global_shortlist_complete", False) if ai_result else False,
+        "ai_batch_summaries": ai_result.get("ai_batch_summaries", []) if ai_result else [],
         "strategy_preferences_ignored": True,
         "research_only": True,
         "approval_eligible": False,

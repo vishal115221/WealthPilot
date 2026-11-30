@@ -18,6 +18,12 @@ def allow_engine_unit_tests(monkeypatch):
         "paper_trading.derivative_execution.require_capabilities",
         lambda *args, **kwargs: None,
     )
+    # Accounting tests exercise direct manual paper fills in isolation.
+    # Tests for SEMI_AUTOMATED explicitly override this boundary below.
+    monkeypatch.setattr(
+        "paper_trading.derivative_execution.get_operating_mode",
+        lambda **kwargs: "MANUAL",
+    )
 
 
 def future():

@@ -205,3 +205,27 @@ def test_store_search_and_paginate_instruments_in_sql(tmp_path):
     assert [item.symbol for item in store.list_instruments(
         search="inf", active_only=True
     )] == ["INFY"]
+
+
+def test_store_round_trips_verified_company_name_and_searches_it(tmp_path):
+    store = InstrumentStore(tmp_path / "instruments.db")
+    original = equity(company_name="Infosys Limited")
+    store.save(original)
+
+    loaded = store.get(original.instrument_id)
+    assert loaded.company_name == "Infosys Limited"
+    assert store.list_instruments(search="infosys", active_only=True)[0].symbol == "INFY"
+    assert store.count_instruments(search="infosys", active_only=True) == 1
+
+
+def test_existing_instrument_database_gets_additive_company_name_migration(tmp_path):
+    path = tmp_path / "legacy-instruments.db"
+    # Create the pre-company-name schema by initializing, then dropping the
+    # additive field to simulate a database created by an older release.
+    store = InstrumentStore(path)
+    with sqlite3.connect(path) as con:
+        con.execute("ALTER TABLE instruments DROP COLUMN company_name")
+    migrated = InstrumentStore(path)
+    columns = {row[1] for row in sqlite3.connect(path).execute("PRAGMA table_info(instruments)")}
+    assert "company_name" in columns
+    assert len(migrated) == 0

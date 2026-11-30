@@ -251,11 +251,273 @@ def scan_fno_universe(store: InstrumentStore, *, horizon="INTRADAY",
                 })
 
     results.sort(key=lambda x: (x["status"] == "RESEARCH_CANDIDATE", x.get("score", 0)), reverse=True)
+    # Keep the scan outcome explainable: each underlying ends in one explicit
+    # status, while fetch/classification exceptions are counted separately.
+    status_counts = {}
+    rejection_examples = {}
+    for row in results:
+        status = str(row.get("status") or "UNKNOWN")
+        status_counts[status] = status_counts.get(status, 0) + 1
+        if status != "RESEARCH_CANDIDATE" and len(rejection_examples.get(status, [])) < 3:
+            example = {"underlying": row.get("underlying")}
+            if row.get("contract_error"):
+                example["detail"] = str(row["contract_error"])[:180]
+            rejection_examples.setdefault(status, []).append(example)
     return {"horizon": horizon, "universe_count": len(underlyings),
             "setup_count": sum(x["direction"] != "NEUTRAL" for x in results),
             "candidate_count": sum(x["status"] == "RESEARCH_CANDIDATE" for x in results),
+            "status_counts": dict(sorted(status_counts.items())),
+            "rejection_examples": rejection_examples,
             "results": results, "errors": errors,
             "data_source": "Zerodha Kite; NSE underlying + NFO contract data", "research_only": True}
+
+
+def analyze_fno_opportunities(
+    scan_result: dict,
+    *,
+    ai_service,
+    estimated_cost_inr: float,
+    batch_size: int = 25,
+    progress_callback=None,
+) -> dict:
+    """AI-review every qualified option candidate in bounded research batches."""
+    if not isinstance(scan_result, dict) or scan_result.get("research_only") is not True:
+        raise ValueError("A research-only F&O scan result is required.")
+    if isinstance(batch_size, bool) or not isinstance(batch_size, int) or not 1 <= batch_size <= 50:
+        raise ValueError("batch_size must be an integer between 1 and 50.")
+    horizon = str(scan_result.get("horizon", "")).upper()
+    if horizon not in HORIZONS:
+        raise ValueError("F&O AI review requires a SWING or INTRADAY horizon.")
+    candidates = [
+        row for row in scan_result.get("results", [])
+        if isinstance(row, dict) and row.get("status") == "RESEARCH_CANDIDATE"
+    ]
+    candidates.sort(
+        key=lambda row: (
+            _number(row.get("confidence_score"), _number(row.get("score"), 0)) or 0,
+            str(row.get("underlying") or ""),
+        ),
+        reverse=True,
+    )
+    if not candidates:
+        return {
+            **scan_result,
+            "ai_analysis_performed": False,
+            "ai_analysis_complete": False,
+            "ai_global_ranking_complete": False,
+            "ai_global_shortlist_complete": False,
+            "ai_candidate_scope": 0,
+            "ai_candidate_total": 0,
+            "ai_batches_completed": 0,
+            "ai_batches_total": 0,
+            "ai_note": "No qualified option contracts passed quote, spread and premium-history checks.",
+            "approval_eligible": False,
+            "execution_performed": False,
+        }
+
+    def context_rows(rows):
+        return [{
+            "symbol": row.get("underlying"),
+            "strategy_id": "fno.options",
+            "strategy_name": "NSE stock options",
+            "horizon": horizon,
+            "score": row.get("confidence_score", row.get("score")),
+            "direction": row.get("direction"),
+            "recommendation": row.get("recommendation"),
+            "contract_symbol": row.get("contract_symbol"),
+            "expiry": row.get("expiry"),
+            "strike": row.get("strike"),
+            "entry_reference": row.get("entry_premium"),
+            "stop_loss_reference": row.get("premium_stop_loss"),
+            "target_reference": row.get("premium_target"),
+            "quote_timestamp": row.get("quote_timestamp"),
+            "premium_candle_timestamp": row.get("premium_candle_timestamp"),
+            "spread_pct": row.get("spread_pct"),
+            "volume": row.get("volume"),
+            "open_interest": row.get("open_interest"),
+            "confidence_type": row.get("confidence_type"),
+            "rationale": [row.get("reason")] if row.get("reason") else [],
+            "risk_sizing_status": "NOT_SIZED",
+            "approval_eligible": False,
+        } for row in rows]
+
+    batches = [
+        candidates[index:index + batch_size]
+        for index in range(0, len(candidates), batch_size)
+    ]
+    batch_results = []
+    evidence_refs, risks, uncertainties = [], [], []
+    total_cost = 0.0
+    last_budget_snapshot = None
+    ai_error = None
+    candidate_scope = 0
+
+    for number, batch in enumerate(batches, start=1):
+        if progress_callback:
+            progress_callback({
+                "stage": "AI_CANDIDATE_REVIEW",
+                "completed": number - 1,
+                "total": len(batches),
+                "candidate_scope": candidate_scope,
+                "candidate_total": len(candidates),
+            })
+        try:
+            from news_intelligence.service import build_candidate_news_context
+            batch_symbols = [str(row.get("underlying") or "").upper() for row in batch]
+            news_context = build_candidate_news_context(batch_symbols)
+        except Exception as news_error:
+            news_context = {
+                "status": "UNAVAILABLE",
+                "error": f"{type(news_error).__name__}: {str(news_error)[:160]}",
+                "events": [],
+                "research_only": True,
+                "execution_authority": False,
+            }
+        context = {
+            "news_intelligence": news_context,
+            "batch_number": number,
+            "batch_total": len(batches),
+            "candidate_batch_size": len(batch),
+            "candidate_total": len(candidates),
+            "strategy_candidates": context_rows(batch),
+            "instruction": (
+                "Compare and rank every qualified option contract in this batch. "
+                "Use only supplied spot/premium references, expiry, strike, spread, volume, "
+                "open interest and timestamps. Use exact-symbol news_intelligence as a cautious evidence overlay. Surface relevant unverified, negative or mixed events; never treat headlines as confirmed or assume they are not priced in. A DIRECTIONAL_SETUP without a qualified "
+                "contract is not an option recommendation. Futures are research metadata only. "
+                "Do not invent Greeks, prices, catalysts or probability. State stale/missing "
+                "evidence and do not approve, size or execute any trade."
+            ),
+        }
+        try:
+            result = ai_service.analyze(
+                task="COMPARE_RESEARCH_CANDIDATES",
+                signals=[],
+                estimated_cost_inr=estimated_cost_inr,
+                market_context=context,
+            )
+        except Exception as exc:
+            ai_error = f"Batch {number}/{len(batches)} failed: {type(exc).__name__}: {str(exc)[:240]}"
+            break
+        refs = list(result.brief.evidence_refs)
+        batch_risks = list(result.brief.risks)
+        batch_uncertainties = list(result.brief.uncertainties)
+        symbols = list(dict.fromkeys(str(row.get("underlying") or "").upper() for row in batch))
+        batch_results.append({
+            "batch_number": number,
+            "batch_total": len(batches),
+            "candidate_count": len(batch),
+            "symbols": symbols,
+            "summary": result.brief.summary,
+            "evidence_refs": refs,
+            "risks": batch_risks,
+            "uncertainties": batch_uncertainties,
+            "provider_cost_inr": float(result.provider_cost_inr),
+        })
+        candidate_scope += len(batch)
+        total_cost += float(result.provider_cost_inr)
+        last_budget_snapshot = result.budget_snapshot
+        evidence_refs.extend(refs)
+        risks.extend(batch_risks)
+        uncertainties.extend(batch_uncertainties)
+        if progress_callback:
+            progress_callback({
+                "stage": "AI_CANDIDATE_REVIEW",
+                "completed": number,
+                "total": len(batches),
+                "candidate_scope": candidate_scope,
+                "candidate_total": len(candidates),
+            })
+
+    analysis_complete = candidate_scope == len(candidates)
+    global_summary = None
+    global_ranking_complete = False
+    global_shortlist_complete = False
+    if analysis_complete and len(batches) == 1:
+        global_summary = batch_results[0]["summary"]
+        global_ranking_complete = True
+        global_shortlist_complete = True
+    elif analysis_complete and len(batches) > 1:
+        if progress_callback:
+            progress_callback({
+                "stage": "AI_CANDIDATE_SYNTHESIS",
+                "completed": 0,
+                "total": 1,
+                "candidate_scope": candidate_scope,
+                "candidate_total": len(candidates),
+            })
+        synthesis_context = {
+            "batch_findings": [{
+                "batch_number": item["batch_number"],
+                "candidate_count": item["candidate_count"],
+                "symbols": item["symbols"],
+                "summary": item["summary"][:700],
+                "risks": item["risks"][:5],
+                "uncertainties": item["uncertainties"][:5],
+            } for item in batch_results],
+            "strategy_candidates": context_rows(candidates[:batch_size]),
+            "candidate_total_evaluated": candidate_scope,
+            "instruction": (
+                "Synthesize all completed batch reviews and produce a global ranked shortlist "
+                "from the strongest supplied deterministic option candidates. State that all "
+                "qualified options were reviewed in batches but the global shortlist is limited "
+                "to the supplied deterministic leaders. Distinguish option contracts from "
+                "underlying-only directional setups. Do not invent Greeks, prices, or trade actions."
+            ),
+        }
+        try:
+            synthesis = ai_service.analyze(
+                task="COMPARE_RESEARCH_CANDIDATES",
+                signals=[],
+                estimated_cost_inr=estimated_cost_inr,
+                market_context=synthesis_context,
+            )
+            global_summary = synthesis.brief.summary
+            global_shortlist_complete = True
+            if progress_callback:
+                progress_callback({
+                    "stage": "AI_CANDIDATE_SYNTHESIS",
+                    "completed": 1,
+                    "total": 1,
+                    "candidate_scope": candidate_scope,
+                    "candidate_total": len(candidates),
+                })
+            total_cost += float(synthesis.provider_cost_inr)
+            last_budget_snapshot = synthesis.budget_snapshot
+            evidence_refs.extend(list(synthesis.brief.evidence_refs))
+            risks.extend(list(synthesis.brief.risks))
+            uncertainties.extend(list(synthesis.brief.uncertainties))
+        except Exception as exc:
+            ai_error = f"Global synthesis failed: {type(exc).__name__}: {str(exc)[:240]}"
+
+    if global_summary is None:
+        global_summary = (
+            f"AI reviewed {candidate_scope} of {len(candidates)} qualified option candidates "
+            f"in {len(batch_results)} of {len(batches)} batches. A complete global shortlist "
+            "is not available; see batch summaries and errors."
+        )
+
+    return {
+        **scan_result,
+        "ai_analysis_performed": candidate_scope > 0,
+        "ai_analysis_complete": analysis_complete,
+        "ai_global_ranking_complete": global_ranking_complete,
+        "ai_global_shortlist_complete": global_shortlist_complete,
+        "ai_candidate_scope": candidate_scope,
+        "ai_candidate_total": len(candidates),
+        "ai_batches_completed": len(batch_results),
+        "ai_batches_total": len(batches),
+        "ai_batch_summaries": batch_results,
+        "ai_summary": global_summary,
+        "ai_error": ai_error,
+        "ai_evidence_refs": list(dict.fromkeys(evidence_refs)),
+        "ai_risks": list(dict.fromkeys(risks)),
+        "ai_uncertainties": list(dict.fromkeys(uncertainties)),
+        "ai_budget_snapshot": last_budget_snapshot,
+        "ai_cost_inr": total_cost,
+        "approval_eligible": False,
+        "execution_performed": False,
+    }
 
 
 def scan_zerodha_fno_universe(*, horizon="INTRADAY", store=None, progress_callback=None):

@@ -536,7 +536,7 @@ with st.sidebar:
     pages = [
         "Dashboard", "Markets & Opportunities", "Stock Scanner", "F&O Scanner",
         "F&O Approval Inbox", "Portfolio", "Orders & Trades", "Trade Approval Inbox",
-        "Manual Paper Trade",
+        "Manual Paper Trade", "News Intelligence",
         "AI Assistant", "AI Strategies", "Risk Management",
         "Backtesting & Analytics", "Settings",
     ]
@@ -3210,42 +3210,143 @@ def render_trade_approval_inbox():
                 st.caption("This proposal is terminal and cannot be changed.")
 
 def render_fno_approval_inbox():
-    from trading_modes.derivative_trade_approval import decide_derivative_trade_proposal, list_derivative_trade_proposals, execute_approved_derivative_paper_proposal
+    from trading_modes.derivative_trade_approval import (
+        decide_derivative_trade_proposal,
+        list_derivative_trade_proposals,
+        execute_approved_derivative_paper_proposal,
+    )
     from trading_modes.runtime_settings import get_operating_mode
-    mode=get_operating_mode(default=settings.operating_mode)
-    page_header("F&O Approval Inbox","Options-only paper proposals · human approval · fresh quote and risk revalidation")
-    st.metric("Operating mode",mode)
-    if mode!="SEMI_AUTOMATED": st.warning("Set Operating mode to SEMI_AUTOMATED in the sidebar before approving and executing proposals.")
-    status=st.selectbox("Proposal status",["PENDING","APPROVED","REJECTED","EXPIRED","ALL"],key="wp_fno_approval_filter")
-    items=list_derivative_trade_proposals(state=None if status=="ALL" else status,limit=200)
-    if not items: st.info("No F&O proposals. Create one from a qualified option candidate in F&O Scanner."); return
+
+    mode = get_operating_mode(default=settings.operating_mode)
+    page_header(
+        "F&O Approval Inbox",
+        "Options-only Paper proposals · one explicit approval · automatic risk-checked Paper execution",
+    )
+    st.metric("Operating mode", mode)
+    if mode != "SEMI_AUTOMATED":
+        st.warning("Set Operating mode to SEMI_AUTOMATED in the sidebar before approving proposals.")
+
+    status = st.selectbox(
+        "Proposal status", ["PENDING", "APPROVED", "REJECTED", "EXPIRED", "ALL"],
+        key="wp_fno_approval_filter",
+    )
+    items = list_derivative_trade_proposals(
+        state=None if status == "ALL" else status, limit=200,
+    )
+    if not items:
+        st.info("No F&O proposals. WealthPilot will add qualified option candidates here when automatic scanning is running.")
+        return
+
+    def execute_paper_proposal(proposal_id, proposal):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        from brokers.zerodha.client import get_authenticated_client
+        from data.providers.zerodha_provider import ZerodhaMarketDataProvider
+
+        provider = ZerodhaMarketDataProvider(kite=get_authenticated_client())
+        key = f'NFO:{proposal["symbol"]}'
+        raw = provider.get_quote(
+            [key], exchange="NFO", segment_id="segment.nfo_options",
+        ).get(key) or {}
+        depth = raw.get("depth") or {}
+        buys = depth.get("buy") or []
+        sells = depth.get("sell") or []
+        stamp = raw.get("timestamp")
+        if not buys or not sells or stamp is None:
+            raise ValueError("Fresh quote must include bid, ask and exchange timestamp.")
+        return execute_approved_derivative_paper_proposal(
+            proposal_id,
+            quote={
+                "bid": buys[0].get("price"),
+                "ask": sells[0].get("price"),
+                "timestamp": stamp,
+            },
+            now=datetime.now(ZoneInfo("Asia/Kolkata")),
+        )
+
     for item in items:
-        pid,p=item["proposal_id"],item["proposal"]
-        with st.expander(f'{p["symbol"]} · {p["underlying"]} · {p["expiry"]} · {item["state"]}'):
-            st.write({"Right":p["option_right"],"Strike":p["strike"],"Lots":p["lots"],"Lot size":p["lot_size"],"Stop":p["stop_price"],"Research timestamp":p["data_as_of"],"Execution":item["execution_status"],"Paper order":item["execution_order_id"]})
-            for reason in p["rationale"]: st.write("• "+reason)
-            if item["state"]=="PENDING":
-                a,b=st.columns(2)
-                if a.button("Approve proposal",key=f"wp_fno_approve_{pid}",disabled=mode!="SEMI_AUTOMATED"):
-                    decide_derivative_trade_proposal(pid,"APPROVE",decided_by="dashboard_user",reason="Explicit approval in F&O Approval Inbox."); st.success("Approval recorded; no order executed yet."); st.rerun()
-                if b.button("Reject proposal",key=f"wp_fno_reject_{pid}",disabled=mode!="SEMI_AUTOMATED"):
-                    decide_derivative_trade_proposal(pid,"REJECT",decided_by="dashboard_user",reason="Rejected in F&O Approval Inbox."); st.info("Proposal rejected."); st.rerun()
-            if item["state"]=="APPROVED" and item["execution_status"]!="EXECUTED":
-                st.warning("Approval is consent only. Fresh quote and all paper risk checks run at execution.")
-                if st.button("Execute approved Paper entry",key=f"wp_fno_execute_{pid}",disabled=mode!="SEMI_AUTOMATED"):
+        proposal_id = item["proposal_id"]
+        proposal = item["proposal"]
+        with st.expander(
+            f'{proposal["symbol"]} · {proposal["underlying"]} · '
+            f'{proposal["expiry"]} · {item["state"]}'
+        ):
+            st.write({
+                "Right": proposal["option_right"],
+                "Strike": proposal["strike"],
+                "Lots": proposal["lots"],
+                "Lot size": proposal["lot_size"],
+                "Stop": proposal["stop_price"],
+                "Research timestamp": proposal["data_as_of"],
+                "Execution": item["execution_status"],
+                "Paper order": item["execution_order_id"],
+            })
+            for reason in proposal["rationale"]:
+                st.write("• " + reason)
+
+            if item["state"] == "PENDING":
+                approve_col, reject_col = st.columns(2)
+                if approve_col.button(
+                    "Approve & execute Paper trade",
+                    type="primary",
+                    key=f"wp_fno_approve_execute_{proposal_id}",
+                    disabled=mode != "SEMI_AUTOMATED",
+                ):
                     try:
-                        from datetime import datetime
-                        from zoneinfo import ZoneInfo
-                        from brokers.zerodha.client import get_authenticated_client
-                        from data.providers.zerodha_provider import ZerodhaMarketDataProvider
-                        provider=ZerodhaMarketDataProvider(kite=get_authenticated_client()); key=f'NFO:{p["symbol"]}'
-                        raw=provider.get_quote([key],exchange="NFO",segment_id="segment.nfo_options").get(key) or {}
-                        depth=raw.get("depth") or {}; buys=depth.get("buy") or []; sells=depth.get("sell") or []; stamp=raw.get("timestamp")
-                        if not buys or not sells or stamp is None: raise ValueError("Fresh quote must include bid, ask and exchange timestamp.")
-                        result=execute_approved_derivative_paper_proposal(pid,quote={"bid":buys[0].get("price"),"ask":sells[0].get("price"),"timestamp":stamp},now=datetime.now(ZoneInfo("Asia/Kolkata")))
-                        st.success(f'Paper fill: {result["quantity"]} units at ₹{result["execution_price"]:.2f}; order #{result["order_id"]}. No broker order placed.'); st.rerun()
-                    except Exception as exc: st.error(f"Paper execution blocked or failed: {exc}. No live order was placed.")
-            if item["execution_status"]=="EXECUTED": st.success(f'Executed in Paper ledger · order #{item["execution_order_id"]}')
+                        decision = decide_derivative_trade_proposal(
+                            proposal_id, "APPROVE", decided_by="dashboard_user",
+                            reason="Explicit approval for risk-checked Paper execution in F&O Approval Inbox.",
+                        )
+                        if decision.get("execution_performed"):
+                            raise RuntimeError("Unexpected execution occurred while recording approval.")
+                        result = execute_paper_proposal(proposal_id, proposal)
+                        st.success(
+                            f'Approved and Paper-filled: {result["quantity"]} units '
+                            f'at ₹{result["execution_price"]:.2f}; order #{result["order_id"]}. '
+                            "No broker order placed."
+                        )
+                        st.rerun()
+                    except Exception as exc:
+                        st.error(
+                            f"Approval may be recorded but Paper execution was blocked: {exc}. "
+                            "Check proposal status before retrying. No live broker order was placed."
+                        )
+                if reject_col.button(
+                    "Reject proposal",
+                    key=f"wp_fno_reject_{proposal_id}",
+                    disabled=mode != "SEMI_AUTOMATED",
+                ):
+                    try:
+                        decide_derivative_trade_proposal(
+                            proposal_id, "REJECT", decided_by="dashboard_user",
+                            reason="Rejected in F&O Approval Inbox.",
+                        )
+                        st.info("Proposal rejected. No order was placed.")
+                        st.rerun()
+                    except Exception as exc:
+                        st.error(f"Rejection failed: {exc}")
+
+            elif item["state"] == "APPROVED" and item["execution_status"] != "EXECUTED":
+                st.warning(
+                    "Approval is recorded, but execution did not complete. "
+                    "A retry rechecks fresh quotes and every Paper risk gate."
+                )
+                if st.button(
+                    "Retry approved Paper execution",
+                    key=f"wp_fno_execute_{proposal_id}",
+                    disabled=mode != "SEMI_AUTOMATED",
+                ):
+                    try:
+                        result = execute_paper_proposal(proposal_id, proposal)
+                        st.success(
+                            f'Paper fill: {result["quantity"]} units at '
+                            f'₹{result["execution_price"]:.2f}; order #{result["order_id"]}.'
+                        )
+                        st.rerun()
+                    except Exception as exc:
+                        st.error(f"Paper execution blocked or failed: {exc}. No live order was placed.")
+            elif item["execution_status"] == "EXECUTED":
+                st.success(f'Executed in Paper ledger · order #{item["execution_order_id"]}')
 
 
 def render_orders():
@@ -3339,13 +3440,10 @@ def render_ai_assistant():
     ai_available = capability_active("ai.assistant")
     if not ai_available:
         st.info("AI Assistant is disabled or unavailable. Enable it in Settings after its readiness requirements are met.")
-    enabled = st.checkbox(
-        "Enable AI for this session",
-        value=False,
-        key="wp_local_ai_enabled",
-        disabled=not ai_available,
-        help="No request is sent until you enable this checkbox and submit a question.",
-    )
+    # Local Ollama is the default provider and stays on this computer.
+    # Do not require a second opt-in checkbox just to unlock the chat composer;
+    # no provider request is made until the user submits a message.
+    enabled = ai_available
     import os
     gemini_key_available = bool(os.getenv("GEMINI_API_KEY", "").strip())
     use_gemini = False
@@ -3409,7 +3507,7 @@ def render_ai_assistant():
 
     question = st.chat_input(
         "Message WealthPilot... Ask anything.",
-        disabled=not enabled or not ai_available,
+        disabled=not ai_available,
     )
     if question:
         history.append({"role": "user", "content": question})
@@ -3456,8 +3554,94 @@ def render_ai_assistant():
                         "conversation_history": conversation_context,
                     }
                     requested_horizon = market_research_horizon(question)
+                    # Daily winner/loser questions need quote snapshots, not
+                    # a generic LLM answer or the historical strategy scanner.
+                    from ai_layer.market_leaderboard import (
+                        is_daily_leaderboard_question,
+                        fetch_nse_daily_leaderboard,
+                        format_daily_leaderboard_answer,
+                    )
+                    leaderboard_data = None
+                    if is_daily_leaderboard_question(question):
+                        leaderboard_progress = st.empty()
+                        try:
+                            leaderboard_progress.caption(
+                                "Connecting to Zerodha and preparing the NSE cash-equity quote batches..."
+                            )
+                            quote_progress = st.progress(0.0, text="Waiting for first quote batch...")
+
+                            def update_leaderboard_progress(state):
+                                total = max(int(state.get("total", 0)), 1)
+                                completed = int(state.get("completed", 0))
+                                batch = int(state.get("batch", 0))
+                                batch_total = int(state.get("batch_total", 0))
+                                quote_progress.progress(
+                                    min(completed / total, 1.0),
+                                    text=(
+                                        f"Zerodha quote batch {batch}/{batch_total} · "
+                                        f"{completed:,}/{total:,} symbols · "
+                                        f"{state.get('quotes_received', 0):,} quotes received"
+                                    ),
+                                )
+                                if state.get("batch_error"):
+                                    leaderboard_progress.warning(
+                                        f"Quote batch {batch} failed: {state['batch_error']}"
+                                    )
+
+                            leaderboard = fetch_nse_daily_leaderboard(
+                                progress_callback=update_leaderboard_progress,
+                            )
+                            leaderboard_data = leaderboard
+                            quote_progress.empty()
+                            market_context["nse_daily_leaderboard"] = leaderboard
+                            market_context["market_data_instructions"] = (
+                                "The user asked for today's market winner/loser. Use only "
+                                "nse_daily_leaderboard. Rank by supplied daily change_pct, "
+                                "not by AI opinion. State market_date, as_of, source, "
+                                "quoted_count/universe_count and coverage_complete. "
+                                "For gainers/winners use only the supplied leaders list; for "
+                                "losers/laggards use only the supplied laggards list. Never substitute "
+                                "one list for the other. These lists contain regular listed equities "
+                                "after exclusion of identified iNAV, ETF/fund, rights-entitlement and "
+                                "NSE debt-series symbols. Do not introduce symbols from outside the data. "
+                                "Do not name an item in anomalies_requiring_review as a normal winner or loser; "
+                                "explain that it has an extreme move above anomaly_threshold_pct and needs "
+                                "manual verification against corporate actions/security type. "
+                                "If anomalies are present, mention them separately, not as verified leaders. "
+                                "If coverage is partial, explicitly call the list provisional "
+                                "and never claim a definitive market-wide winner. If no quotes "
+                                "are available, state that the data could not be retrieved. "
+                                "Do not infer missing prices, volumes, timestamps or symbols. "
+                                "This is descriptive market data, not a recommendation or trade signal."
+                            )
+                            leaderboard_progress.caption(
+                                f"NSE quote coverage: {leaderboard.get('quoted_count', 0):,}/"
+                                f"{leaderboard.get('universe_count', 0):,} symbols · "
+                                f"{leaderboard.get('status', 'UNKNOWN')}"
+                            )
+                        except Exception as market_data_error:
+                            leaderboard_data = {
+                                "status": "UNAVAILABLE",
+                                "error": (
+                                    f"{type(market_data_error).__name__}: "
+                                    f"{str(market_data_error)[:240]}"
+                                ),
+                                "source": "Zerodha Kite quote snapshots",
+                                "research_only": True,
+                                "execution_authority": False,
+                            }
+                            market_context["nse_daily_leaderboard"] = leaderboard_data
+                            market_context["market_data_instructions"] = (
+                                "The user asked for today's market winner/loser, but "
+                                "the live quote lookup failed. Report the supplied error "
+                                "clearly. Do not guess a winner or substitute stale historical data."
+                            )
+                        finally:
+                            leaderboard_progress.empty()
                     if requested_horizon == "FNO":
-                        from scanner.fno_scanner import scan_zerodha_fno_universe
+                        from scanner.fno_scanner import (
+                            analyze_fno_opportunities, scan_zerodha_fno_universe,
+                        )
                         fno_horizon = (
                             "INTRADAY"
                             if any(term in question.lower() for term in ("intraday", "day trade", "day trading"))
@@ -3479,6 +3663,17 @@ def render_ai_assistant():
                                     f"Quote batch {state.get('batch', 0)}/{state.get('batch_total', 0)}"
                                     + (f" · {state['error']}" if state.get("error") else "")
                                 )
+                            elif stage in ("AI_CANDIDATE_REVIEW", "AI_CANDIDATE_SYNTHESIS"):
+                                scan_progress.progress(
+                                    min(completed / total, 1.0),
+                                    text=(
+                                        "F&O AI review batches: "
+                                        f"{completed}/{total} · "
+                                        f"{state.get('candidate_scope', 0):,}/"
+                                        f"{state.get('candidate_total', 0):,} contracts"
+                                    ) if stage == "AI_CANDIDATE_REVIEW" else "Synthesizing global F&O shortlist...",
+                                )
+                                progress_text.caption("Research-only AI review; budget-gated and non-executable.")
                             elif stage == "OPTION_HISTORY":
                                 scan_progress.progress(
                                     min(completed / total, 1.0),
@@ -3494,6 +3689,12 @@ def render_ai_assistant():
 
                         fno_scan = scan_zerodha_fno_universe(
                             horizon=fno_horizon,
+                            progress_callback=update_fno_progress,
+                        )
+                        fno_ai_result = analyze_fno_opportunities(
+                            fno_scan,
+                            ai_service=service,
+                            estimated_cost_inr=2.0 if use_gemini else 0.0,
                             progress_callback=update_fno_progress,
                         )
                         scan_progress.progress(1.0, text="F&O research scan completed.")
@@ -3525,13 +3726,36 @@ def render_ai_assistant():
                             "underlyings_scanned": fno_scan.get("universe_count", 0),
                             "directional_setups": fno_scan.get("setup_count", 0),
                             "qualified_option_candidates": fno_scan.get("candidate_count", 0),
+                            "ai_analysis_performed": fno_ai_result.get("ai_analysis_performed", False),
+                            "ai_analysis_complete": fno_ai_result.get("ai_analysis_complete", False),
+                            "ai_global_ranking_complete": fno_ai_result.get("ai_global_ranking_complete", False),
+                            "ai_global_shortlist_complete": fno_ai_result.get("ai_global_shortlist_complete", False),
+                            "ai_candidate_scope": fno_ai_result.get("ai_candidate_scope", 0),
+                            "ai_candidate_total": fno_ai_result.get("ai_candidate_total", 0),
+                            "ai_batches_completed": fno_ai_result.get("ai_batches_completed", 0),
+                            "ai_batches_total": fno_ai_result.get("ai_batches_total", 0),
+                            "ai_summary": fno_ai_result.get("ai_summary"),
+                            "ai_batch_summaries": [
+                                {
+                                    "batch_number": item.get("batch_number"),
+                                    "candidate_count": item.get("candidate_count"),
+                                    "symbols": (item.get("symbols") or [])[:8],
+                                    "summary": str(item.get("summary") or "")[:450],
+                                }
+                                for item in fno_ai_result.get("ai_batch_summaries", [])
+                            ],
+                            "ai_error": fno_ai_result.get("ai_error"),
                             "candidates": fno_candidates[:25],
                             "data_errors": (fno_scan.get("errors") or [])[:15],
                             "research_only": True,
                             "execution_authority": False,
                         }
                         market_context["candidate_selection_instructions"] = (
-                            "The user requested NSE F&O research. Analyze only automatic_fno_scan. "
+                            "The user requested NSE F&O research. Analyze automatic_fno_scan. "
+                            "The ai_batch_summaries, when present, cover all qualified option contracts "
+                            "in bounded batches. State ai_candidate_scope versus ai_candidate_total and "
+                            "whether ai_analysis_complete and ai_global_shortlist_complete are true. "
+                            "A DIRECTIONAL_SETUP without a qualified contract is not an option recommendation. "
                             "Distinguish underlying directional setups from qualified option contracts. "
                             "Rank qualified contracts using supplied score, liquidity, spread, expiry, "
                             "quote timestamp and premium candle timestamp. Never call a directional "
@@ -3542,6 +3766,15 @@ def render_ai_assistant():
                             "are not currently quote-validated or executable. Research only; never approve "
                             "or execute an order."
                         )
+                        if fno_ai_result.get("ai_analysis_performed"):
+                            st.caption(
+                                f"F&O AI review: {fno_ai_result.get('ai_candidate_scope', 0)}/"
+                                f"{fno_ai_result.get('ai_candidate_total', 0)} qualified contracts · "
+                                f"{fno_ai_result.get('ai_batches_completed', 0)}/"
+                                f"{fno_ai_result.get('ai_batches_total', 0)} batches · "
+                                f"global shortlist complete: "
+                                f"{bool(fno_ai_result.get('ai_global_shortlist_complete'))}"
+                            )
                         st.caption(
                             f"F&O {fno_horizon.lower()} scan: {fno_scan.get('universe_count', 0)} underlyings · "
                             f"{fno_scan.get('setup_count', 0)} directional setups · "
@@ -3580,6 +3813,42 @@ def render_ai_assistant():
                                     f"Quote snapshots received: {state.get('quotes_received', 0):,}"
                                     + (f" · Batch issue: {state['batch_error']}" if state.get("batch_error") else "")
                                 )
+                            elif stage in ("AI_CANDIDATE_REVIEW", "AI_CANDIDATE_SYNTHESIS"):
+                                scan_progress.progress(
+                                    min(completed / total, 1.0),
+                                    text=(
+                                        "AI candidate review batches: "
+                                        f"{completed}/{total} · "
+                                        f"{state.get('candidate_scope', 0):,}/"
+                                        f"{state.get('candidate_total', 0):,} candidates"
+                                    ) if stage == "AI_CANDIDATE_REVIEW" else "Synthesizing global AI shortlist...",
+                                )
+                                progress_text.caption(
+                                    "Research-only AI review. Budget reservations apply; "
+                                    "partial coverage is reported if a batch cannot complete."
+                                )
+                            elif stage == "HISTORICAL_ANALYSIS_HEARTBEAT":
+                                inflight = state.get("inflight") or []
+                                longest = state.get("longest_request_seconds", 0)
+                                scan_progress.progress(
+                                    min(completed / total, 1.0),
+                                    text=(
+                                        f"{requested_horizon.title()} history: {completed:,}/{total:,} complete · "
+                                        f"{len(inflight)} requests active"
+                                    ),
+                                )
+                                active_text = ", ".join(
+                                    f"{item['symbol']} ({item['elapsed_seconds']:.0f}s)"
+                                    for item in sorted(
+                                        inflight,
+                                        key=lambda item: item.get("elapsed_seconds", 0),
+                                        reverse=True,
+                                    )[:4]
+                                )
+                                progress_text.caption(
+                                    f"Longest active request: {longest:.0f}s"
+                                    + (f" · In flight: {active_text}" if active_text else "")
+                                )
                             elif stage == "HISTORICAL_ANALYSIS_START":
                                 scan_progress.progress(
                                     0.0,
@@ -3616,6 +3885,8 @@ def render_ai_assistant():
                             horizon=requested_horizon,
                             progress_callback=update_scan_progress,
                             chart_review_limit=3,
+                            ai_service=service,
+                            estimated_ai_cost_inr=2.0 if use_gemini else 0.0,
                         )
                         scan_progress.progress(1.0, text="NSE research scan completed.")
                         progress_text.empty()
@@ -3666,28 +3937,63 @@ def render_ai_assistant():
                                 for review in automatic_scan.get("chart_reviews", [])
                             ],
                             "candidate_count": automatic_scan.get("candidate_count", 0),
+                            "ai_analysis_performed": automatic_scan.get("ai_analysis_performed", False),
+                            "ai_analysis_complete": automatic_scan.get("ai_analysis_complete", False),
+                            "ai_global_ranking_complete": automatic_scan.get("ai_global_ranking_complete", False),
+                            "ai_global_shortlist_complete": automatic_scan.get("ai_global_shortlist_complete", False),
+                            "ai_candidate_scope": automatic_scan.get("ai_candidate_scope", 0),
+                            "ai_candidate_total": automatic_scan.get("ai_candidate_total", 0),
+                            "ai_batches_completed": automatic_scan.get("ai_batches_completed", 0),
+                            "ai_batches_total": automatic_scan.get("ai_batches_total", 0),
+                            "ai_summary": automatic_scan.get("ai_summary"),
+                            "ai_batch_summaries": [
+                                {
+                                    "batch_number": item.get("batch_number"),
+                                    "candidate_count": item.get("candidate_count"),
+                                    "symbols": (item.get("symbols") or [])[:8],
+                                    "summary": str(item.get("summary") or "")[:450],
+                                }
+                                for item in automatic_scan.get("ai_batch_summaries", [])
+                            ],
+                            "ai_error": automatic_scan.get("ai_error"),
                             "candidates": structured_candidates,
                             "data_errors": (automatic_scan.get("fetch_errors") or [])[:10],
                             "research_only": True,
                             "execution_authority": False,
                         }
                         market_context["candidate_selection_instructions"] = (
-                            "The user asked for stock candidates. Analyze ONLY the deterministic "
-                            "candidates in automatic_market_scan. Rank the strongest setups using "
-                            "the supplied strategy score, rationale, entry/stop/target references "
-                            "and candle timestamps. Start with a clear ranked shortlist and name "
-                            "the best-supported candidate only if evidence justifies one. Explain "
-                            "why other candidates rank lower. Include entry reference, stop-loss, "
-                            "target, strategy and candle timestamp only when supplied. These are "
-                            "historical candle references, not live prices or guaranteed Monday fills. "
-                            "Never invent prices, indicators, catalysts or news. If no candidate "
-                            "qualifies, explicitly say NO QUALIFIED SETUP and explain why. State "
-                            "that coverage is the full active NSE cash-equity catalogue, including "
-                            "universe size, fetched count, strategy coverage and data errors. Compare "
-                            "strategy consensus and disagreements, and use local chart/OHLCV structure, "
-                            "trend, volume and candle-quality evidence where available. This is research "
-                            "only: never approve, size or execute a trade."
+                            "The user asked for stock candidates. Analyze the deterministic "
+                            "candidates in automatic_market_scan. The ai_batch_summaries, when present, "
+                            "represent AI reviews of the full candidate set in bounded batches. State "
+                            "ai_candidate_scope versus ai_candidate_total, whether ai_analysis_complete "
+                            "is true, and whether ai_global_ranking_complete or ai_global_shortlist_complete "
+                            "is true. For multi-batch scans, the global synthesis ranks the strongest "
+                            "deterministic shortlist; it does not pairwise-rank every candidate against "
+                            "every other candidate. Distinguish batch reviews from the global shortlist; "
+                            "do not claim complete AI coverage "
+                            "when a batch failed. Rank the strongest setups using the supplied strategy "
+                            "score, rationale, entry/stop/target references and candle timestamps. Start "
+                            "with a clear ranked shortlist and name the best-supported candidate only if "
+                            "evidence justifies one. Explain why other candidates rank lower. Include entry "
+                            "reference, stop-loss, target, strategy and candle timestamp only when supplied. "
+                            "These are historical candle references, not live prices or guaranteed fills. "
+                            "Never invent prices, indicators, catalysts or news. If no candidate qualifies, "
+                            "explicitly say NO QUALIFIED SETUP and explain why. State full active NSE "
+                            "cash-equity catalogue coverage, universe size, fetched count, strategy "
+                            "coverage and data errors. Compare strategy consensus and disagreements, and "
+                            "use local chart/OHLCV structure, trend, volume and candle-quality evidence. "
+                            "This is research only: never approve, size or execute a trade."
                         )
+                        if automatic_scan.get("ai_analysis_performed"):
+                            st.caption(
+                                f"AI candidate review: {automatic_scan.get('ai_candidate_scope', 0)}/"
+                                f"{automatic_scan.get('ai_candidate_total', 0)} candidates · "
+                                f"{automatic_scan.get('ai_batches_completed', 0)}/"
+                                f"{automatic_scan.get('ai_batches_total', 0)} batches · "
+                                f"global shortlist complete: "
+                                f"{bool(automatic_scan.get('ai_global_shortlist_complete'))} · "
+                                f"{'estimated Gemini reservation ₹2 per AI call' if use_gemini else 'local Ollama · no API spend'}"
+                            )
                         st.caption(
                             f"{requested_horizon.title()} scan: "
                             f"{automatic_scan.get('symbols_fetched', 0)}/"
@@ -3708,6 +4014,50 @@ def render_ai_assistant():
                                         "Locally generated chart and deterministic OHLCV analysis. "
                                         "No external image/vision API was called."
                                     )
+                    # Attach fresh, already-collected news to the exact scanned symbols.
+                    # Feed headlines remain unverified evidence; they can add caution or
+                    # context but never create a signal or execution authority.
+                    news_symbols = set()
+                    cash_scan_context = market_context.get("automatic_market_scan") or {}
+                    for item in cash_scan_context.get("candidates", []):
+                        if item.get("symbol"):
+                            news_symbols.add(str(item["symbol"]).upper())
+                    fno_scan_context = market_context.get("automatic_fno_scan") or {}
+                    for item in fno_scan_context.get("candidates", []):
+                        if item.get("underlying"):
+                            news_symbols.add(str(item["underlying"]).upper())
+                    if news_symbols:
+                        try:
+                            from news_intelligence.service import get_recent_events
+                            news_events = get_recent_events(sorted(news_symbols), max_age_hours=72, limit=25)
+                        except Exception as news_error:
+                            news_events = []
+                            market_context["news_intelligence_error"] = (
+                                f"{type(news_error).__name__}: {str(news_error)[:160]}"
+                            )
+                        market_context["news_intelligence"] = {
+                            "status": "AVAILABLE" if news_events else "NO_MATCHING_FRESH_EVENTS",
+                            "symbols_checked": sorted(news_symbols),
+                            "lookback_hours": 72,
+                            "events": news_events,
+                            "interpretation_rules": [
+                                "Treat every event with verification_status UNVERIFIED_FEED as an unverified lead, not a confirmed fact.",
+                                "Use only the supplied headline, summary, source domain, deterministic event_category and timestamps; never invent catalysts or claim a source verified the event.",
+                                "Treat event_category as a deterministic routing label, not a verified fact or a measure of expected price impact.",
+                                "Mixed or negative events must be surfaced and may weaken or disqualify a technical candidate; do not let positive headlines override technical or risk evidence.",
+                                "Market reaction and priced-in status are NOT_ASSESSED unless explicit evidence is supplied.",
+                                "News is contextual research only and cannot create a trade, approval, price, stop, target or execution instruction.",
+                            ],
+                            "research_only": True,
+                            "execution_authority": False,
+                        }
+                        if news_events:
+                            market_context["candidate_selection_instructions"] = (
+                                market_context.get("candidate_selection_instructions", "")
+                                + " Incorporate the attached news_intelligence as a cautious evidence overlay. "
+                                "Explicitly flag relevant unverified or mixed/negative events and explain how they affect conviction; "
+                                "do not treat feed headlines as confirmed catalysts or infer that the event is not priced in."
+                            )
                     if include_scanner_context:
                         market_context["scanner_research"] = (
                             build_scanner_research_context(
@@ -3724,23 +4074,31 @@ def render_ai_assistant():
                                 max_candidates=20,
                             )
                         )
-                    result = service.analyze(
-                        "ANSWER_GENERAL_QUESTION", [], estimated_cost_inr=0,
-                        market_context=market_context,
-                        on_token=show_token,
-                    )
+                    if leaderboard_data is not None:
+                        # Deterministic market-data response: do not let an LLM
+                        # rewrite, truncate, or invent ranked quote rows.
+                        answer = format_daily_leaderboard_answer(
+                            leaderboard_data, question, limit=10,
+                        )
+                        response_area.markdown(answer)
+                    else:
+                        result = service.analyze(
+                            "ANSWER_GENERAL_QUESTION", [], estimated_cost_inr=2.0 if use_gemini else 0.0,
+                            market_context=market_context,
+                            on_token=show_token,
+                        )
 
-                brief = result.brief
-                answer = brief.summary
-                if brief.risks:
-                    answer += "\n\n**Risks / cautions**\n" + "\n".join(
-                        f"- {item}" for item in brief.risks
-                    )
-                if brief.uncertainties:
-                    answer += "\n\n**Uncertainties**\n" + "\n".join(
-                        f"- {item}" for item in brief.uncertainties
-                    )
-                response_area.markdown(answer)
+                        brief = result.brief
+                        answer = brief.summary
+                        if brief.risks:
+                            answer += "\n\n**Risks / cautions**\n" + "\n".join(
+                                f"- {item}" for item in brief.risks
+                            )
+                        if brief.uncertainties:
+                            answer += "\n\n**Uncertainties**\n" + "\n".join(
+                                f"- {item}" for item in brief.uncertainties
+                            )
+                        response_area.markdown(answer)
             history.append({"role": "assistant", "content": answer})
         except Exception as exc:
             error_message = (
@@ -4342,6 +4700,101 @@ def render_fno_scanner():
         with st.expander(f"Underlying data errors ({len(result['errors'])})"):
             display_table(result["errors"])
 
+def render_news_intelligence():
+    page_header(
+        "News Intelligence",
+        "NSE/BSE company disclosures plus SEBI/RBI regulatory events, exact issuer mapping and cautious catalyst research. Research only.",
+    )
+    from news_intelligence.service import (
+        collect_once, list_recent_events, load_configured_symbol_aliases,
+    )
+
+    if st.button("Collect configured news feeds now", key="wp_news_collect_once"):
+        try:
+            result = collect_once(symbol_aliases=load_configured_symbol_aliases())
+            if result["status"] == "COMPLETED":
+                st.success(
+                    f"Collection completed · {result['items_fetched']} fetched · "
+                    f"{result['articles_with_symbol_matches']} mapped · "
+                    f"{result['feeds_failed']} feed failures"
+                )
+            elif result["status"] == "NOT_CONFIGURED":
+                st.warning("No feeds configured. Set WEALTHPILOT_NEWS_FEEDS first.")
+            else:
+                st.warning(
+                    f"Collection status: {result['status']} · "
+                    f"{result['feeds_failed']} feed failures"
+                )
+                for error in result.get("errors", []):
+                    st.caption(f"{error['feed']}: {error['error']}")
+        except Exception as exc:
+            st.error(f"News collection failed: {type(exc).__name__}: {exc}")
+
+    try:
+        events = list_recent_events(max_age_hours=24 * 7, limit=200)
+    except Exception as exc:
+        st.error(f"News database could not be read: {type(exc).__name__}: {exc}")
+        return
+
+    mapped = sum(bool(item.get("symbols")) for item in events)
+    high = sum(item.get("impact") == "HIGH" for item in events)
+    unverified = sum(item.get("verification_status") == "UNVERIFIED_FEED" for item in events)
+    a, b, c, d = st.columns(4)
+    a.metric("Events · last 7 days", len(events))
+    b.metric("Issuer-mapped events", mapped)
+    c.metric("Unverified feed items", unverified)
+    d.metric("High-impact flags", high)
+
+    st.warning(
+        "Feed articles remain UNVERIFIED_FEED until independently reviewed. "
+        "Categories and impact are deterministic research labels, not fact-checks or trade instructions."
+    )
+    if not events:
+        st.info("No timestamped events are available in the last seven days. Configure feeds and run a one-shot collection.")
+        return
+
+    categories = ["ALL"] + sorted({str(item.get("event_category") or "GENERAL") for item in events})
+    sources = ["ALL"] + sorted({str(item.get("source_domain") or "") for item in events})
+    symbols = ["ALL"] + sorted({
+        str(symbol).upper()
+        for item in events for symbol in (item.get("symbols") or [])
+    })
+    left, middle, right = st.columns(3)
+    category_filter = left.selectbox("Event category", categories, key="wp_news_category_filter")
+    source_filter = middle.selectbox("Publisher", sources, key="wp_news_source_filter")
+    symbol_filter = right.selectbox("NSE stock", symbols, key="wp_news_symbol_filter")
+    filtered = [
+        item for item in events
+        if (category_filter == "ALL" or item.get("event_category") == category_filter)
+        and (source_filter == "ALL" or item.get("source_domain") == source_filter)
+        and (symbol_filter == "ALL" or symbol_filter in (item.get("symbols") or []))
+    ]
+    rows = [{
+        "Published (UTC)": item.get("published_at", ""),
+        "Publisher": item.get("source_domain", ""),
+        "Category": item.get("event_category", "GENERAL"),
+        "Headline": item.get("title", ""),
+        "NSE symbols": ", ".join(item.get("symbols") or []) or "Unmapped",
+        "Sentiment": item.get("sentiment", "NEUTRAL"),
+        "Impact": item.get("impact", "LOW"),
+        "Verification": item.get("verification_status", "UNVERIFIED_FEED"),
+        "Article": item.get("url", ""),
+    } for item in filtered]
+    st.caption(f"Showing {len(filtered)} of {len(events)} recent events.")
+    display_table(rows, height=520)
+
+    if mapped == 0:
+        st.info(
+            "No event is currently linked to an NSE company. Refresh the NSE cash "
+            "instrument master in Markets & Opportunities so the Zerodha issuer-name "
+            "field can populate exact company aliases."
+        )
+    st.caption(
+        "Only exact company-name aliases from the refreshed Zerodha NSE cash master "
+        "and explicitly configured aliases are used. No fuzzy company-to-ticker inference is performed."
+    )
+
+
 def render_settings():
     page_header(
         "Settings",
@@ -4544,6 +4997,7 @@ routes = {
     "Orders & Trades": render_orders,
     "Trade Approval Inbox": render_trade_approval_inbox,
     "Manual Paper Trade": render_manual_paper_ticket,
+    "News Intelligence": render_news_intelligence,
     "AI Assistant": render_ai_assistant,
     "AI Strategies": render_strategy_catalog,
     "Risk Management": render_risk_management,

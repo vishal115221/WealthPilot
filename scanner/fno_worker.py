@@ -19,7 +19,8 @@ IST = ZoneInfo("Asia/Kolkata")
 
 def run_fno_scan_cycle(*, now=None, approval_db_path=None,
                        derivative_db_path=DEFAULT_DB_PATH,
-                       capability_db_path=None, scanner_runner=None):
+                       capability_db_path=None, scanner_runner=None,
+                       progress_callback=None):
     current = datetime.now(IST) if now is None else now
     if current.tzinfo is None:
         raise ValueError("now must be timezone-aware.")
@@ -29,6 +30,13 @@ def run_fno_scan_cycle(*, now=None, approval_db_path=None,
     ):
         return {"status": "OUTSIDE_MARKET_SESSION", "runs": [],
                 "research_only": True, "execution_performed": False}
+    # F&O proposals must follow the same explicit human-approval mode as cash.
+    # MANUAL mode must never create unattended approval-inbox proposals.
+    from trading_modes.runtime_settings import get_operating_mode
+    if get_operating_mode() != "SEMI_AUTOMATED":
+        return {"status": "SEMI_AUTOMATED_MODE_REQUIRED", "runs": [],
+                "research_only": True, "approval_required": True,
+                "execution_performed": False, "broker_orders_placed": 0}
     day = current.date().isoformat()
     daily_risk = get_derivative_daily_risk(day, derivative_db_path)
     if daily_risk is None:
@@ -55,13 +63,31 @@ def run_fno_scan_cycle(*, now=None, approval_db_path=None,
     runs = []
     for horizon in ("INTRADAY", "SWING"):
         try:
-            result = scanner_runner(
-                horizon=horizon, now=current, daily_risk=daily_risk,
-                approval_db_path=approval_db_path,
-                derivative_db_path=derivative_db_path,
-                capability_db_path=capability_db_path,
-            )
+            if progress_callback:
+                progress_callback({"horizon": horizon, "stage": "STARTED"})
+            kwargs = {
+                "horizon": horizon, "now": current, "daily_risk": daily_risk,
+                "approval_db_path": approval_db_path,
+                "derivative_db_path": derivative_db_path,
+                "capability_db_path": capability_db_path,
+            }
+            if progress_callback:
+                kwargs["progress_callback"] = (
+                    lambda event, h=horizon: progress_callback({"horizon": h, **event})
+                )
+            result = scanner_runner(**kwargs)
             runs.append({"horizon": horizon, "status": "COMPLETED", "result": result})
+            if progress_callback:
+                progress_callback({
+                    "horizon": horizon, "stage": "FINISHED",
+                    "universe": (result.get("scan") or {}).get("universe_count", 0),
+                    "setups": (result.get("scan") or {}).get("setup_count", 0),
+                    "candidates": (result.get("scan") or {}).get("candidate_count", 0),
+                    "status_counts": (result.get("scan") or {}).get("status_counts", {}),
+                    "scan_errors": (result.get("scan") or {}).get("error_count", 0),
+                    "proposals_created": (result.get("proposals") or {}).get("created_count", 0),
+                    "proposals_skipped": len((result.get("proposals") or {}).get("skipped", [])),
+                })
         except Exception as exc:
             runs.append({"horizon": horizon, "status": "FAILED",
                          "error": f"{type(exc).__name__}: {str(exc)[:300]}"})
@@ -82,12 +108,33 @@ def run_worker(*, interval_seconds=300, once=False,
     with _ProcessLock(lock_path):
         while True:
             try:
+                def report(event):
+                    stage = event.get("stage", "PROGRESS")
+                    details = " ".join(
+                        f"{key}={value}" for key, value in event.items()
+                        if key not in {"stage", "horizon"}
+                    )
+                    print(
+                        f"[{datetime.now(IST).isoformat()}] "
+                        f"F&O {event.get('horizon', 'WORKER')} {stage} {details}".rstrip(),
+                        flush=True,
+                    )
+
+                report({"stage": "CYCLE_STARTED"})
                 result = run_fno_scan_cycle(
                     approval_db_path=approval_db_path,
                     derivative_db_path=derivative_db_path,
+                    progress_callback=report,
                 )
                 print(f"[{datetime.now(IST).isoformat()}] F&O {result['status']} "
-                      f"runs={len(result['runs'])}")
+                      f"runs={len(result['runs'])}", flush=True)
+                for run in result.get("runs", []):
+                    if run.get("status") == "FAILED":
+                        print(
+                            f"[{datetime.now(IST).isoformat()}] F&O "
+                            f"{run.get('horizon')} ERROR {run.get('error')}",
+                            flush=True,
+                        )
             except Exception as exc:
                 print(f"[{datetime.now(IST).isoformat()}] F&O SCAN ERROR: "
                       f"{type(exc).__name__}: {str(exc)[:300]}")

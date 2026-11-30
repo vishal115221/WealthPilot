@@ -71,6 +71,20 @@ def test_historical_candles_resolve_token_and_normalize():
     assert kite.historical_args["interval"] == "5minute"
 
 
+def test_historical_candles_accept_pre_resolved_instrument_token():
+    kite = FakeKite()
+    result = ZerodhaMarketDataProvider(kite).get_historical_candles(
+        "RELIANCE",
+        from_date=datetime(2026, 11, 16, tzinfo=timezone.utc),
+        to_date=datetime(2026, 11, 16, 12, tzinfo=timezone.utc),
+        interval="5m",
+        instrument_token=98765,
+    )
+    assert len(result) == 1
+    assert kite.instrument_calls == 0
+    assert kite.historical_args["instrument_token"] == 98765
+
+
 def test_historical_rejects_invalid_interval():
     with pytest.raises(ValueError, match="Unsupported Kite interval"):
         ZerodhaMarketDataProvider(FakeKite()).get_historical_candles(
@@ -340,6 +354,29 @@ def test_batched_quotes_cover_universe_in_chunks_and_report_completeness():
     assert result["quoted_count"] == 1001
     assert result["batch_count"] == 3
     assert [len(batch) for batch in kite.quote_batches] == [500, 500, 1]
+
+
+
+def test_batched_quotes_validate_capability_once_per_exchange(monkeypatch):
+    import data.providers.zerodha_provider as provider_module
+
+    checks = []
+    monkeypatch.setattr(
+        provider_module,
+        "_require_exchange_capability",
+        lambda exchange, **kwargs: checks.append(exchange),
+    )
+
+    class BatchKite(FakeKite):
+        def quote(self, instruments):
+            return {item: {"last_price": 100.0} for item in instruments}
+
+    result = ZerodhaMarketDataProvider(BatchKite()).get_quotes_batched(
+        [f"S{i}" for i in range(1001)], batch_size=500,
+    )
+
+    assert result["complete"] is True
+    assert checks == ["NSE"]
 
 
 def test_batched_quotes_report_partial_batch_failures_without_claiming_complete():

@@ -178,12 +178,18 @@ def test_legacy_rows_are_preserved_and_marked_unattributed(tmp_path):
 
 
 
-def test_safe_execution_preserves_strategy_attribution(tmp_path):
+def test_safe_execution_preserves_strategy_attribution(tmp_path, monkeypatch):
     from datetime import datetime
     from zoneinfo import ZoneInfo
 
     from paper_trading.daily_pnl_tracker import capture_opening_baseline
+    from paper_trading import safe_execution
     from paper_trading.safe_execution import execute_approved_paper_order
+
+    # This test exercises the documented direct MANUAL-mode entry point.
+    monkeypatch.setattr(
+        safe_execution, "get_operating_mode", lambda **kwargs: "MANUAL"
+    )
 
     class FakeQuoteClient:
         def quote(self, instruments):

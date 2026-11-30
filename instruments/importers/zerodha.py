@@ -219,6 +219,9 @@ class ZerodhaInstrumentImporter:
             underlying_symbol=underlying,
             provider_symbol=symbol,
             provider_token=token,
+            company_name=(
+                str(row.get("name") or "").strip() or None
+            ) if segment == "CASH" else None,
         )
 
     @classmethod

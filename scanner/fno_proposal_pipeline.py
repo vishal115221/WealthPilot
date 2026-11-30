@@ -79,14 +79,16 @@ def _create_option_proposals_from_scan_unlocked(
         raise ValueError("Only Zerodha F&O scan data can create derivative proposals.")
     if not isinstance(daily_risk.get("trading_day"), str):
         raise ValueError("Daily-risk trading_day is required.")
-    if daily_risk.get("breached") is not False:
-        raise ValueError("Daily-risk snapshot is breached or unavailable; proposals blocked.")
 
     ledger_path = DEFAULT_DB_PATH if derivative_db_path is None else derivative_db_path
+    # The monitor may refresh updated_at during the multi-minute market scan.
+    # Compare the actual risk values, but use the persisted timestamp below for
+    # freshness. This preserves rejection of forged/changed risk values while
+    # avoiding a false mismatch caused only by a routine monitor refresh.
     persisted_risk = get_derivative_daily_risk(daily_risk["trading_day"], ledger_path)
     if persisted_risk is None or any(
         persisted_risk.get(key) != daily_risk.get(key)
-        for key in ("trading_day", "daily_pnl", "loss_limit", "breached", "updated_at")
+        for key in ("trading_day", "daily_pnl", "loss_limit", "breached")
     ):
         raise ValueError("Daily-risk snapshot does not match the persisted Paper ledger record.")
 
@@ -394,12 +396,27 @@ def run_zerodha_fno_scan_to_approval_inbox(
         store=store,
         progress_callback=progress_callback,
     )
+    # Scanning the full F&O universe can take several minutes. The risk
+    # snapshot captured by the worker at cycle start is not suitable for the
+    # final 120-second freshness gate. Re-read the persisted tracker record
+    # immediately before proposal creation and timestamp validation at this
+    # point. Missing/stale records still fail closed in the proposal validator.
+    from paper_trading.derivative_ledger import (
+        DEFAULT_DB_PATH, get_derivative_daily_risk,
+    )
+    ledger_path = DEFAULT_DB_PATH if derivative_db_path is None else derivative_db_path
+    if not isinstance(daily_risk, dict) or not isinstance(daily_risk.get("trading_day"), str):
+        raise ValueError("A current derivative daily-risk snapshot is required.")
+    latest_risk = get_derivative_daily_risk(daily_risk["trading_day"], ledger_path)
+    if latest_risk is None:
+        raise ValueError("Persisted daily-risk snapshot is unavailable; proposals blocked.")
+    proposal_now = datetime.now(UTC)
     proposals = create_option_proposals_from_scan(
         scan_result,
-        now=now,
-        daily_risk=daily_risk,
+        now=proposal_now,
+        daily_risk=latest_risk,
         approval_db_path=approval_db_path,
-        derivative_db_path=derivative_db_path,
+        derivative_db_path=ledger_path,
         capability_db_path=capability_db_path,
         max_quote_age_seconds=max_quote_age_seconds,
         max_daily_risk_age_seconds=max_daily_risk_age_seconds,
@@ -410,6 +427,8 @@ def run_zerodha_fno_scan_to_approval_inbox(
             "universe_count": scan_result.get("universe_count", 0),
             "setup_count": scan_result.get("setup_count", 0),
             "candidate_count": scan_result.get("candidate_count", 0),
+            "status_counts": scan_result.get("status_counts", {}),
+            "rejection_examples": scan_result.get("rejection_examples", {}),
             "error_count": len(scan_result.get("errors", [])),
             "errors": scan_result.get("errors", []),
             "research_only": scan_result.get("research_only") is True,

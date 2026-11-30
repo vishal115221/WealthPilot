@@ -21,6 +21,10 @@ def allow_engine_unit_tests(monkeypatch):
         "paper_trading.derivative_execution.require_capabilities",
         lambda *args, **kwargs: None,
     )
+    monkeypatch.setattr(
+        "paper_trading.derivative_execution.get_operating_mode",
+        lambda **kwargs: "MANUAL",
+    )
 
 
 def option():

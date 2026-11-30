@@ -21,6 +21,8 @@ WORKER_MODULES = {
     "monitor": "paper_trading.monitor_worker",
     "fno": "scanner.fno_worker",
     "cash": "scanner.cash_worker",
+    "news": "news_intelligence.worker",
+    "instruments": "instruments.refresh_worker",
 }
 
 
@@ -28,7 +30,12 @@ def worker_command(name: str, *, interval_seconds: int) -> list[str]:
     """Build an explicit opt-in command for one supported worker."""
     if name not in WORKER_MODULES:
         raise ValueError(f"Unsupported worker: {name}")
-    minimum, maximum = (10, 300) if name == "monitor" else (60, 1800)
+    minimum, maximum = (
+        (10, 300) if name == "monitor"
+        else (3600, 86400) if name == "instruments"
+        else (60, 3600) if name == "news"
+        else (60, 1800)
+    )
     if isinstance(interval_seconds, bool) or not isinstance(interval_seconds, int):
         raise ValueError("Worker interval must be an integer.")
     if not minimum <= interval_seconds <= maximum:
@@ -57,7 +64,9 @@ def _write_status(path: Path, state: dict) -> None:
 
 def run_supervisor(
     *, workers: tuple[str, ...], monitor_interval_seconds: int = 30,
-    fno_interval_seconds: int = 300, cash_interval_seconds: int = 300, status_file: str | Path = "data/worker_supervisor_status.json",
+    fno_interval_seconds: int = 300, cash_interval_seconds: int = 300,
+    news_interval_seconds: int = 300, instrument_interval_seconds: int = 21600,
+    status_file: str | Path = "data/worker_supervisor_status.json",
     initial_restart_delay: int = 2, max_restart_delay: int = 60,
     poll_seconds: float = 1.0,
 ) -> None:
@@ -71,7 +80,13 @@ def run_supervisor(
         raise ValueError("poll_seconds must be a positive number.")
     # Validate every startup setting before acquiring the lock or launching children.
     for name in workers:
-        interval = monitor_interval_seconds if name == "monitor" else (cash_interval_seconds if name == "cash" else fno_interval_seconds)
+        interval = (
+            monitor_interval_seconds if name == "monitor"
+            else cash_interval_seconds if name == "cash"
+            else news_interval_seconds if name == "news"
+            else instrument_interval_seconds if name == "instruments"
+            else fno_interval_seconds
+        )
         worker_command(name, interval_seconds=interval)
     restart_delay_seconds(1, initial=initial_restart_delay, maximum=max_restart_delay)
 
@@ -120,7 +135,13 @@ def run_supervisor(
                             flush=True,
                         )
                     if name not in children and now >= next_start[name] and not stopping:
-                        interval = monitor_interval_seconds if name == "monitor" else (cash_interval_seconds if name == "cash" else fno_interval_seconds)
+                        interval = (
+                            monitor_interval_seconds if name == "monitor"
+                            else cash_interval_seconds if name == "cash"
+                            else news_interval_seconds if name == "news"
+                            else instrument_interval_seconds if name == "instruments"
+                            else fno_interval_seconds
+                        )
                         command = worker_command(name, interval_seconds=interval)
                         try:
                             children[name] = subprocess.Popen(command)
@@ -197,14 +218,18 @@ def main() -> None:
     )
     parser.add_argument("--enable", action="store_true",
                         help="Explicitly opt in to supervising background Paper workers.")
-    parser.add_argument("--workers", default="monitor,fno,cash",
-                        help="Comma-separated workers: monitor,fno (default: both).")
+    parser.add_argument("--workers", default="monitor,instruments,cash,fno,news",
+                        help="Comma-separated workers: monitor,instruments,cash,fno,news.")
     parser.add_argument("--monitor-interval", type=int, default=30,
                         help="Monitor interval in seconds (10-300).")
     parser.add_argument("--fno-interval", type=int, default=300,
                         help="F&O scan interval in seconds (60-1800).")
     parser.add_argument("--cash-interval", type=int, default=300,
                         help="NSE cash scan interval in seconds (60-1800).")
+    parser.add_argument("--news-interval", type=int, default=300,
+                        help="News collection interval in seconds (60-3600).")
+    parser.add_argument("--instrument-interval", type=int, default=21600,
+                        help="NSE/NFO instrument refresh interval in seconds (3600-86400).")
     parser.add_argument("--status-file", default="data/worker_supervisor_status.json")
     parser.add_argument("--initial-restart-delay", type=int, default=2)
     parser.add_argument("--max-restart-delay", type=int, default=60)
@@ -217,6 +242,8 @@ def main() -> None:
         monitor_interval_seconds=args.monitor_interval,
         fno_interval_seconds=args.fno_interval,
         cash_interval_seconds=args.cash_interval,
+        news_interval_seconds=args.news_interval,
+        instrument_interval_seconds=args.instrument_interval,
         status_file=args.status_file,
         initial_restart_delay=args.initial_restart_delay,
         max_restart_delay=args.max_restart_delay,

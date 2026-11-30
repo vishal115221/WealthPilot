@@ -493,3 +493,89 @@ def test_complete_quote_screen_selects_candidates_before_history_without_hard_ca
     assert len(calls) == result["historical_analysis_universe_count"]
     assert len(calls) < 100
     assert result["universe_count"] == 100
+
+
+
+def test_full_market_scan_ai_reviews_every_candidate_instead_of_truncating_at_25(monkeypatch):
+    from ai_layer.policy import AIResearchBrief
+
+    monkeypatch.setattr(
+        "config.capabilities.require_capability", lambda *args, **kwargs: None
+    )
+    monkeypatch.setattr(full_scan, "classify_market_regime", lambda frame: {
+        "regime": "TRENDING_BULLISH", "confidence": 0.8, "research_only": True,
+    })
+    monkeypatch.setattr(
+        full_scan, "rank_adaptive_candidates",
+        lambda candidates, regime, strategy_performance=None: candidates,
+    )
+    candidates = []
+    for index in range(31):
+        signal = SimpleNamespace(
+            symbol=f"SYM{index:03d}", strategy="SWING", score=100-index,
+            entry_price=100.0, stop_loss=95.0, target_1=110.0,
+            as_of="2026-11-29T10:00:00+05:30",
+            data_source=full_scan.DATA_SOURCE,
+            rationale=("Test setup",),
+        )
+        candidates.append({
+            "signal": signal,
+            "strategy_id": "swing.trend_following",
+            "strategy_name": "Trend Following",
+            "risk_sizing_status": "NOT_SIZED",
+        })
+    monkeypatch.setattr(full_scan, "scan_candle_batch", lambda frames, **kwargs: {
+        "strategies_evaluated": len(frames) * 8,
+        "candidates": candidates,
+        "errors": [],
+    })
+
+    class FakeAI:
+        def __init__(self):
+            self.calls = []
+
+        def analyze(self, **kwargs):
+            context = kwargs["market_context"]
+            self.calls.append(context)
+            number = len(self.calls)
+            summary = "Global shortlist synthesis." if "batch_findings" in context else f"Batch {number} review."
+            return SimpleNamespace(
+                brief=AIResearchBrief(
+                    summary=summary,
+                    evidence_refs=(),
+                    risks=(),
+                    uncertainties=(),
+                ),
+                budget_snapshot={"remaining_inr": 100},
+                provider_cost_inr=0.1,
+            )
+
+    provider = FakeAI()
+    result = full_scan.run_full_nse_horizon_scan(
+        [_instrument(f"SYM{i:03d}") for i in range(31)],
+        horizon="SWING",
+        candle_fetcher=lambda *args: _daily_frame(),
+        benchmark_frame=_daily_frame(),
+        chart_review_limit=0,
+        ai_service=provider,
+        estimated_ai_cost_inr=2.0,
+    )
+
+    batch_calls = [item for item in provider.calls if "batch_number" in item]
+    reviewed = [
+        row["symbol"]
+        for call in batch_calls
+        for row in call["strategy_candidates"]
+    ]
+    assert len(reviewed) == 31
+    assert len(set(reviewed)) == 31
+    assert result["candidate_count"] == 31
+    assert result["ai_candidate_scope"] == 31
+    assert result["ai_candidate_total"] == 31
+    assert result["ai_analysis_complete"] is True
+    assert result["ai_global_ranking_complete"] is False
+    assert result["ai_global_shortlist_complete"] is True
+    assert result["ai_batches_completed"] == 2
+    assert result["ai_batches_total"] == 2
+    assert result["ai_summary"] == "Global shortlist synthesis."
+    assert result["execution_performed"] is False

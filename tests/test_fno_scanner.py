@@ -104,6 +104,8 @@ def test_full_fno_scan_selects_liquid_atm_option_and_calculates_premium_risk(tmp
     assert result["universe_count"] == 1
     assert result["setup_count"] == 1
     assert result["candidate_count"] == 1
+    assert result["status_counts"] == {"RESEARCH_CANDIDATE": 1}
+    assert result["rejection_examples"] == {}
     candidate = result["results"][0]
     assert candidate["recommendation"] == "BUY CALL"
     assert candidate["contract_symbol"] == "ABC26DEC110CE"
@@ -146,3 +148,113 @@ def test_quote_timestamp_aware_value_is_converted_to_ist():
 def test_quote_timestamp_missing_or_malformed_fails_closed():
     assert _quote_timestamp_as_ist(None) is None
     assert _quote_timestamp_as_ist("not-a-timestamp") is None
+
+
+
+def test_ai_reviews_every_qualified_fno_contract_in_batches(monkeypatch):
+    from news_intelligence import service as news_service
+    from types import SimpleNamespace
+    from ai_layer.policy import AIResearchBrief
+    from scanner.fno_scanner import analyze_fno_opportunities
+
+    class FakeAI:
+        def __init__(self):
+            self.calls = []
+
+        def analyze(self, **kwargs):
+            context = kwargs["market_context"]
+            self.calls.append(context)
+            number = len(self.calls)
+            summary = "Global option shortlist." if "batch_findings" in context else f"Option batch {number}."
+            return SimpleNamespace(
+                brief=AIResearchBrief(
+                    summary=summary, evidence_refs=(), risks=(), uncertainties=()
+                ),
+                budget_snapshot={"remaining_inr": 50},
+                provider_cost_inr=0.1,
+            )
+
+    results = [{
+        "underlying": f"STOCK{index:03d}",
+        "horizon": "SWING",
+        "direction": "BULLISH",
+        "score": 70,
+        "confidence_score": 70,
+        "status": "RESEARCH_CANDIDATE",
+        "recommendation": "BUY CALL",
+        "contract_symbol": f"STOCK{index:03d}26DEC100CE",
+        "expiry": "2026-12-31",
+        "strike": 100.0,
+        "entry_premium": 10.0,
+        "premium_stop_loss": 8.0,
+        "premium_target": 14.0,
+        "quote_timestamp": "2026-11-29T10:00:00+05:30",
+        "premium_candle_timestamp": "2026-11-29T09:55:00+05:30",
+        "spread_pct": 1.0,
+        "volume": 10000,
+        "open_interest": 50000,
+        "confidence_type": "rule-based confluence score; not probability",
+        "reason": "Trend and momentum aligned",
+    } for index in range(51)]
+    # A directional setup without a qualified contract must not enter the AI option batches.
+    results.append({
+        "underlying": "NO_CONTRACT", "horizon": "SWING",
+        "direction": "BULLISH", "score": 70, "status": "DIRECTIONAL_SETUP",
+    })
+
+    observed_news_symbols = []
+    def fake_news_context(symbols):
+        observed_news_symbols.append(list(symbols))
+        return {"status": "AVAILABLE", "symbols_checked": sorted(set(symbols)), "events": [{"title": "Mapped issuer disclosure", "verification_status": "UNVERIFIED_FEED"}], "research_only": True, "execution_authority": False}
+    monkeypatch.setattr(news_service, "build_candidate_news_context", fake_news_context)
+
+    provider = FakeAI()
+    result = analyze_fno_opportunities(
+        {"research_only": True, "horizon": "SWING", "results": results, "candidate_count": 51},
+        ai_service=provider,
+        estimated_cost_inr=2.0,
+        batch_size=25,
+    )
+    batch_calls = [item for item in provider.calls if "batch_number" in item]
+    synthesis_calls = [item for item in provider.calls if "batch_findings" in item]
+    reviewed = [
+        row["contract_symbol"]
+        for context in batch_calls
+        for row in context["strategy_candidates"]
+    ]
+    assert len(batch_calls) == 3
+    assert len(observed_news_symbols) == 3
+    assert all(context["news_intelligence"]["status"] == "AVAILABLE" for context in batch_calls)
+    assert all("unverified" in context["instruction"].lower() for context in batch_calls)
+    assert len(synthesis_calls) == 1
+    assert len(reviewed) == 51
+    assert len(set(reviewed)) == 51
+    assert "NO_CONTRACT" not in str(reviewed)
+    assert result["ai_candidate_scope"] == 51
+    assert result["ai_candidate_total"] == 51
+    assert result["ai_analysis_complete"] is True
+    assert result["ai_global_ranking_complete"] is False
+    assert result["ai_global_shortlist_complete"] is True
+    assert result["execution_performed"] is False
+
+
+def test_fno_ai_review_stops_safely_when_no_qualified_contract_exists():
+    from scanner.fno_scanner import analyze_fno_opportunities
+
+    class NeverCalled:
+        def analyze(self, **kwargs):
+            raise AssertionError("AI must not be called without qualified option contracts.")
+
+    result = analyze_fno_opportunities(
+        {
+            "research_only": True,
+            "horizon": "INTRADAY",
+            "results": [{"underlying": "ABC", "status": "DIRECTIONAL_SETUP"}],
+            "candidate_count": 0,
+        },
+        ai_service=NeverCalled(),
+        estimated_cost_inr=2.0,
+    )
+    assert result["ai_analysis_performed"] is False
+    assert result["ai_candidate_total"] == 0
+    assert result["execution_performed"] is False

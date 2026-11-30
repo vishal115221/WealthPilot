@@ -169,11 +169,14 @@ class ZerodhaMarketDataProvider:
     ) -> dict:
         if not symbols:
             raise ValueError("Provide at least one trading symbol.")
-        for symbol in symbols:
-            effective_exchange = (
-                str(symbol).split(":", 1)[0]
-                if ":" in str(symbol) else exchange
-            )
+        # All symbols in a normal batch share one exchange/segment policy.
+        # Validate once per distinct exchange, not once per symbol.
+        effective_exchanges = {
+            str(symbol).split(":", 1)[0].upper()
+            if ":" in str(symbol) else str(exchange).upper()
+            for symbol in symbols
+        }
+        for effective_exchange in effective_exchanges:
             _require_exchange_capability(
                 effective_exchange, segment_id=segment_id,
                 capability_db_path=capability_db_path,
@@ -203,12 +206,17 @@ class ZerodhaMarketDataProvider:
 
         normalized = []
         seen = set()
-        for symbol in symbols:
-            effective_exchange = str(symbol).split(":", 1)[0] if ":" in str(symbol) else exchange
+        effective_exchanges = {
+            str(symbol).split(":", 1)[0].upper()
+            if ":" in str(symbol) else str(exchange).upper()
+            for symbol in symbols
+        }
+        for effective_exchange in effective_exchanges:
             _require_exchange_capability(
                 effective_exchange, segment_id=segment_id,
                 capability_db_path=capability_db_path,
             )
+        for symbol in symbols:
             qualified = _exchange_symbol(symbol, exchange)
             if qualified not in seen:
                 seen.add(qualified)
@@ -324,6 +332,7 @@ class ZerodhaMarketDataProvider:
         oi: bool = False,
         capability_db_path=None,
         segment_id: str | None = None,
+        instrument_token: int | None = None,
     ) -> pd.DataFrame:
         """Fetch historical candles using explicit dates or a period such as 5y.
 
@@ -365,12 +374,17 @@ class ZerodhaMarketDataProvider:
             to_date = _as_ist_datetime(to_date, end=True)
         if from_date > to_date:
             raise ValueError("from_date must be on or before to_date.")
-        token = self.resolve_instrument_token(
-            symbol,
-            exchange=effective_exchange,
-            capability_db_path=capability_db_path,
-            segment_id=segment_id,
-        )
+        if instrument_token is None:
+            token = self.resolve_instrument_token(
+                symbol,
+                exchange=effective_exchange,
+                capability_db_path=capability_db_path,
+                segment_id=segment_id,
+            )
+        else:
+            if isinstance(instrument_token, bool) or not isinstance(instrument_token, int) or instrument_token <= 0:
+                raise ValueError("instrument_token must be a positive integer.")
+            token = instrument_token
         kite_interval = KITE_INTERVALS[interval]
         max_chunk_days = {
             "minute": 25,

@@ -351,7 +351,10 @@ def test_production_orchestrator_connects_scanner_output_to_pending_pipeline(mon
     )
 
     assert captured["scan_result"] is scan
-    assert captured["kwargs"]["now"] is now
+    proposal_now = captured["kwargs"]["now"]
+    assert isinstance(proposal_now, datetime)
+    assert proposal_now.tzinfo is not None
+    assert proposal_now >= now
     assert result["scan"]["universe_count"] == 12
     assert result["scan"]["error_count"] == 1
     assert result["proposals"]["created"][0]["state"] == "PENDING"
