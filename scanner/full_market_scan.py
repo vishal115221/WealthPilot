@@ -337,19 +337,19 @@ def run_full_nse_horizon_scan(
                     })
                 continue
             for future in done:
-                task = futures.pop(future)
+                futures.pop(future)
                 symbol, frame, error = future.result()
                 completed += 1
-            if error is not None:
-                fetch_errors.append({
-                    "symbol": symbol, "horizon": selected_horizon, "error": str(error)
-                })
-            else:
-                if selected_horizon == "INTRADAY":
-                    frame = add_intraday_strategy_features(frame)
-                elif benchmark_frame is not None:
-                    frame = add_relative_strength(frame, benchmark_frame)
-                frames[symbol] = frame
+                if error is not None:
+                    fetch_errors.append({
+                        "symbol": symbol, "horizon": selected_horizon, "error": str(error)
+                    })
+                else:
+                    if selected_horizon == "INTRADAY":
+                        frame = add_intraday_strategy_features(frame)
+                    elif benchmark_frame is not None:
+                        frame = add_relative_strength(frame, benchmark_frame)
+                    frames[symbol] = frame
 
                 if progress_callback is not None:
                     progress_callback({
