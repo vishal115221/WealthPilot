@@ -256,6 +256,9 @@ def map_symbols(text: str, symbol_aliases: dict[str, list[str]] | None = None) -
     """
     aliases = symbol_aliases or {}
     normalized = f" {re.sub(r'[^A-Z0-9]+', ' ', text.upper())} "
+    # "Bank of India" is a substring of the regulator's name "Reserve Bank
+    # of India"; that regulator reference must not identify the listed bank.
+    normalized = normalized.replace(" RESERVE BANK OF INDIA ", " ")
     found = set()
     for symbol, names in aliases.items():
         ticker = str(symbol).strip().upper()
