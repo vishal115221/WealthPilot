@@ -3564,9 +3564,32 @@ def render_ai_assistant():
                         leaderboard_progress = st.empty()
                         try:
                             leaderboard_progress.caption(
-                                "Checking current Zerodha NSE quote snapshots across the active cash-equity catalogue..."
+                                "Connecting to Zerodha and preparing the NSE cash-equity quote batches..."
                             )
-                            leaderboard = fetch_nse_daily_leaderboard()
+                            quote_progress = st.progress(0.0, text="Waiting for first quote batch...")
+
+                            def update_leaderboard_progress(state):
+                                total = max(int(state.get("total", 0)), 1)
+                                completed = int(state.get("completed", 0))
+                                batch = int(state.get("batch", 0))
+                                batch_total = int(state.get("batch_total", 0))
+                                quote_progress.progress(
+                                    min(completed / total, 1.0),
+                                    text=(
+                                        f"Zerodha quote batch {batch}/{batch_total} · "
+                                        f"{completed:,}/{total:,} symbols · "
+                                        f"{state.get('quotes_received', 0):,} quotes received"
+                                    ),
+                                )
+                                if state.get("batch_error"):
+                                    leaderboard_progress.warning(
+                                        f"Quote batch {batch} failed: {state['batch_error']}"
+                                    )
+
+                            leaderboard = fetch_nse_daily_leaderboard(
+                                progress_callback=update_leaderboard_progress,
+                            )
+                            quote_progress.empty()
                             market_context["nse_daily_leaderboard"] = leaderboard
                             market_context["market_data_instructions"] = (
                                 "The user asked for today's market winner/loser. Use only "
