@@ -83,6 +83,8 @@ def run_fno_scan_cycle(*, now=None, approval_db_path=None,
                     "universe": (result.get("scan") or {}).get("universe_count", 0),
                     "setups": (result.get("scan") or {}).get("setup_count", 0),
                     "candidates": (result.get("scan") or {}).get("candidate_count", 0),
+                    "status_counts": (result.get("scan") or {}).get("status_counts", {}),
+                    "scan_errors": (result.get("scan") or {}).get("error_count", 0),
                     "proposals_created": (result.get("proposals") or {}).get("created_count", 0),
                     "proposals_skipped": len((result.get("proposals") or {}).get("skipped", [])),
                 })
