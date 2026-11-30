@@ -565,6 +565,13 @@ def test_alias_audit_reports_catalogue_coverage_and_name_collisions_read_only(tm
     assert report["rows_missing_company_names"] == 1
     assert report["normalized_alias_collision_count"] == 1
     assert report["alias_collisions"][0]["symbols"] == ["AAA", "BBB"]
+    assert report["missing_name_samples"][0]["symbol"] == "CCC"
+    assert report["missing_name_samples"][0]["provider_symbol"] is None
+    assert report["missing_name_metadata_counts"] == {
+        "CASH|EQUITY|SPOT|provider_symbol=missing|underlying_symbol=missing": 1
+    }
+    assert report["collision_symbol_pattern_counts"] == {"other_symbol_pattern": 1}
+    assert report["read_only"] is True
     assert len(store) == before
 
 
