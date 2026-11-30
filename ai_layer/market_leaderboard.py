@@ -89,7 +89,7 @@ def format_daily_leaderboard_answer(leaderboard, question, limit=10):
         return f"**Live NSE leaderboard unavailable.** {detail}"
     rows_key = (
         "laggards"
-        if re.search(r"\\b(loser|losers|looser|loosers|losing|decliner|decliners|declining|fell|falling)\\b", str(question).lower())
+        if re.search(r"\b(loser|losers|looser|loosers|losing|decliner|decliners|declining|fell|falling)\b", str(question).lower())
         else "leaders"
     )
     rows = leaderboard.get(rows_key) or []
