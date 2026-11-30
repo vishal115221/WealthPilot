@@ -29,6 +29,13 @@ def run_fno_scan_cycle(*, now=None, approval_db_path=None,
     ):
         return {"status": "OUTSIDE_MARKET_SESSION", "runs": [],
                 "research_only": True, "execution_performed": False}
+    # F&O proposals must follow the same explicit human-approval mode as cash.
+    # MANUAL mode must never create unattended approval-inbox proposals.
+    from trading_modes.runtime_settings import get_operating_mode
+    if get_operating_mode() != "SEMI_AUTOMATED":
+        return {"status": "SEMI_AUTOMATED_MODE_REQUIRED", "runs": [],
+                "research_only": True, "approval_required": True,
+                "execution_performed": False, "broker_orders_placed": 0}
     day = current.date().isoformat()
     daily_risk = get_derivative_daily_risk(day, derivative_db_path)
     if daily_risk is None:
