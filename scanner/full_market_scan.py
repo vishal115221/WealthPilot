@@ -306,13 +306,21 @@ def run_full_nse_horizon_scan(
     with ThreadPoolExecutor(
         max_workers=max_workers, thread_name_prefix="wealthpilot-history"
     ) as executor:
-        submitted_at = time.monotonic()
-        futures = {
-            executor.submit(fetch_one, symbol): {
-                "symbol": symbol, "started_at": submitted_at,
+        pending_symbols = iter(scan_symbols)
+        futures = {}
+
+        def submit_next():
+            try:
+                symbol = next(pending_symbols)
+            except StopIteration:
+                return False
+            futures[executor.submit(fetch_one, symbol)] = {
+                "symbol": symbol, "started_at": time.monotonic(),
             }
-            for symbol in scan_symbols
-        }
+            return True
+
+        for _ in range(min(max_workers, len(scan_symbols))):
+            submit_next()
         while futures:
             done, _ = wait(tuple(futures), timeout=1.0, return_when=FIRST_COMPLETED)
             if not done:
@@ -340,6 +348,7 @@ def run_full_nse_horizon_scan(
                 futures.pop(future)
                 symbol, frame, error = future.result()
                 completed += 1
+                submit_next()
                 if error is not None:
                     fetch_errors.append({
                         "symbol": symbol, "horizon": selected_horizon, "error": str(error)
