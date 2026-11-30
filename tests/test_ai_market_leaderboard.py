@@ -11,8 +11,11 @@ from ai_layer.market_leaderboard import (
 
 def test_detects_daily_winner_and_loser_questions():
     assert is_daily_leaderboard_question("which was the the winner stock for today")
+    assert is_daily_leaderboard_question("which stock is winner of today")
+    assert is_daily_leaderboard_question("Which stock is the winner today?")
     assert is_daily_leaderboard_question("Show me today's top gainers")
     assert is_daily_leaderboard_question("Which was the biggest loser this session?")
+    assert is_daily_leaderboard_question("Which shares performed best today?")
 
 
 def test_does_not_route_general_stock_questions_to_leaderboard():
