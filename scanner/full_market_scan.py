@@ -62,8 +62,12 @@ def discover_quote_candidates(symbols, quote_result):
     """
     quotes = quote_result.get("quotes", {}) if isinstance(quote_result, dict) else {}
     rows = []
+    unresolved_symbols = []
     for symbol in symbols:
-        quote = quotes.get(f"NSE:{symbol}") or quotes.get(symbol) or {}
+        quote = quotes.get(f"NSE:{symbol}") or quotes.get(symbol)
+        if not isinstance(quote, dict):
+            unresolved_symbols.append(symbol)
+            continue
         try:
             last = float(quote.get("last_price") or 0)
             average = float(quote.get("average_price") or 0)
@@ -76,8 +80,10 @@ def discover_quote_candidates(symbols, quote_result):
             previous_close = last - net_change
             change_pct = net_change / previous_close * 100 if previous_close > 0 else 0.0
         except (TypeError, ValueError, ZeroDivisionError):
+            unresolved_symbols.append(symbol)
             continue
         if last <= 0 or volume < 0:
+            unresolved_symbols.append(symbol)
             continue
         avg_gap = abs(last / average - 1) * 100 if average > 0 else 0.0
         open_gap = abs(last / open_price - 1) * 100 if open_price > 0 else 0.0
@@ -91,7 +97,17 @@ def discover_quote_candidates(symbols, quote_result):
         })
 
     if not rows:
-        return [], {"quoted_symbols": 0, "selected_symbols": 0, "pathway_counts": {}}
+        return [], {
+            "quoted_symbols": 0, "selected_symbols": 0, "pathway_counts": {},
+            "unresolved_quote_symbols": sorted(set(unresolved_symbols)),
+            "quote_screen_complete": bool(
+                isinstance(quote_result, dict)
+                and quote_result.get("complete")
+                and not unresolved_symbols
+            ),
+            "quote_batch_errors": quote_result.get("batch_errors", [])
+            if isinstance(quote_result, dict) else [],
+        }
 
     # Percentile cutoffs are adaptive to the day's cross-sectional distribution.
     def percentile(values, q):
@@ -129,7 +145,8 @@ def discover_quote_candidates(symbols, quote_result):
     return sorted(selected), {
         "quoted_symbols": len(rows), "selected_symbols": len(selected),
         "pathway_counts": pathways,
-        "quote_screen_complete": bool(quote_result.get("complete")),
+        "quote_screen_complete": bool(quote_result.get("complete")) and not unresolved_symbols,
+        "unresolved_quote_symbols": sorted(set(unresolved_symbols)),
         "quote_batch_errors": quote_result.get("batch_errors", []),
     }
 
@@ -229,19 +246,27 @@ def run_full_nse_horizon_scan(
                     raise
                 quote_result = quote_fetcher(symbols)
             scan_symbols, quote_screen = discover_quote_candidates(symbols, quote_result)
-            if not quote_screen.get("quote_screen_complete", False):
-                # A partial quote universe cannot safely exclude symbols.
-                scan_symbols = symbols
-                quote_screen["fallback_to_full_universe"] = True
+            # Missing, malformed, or batch-failed quote symbols remain eligible
+            # for historical analysis. This preserves recall without throwing
+            # away the useful quote screen and refetching every quoted symbol.
+            unresolved = quote_screen.get("unresolved_quote_symbols") or []
+            scan_symbols = sorted(set(scan_symbols).union(unresolved))
+            quote_screen["partial_quote_coverage"] = not quote_screen.get(
+                "quote_screen_complete", False
+            )
+            quote_screen["fallback_to_full_universe"] = len(scan_symbols) == len(symbols)
             if not scan_symbols:
-                # Fail open to detailed analysis of the full universe rather than
-                # silently reporting no opportunities from a broken quote screen.
+                # Fail open if the quote screen yielded no safe historical scope.
                 scan_symbols = symbols
                 quote_screen["fallback_to_full_universe"] = True
         except Exception as exc:
-            quote_screen = {"quote_screen_complete": False,
-                            "quote_screen_error": f"{type(exc).__name__}: {str(exc)[:240]}",
-                            "fallback_to_full_universe": True}
+            quote_screen = {
+                "quote_screen_complete": False,
+                "quote_screen_error": f"{type(exc).__name__}: {str(exc)[:240]}",
+                "unresolved_quote_symbols": list(symbols),
+                "partial_quote_coverage": True,
+                "fallback_to_full_universe": True,
+            }
             scan_symbols = symbols
 
     if candle_fetcher is None:
