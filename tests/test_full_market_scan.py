@@ -432,13 +432,22 @@ def test_quote_discovery_uses_multiple_adaptive_pathways_without_fixed_ceiling()
     assert report["selected_symbols"] == len(selected)
 
 
-def test_incomplete_quote_screen_fails_open_to_full_history_universe(monkeypatch):
+def test_partial_quote_screen_fetches_candidates_and_every_unresolved_symbol(monkeypatch):
     monkeypatch.setattr(
         "config.capabilities.require_capability", lambda *args, **kwargs: None
     )
     monkeypatch.setattr(full_scan, "scan_candle_batch", lambda frames, **kwargs: {
         "strategies_evaluated": 8 * len(frames), "candidates": [], "errors": [],
     })
+    symbols = [f"S{i:03d}" for i in range(100)]
+    quotes = {
+        f"NSE:{symbol}": {
+            "last_price": 100 + i / 100, "average_price": 100,
+            "volume": 1000 + i, "change": 0.1,
+            "ohlc": {"open": 100, "high": 110, "low": 90},
+        }
+        for i, symbol in enumerate(symbols[:-1])
+    }
     calls = []
 
     def fetch(symbol, period, interval):
@@ -446,19 +455,23 @@ def test_incomplete_quote_screen_fails_open_to_full_history_universe(monkeypatch
         return _daily_frame()
 
     result = full_scan.run_full_nse_horizon_scan(
-        [_instrument(f"S{i}") for i in range(5)],
+        [_instrument(symbol) for symbol in symbols],
         horizon="SWING", candle_fetcher=fetch, benchmark_frame=_daily_frame(),
-        quote_fetcher=lambda symbols: {
-            "quotes": {"NSE:S0": {"last_price": 100, "volume": 10}},
+        quote_fetcher=lambda requested: {
+            "quotes": quotes,
             "complete": False,
-            "batch_errors": [{"batch": 1, "error": "partial response"}],
+            "batch_errors": [{"batch": 1, "symbols": ["NSE:S099"], "error": "omitted quote"}],
         },
+        chart_review_limit=0,
     )
-    # Worker completion order is intentionally nondeterministic; coverage must be exact.
-    assert len(calls) == 5
-    assert set(calls) == {f"S{i}" for i in range(5)}
-    assert result["historical_analysis_universe_count"] == 5
-    assert result["quote_screen"]["fallback_to_full_universe"] is True
+    # Missing quotes remain in historical analysis, but do not force every
+    # successfully quoted symbol into the historical fetch queue.
+    assert "S099" in calls
+    assert len(calls) == result["historical_analysis_universe_count"]
+    assert len(calls) < len(symbols)
+    assert result["quote_screen"]["partial_quote_coverage"] is True
+    assert result["quote_screen"]["fallback_to_full_universe"] is False
+    assert result["quote_screen"]["unresolved_quote_symbols"] == ["S099"]
 
 
 def test_complete_quote_screen_selects_candidates_before_history_without_hard_cap(monkeypatch):
