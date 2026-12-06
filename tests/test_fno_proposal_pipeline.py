@@ -343,6 +343,18 @@ def test_production_orchestrator_connects_scanner_output_to_pending_pipeline(mon
             {"scan_result": result, "kwargs": kwargs}
         ) or proposals,
     )
+    # The production orchestrator deliberately re-reads persisted daily risk
+    # after the potentially long-running scan. Keep this orchestration test
+    # isolated from the developer's real ledger and provide the fresh record.
+    persisted_risk = {
+        "trading_day": datetime.now(timezone.utc).date().isoformat(),
+        "snapshot_at": datetime.now(timezone.utc).isoformat(),
+    }
+    monkeypatch.setattr(
+        "paper_trading.derivative_ledger.get_derivative_daily_risk",
+        lambda trading_day, db_path: persisted_risk
+        if trading_day == persisted_risk["trading_day"] else None,
+    )
     now = datetime.now(timezone.utc)
     result = pipeline.run_zerodha_fno_scan_to_approval_inbox(
         horizon="INTRADAY",
@@ -351,6 +363,7 @@ def test_production_orchestrator_connects_scanner_output_to_pending_pipeline(mon
     )
 
     assert captured["scan_result"] is scan
+    assert captured["kwargs"]["daily_risk"] is persisted_risk
     proposal_now = captured["kwargs"]["now"]
     assert isinstance(proposal_now, datetime)
     assert proposal_now.tzinfo is not None
