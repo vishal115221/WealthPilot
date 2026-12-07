@@ -43,12 +43,16 @@ def initialize_jobs(db_path=DB_PATH):
                 progress_completed INTEGER NOT NULL DEFAULT 0,
                 progress_total INTEGER NOT NULL DEFAULT 0,
                 current_symbol TEXT,
+                stage TEXT,
                 result_json TEXT,
                 error TEXT,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             )
         """)
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(market_scan_jobs)")}
+        if "stage" not in columns:
+            conn.execute("ALTER TABLE market_scan_jobs ADD COLUMN stage TEXT")
 
 
 class ScanCancelled(Exception):
@@ -59,7 +63,7 @@ def list_market_scan_jobs(*, db_path=DB_PATH, limit=25):
     initialize_jobs(db_path)
     with _connect(db_path) as conn:
         rows = conn.execute(
-            "SELECT job_id, status, progress_completed, progress_total, current_symbol, "
+            "SELECT job_id, status, progress_completed, progress_total, current_symbol, stage, "
             "created_at, updated_at, error FROM market_scan_jobs "
             "ORDER BY created_at DESC LIMIT ?", (limit,)
         ).fetchall()
@@ -110,7 +114,7 @@ def _serialize(value):
 
 def _update(job_id, db_path, **fields):
     allowed = {"status", "progress_completed", "progress_total", "current_symbol",
-               "result_json", "error"}
+               "stage", "result_json", "error"}
     updates = {key: value for key, value in fields.items() if key in allowed}
     if not updates:
         return
@@ -167,6 +171,7 @@ def run_market_scan_job(job_id, instruments, *, horizon="INTRADAY", db_path=DB_P
                         progress_completed=event["completed"],
                         progress_total=event["total"],
                         current_symbol=event.get("symbol"),
+                        stage=event.get("stage"),
                     )
 
                 result = run_full_nse_horizon_scan(
