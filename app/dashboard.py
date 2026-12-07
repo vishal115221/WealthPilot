@@ -1461,13 +1461,31 @@ def render_markets():
                 try:
                     job = get_market_scan_job(swing_job_id)
                     st.caption(f"Scan job: {swing_job_id[:10]} · Started: {job.get('created_at', '—')}")
-                    if job["status"] in ("QUEUED", "RUNNING"):
-                        done = int(job.get("progress_completed") or 0)
-                        total = int(job.get("progress_total") or len(swing_instruments))
-                        st.info(f"{job['status']} · Processed {done:,} of {total:,} stocks · Current: {job.get('current_symbol') or 'Starting'}")
-                        st.progress(min(1.0, done / total) if total else 0.0)
-                        if st.button("Refresh swing scan progress", key="wp_refresh_swing_scan"):
-                            st.rerun()
+                    if job["status"] in ("QUEUED", "RUNNING", "CANCEL_REQUESTED"):
+                        @st.fragment(run_every="2s")
+                        def _render_swing_scan_live_status(job_id, fallback_total):
+                            from datetime import datetime, timezone
+                            live = get_market_scan_job(job_id)
+                            done = int(live.get("progress_completed") or 0)
+                            total = int(live.get("progress_total") or fallback_total)
+                            created = datetime.fromisoformat(live["created_at"])
+                            if created.tzinfo is None:
+                                created = created.replace(tzinfo=timezone.utc)
+                            elapsed = max(0, int((datetime.now(timezone.utc) - created).total_seconds()))
+                            minutes, seconds = divmod(elapsed, 60)
+                            stage = live.get("stage") or "INITIALIZING"
+                            current = live.get("current_symbol") or "Preparing market data"
+                            st.info(
+                                f"{live['status']} · {stage} · "
+                                f"Processed {done:,} of {total:,} stocks · "
+                                f"Current: {current} · Elapsed: {minutes:02d}:{seconds:02d}"
+                            )
+                            st.progress(min(1.0, done / total) if total else 0.0)
+                            if live["status"] == "FAILED":
+                                st.error(f"Swing scan failed: {live.get('error') or 'Unknown error'}")
+                            elif live["status"] == "COMPLETED":
+                                st.success("Swing scan completed. Refresh the page to view results.")
+                        _render_swing_scan_live_status(swing_job_id, len(swing_instruments))
                     elif job["status"] == "FAILED":
                         st.error(f"Swing scan failed: {job.get('error') or 'Unknown error'}")
                     elif job["status"] == "COMPLETED":
