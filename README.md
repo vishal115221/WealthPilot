@@ -1,75 +1,57 @@
 # WealthPilot
-Personal AI-powered trading and investment research system
 
+**AI-powered market intelligence and trading terminal**
 
-## Paper worker operations
+WealthPilot reads market data, analyzes candles and charts, evaluates trading strategies, monitors company-wide news, generates evidence-based key levels, and manages paper/live trading through one risk-controlled execution workflow.
 
-All background workers are opt-in. The monitor, NSE cash scanner and F&O scanner
-create or update Paper records only. Cash and F&O scanners create PENDING proposals
-and never approve or execute them. Live broker execution remains disabled.
+## Product workflow
 
-### Start supervised workers (Windows PowerShell)
+`Market data + company news → validation → candle/chart analysis → strategy → key levels → risk → approval/mode → execution → monitoring`
 
-```powershell
-python -m paper_trading.worker_supervisor --enable --workers monitor,fno,cash
-```
+## Main sections
 
-The supervisor starts the monitor every 30 seconds and both cash and F&O
-research workers every 300 seconds. Cash proposals require SEMI_AUTOMATED mode,
-a current Paper daily P&L snapshot, and a refreshed NSE cash instrument master. It restarts a child after an unexpected exit using capped
-exponential backoff (2, 4, 8, ... up to 60 seconds). Each worker retains its own
-single-instance lock. The supervisor also takes a separate lock.
+1. **Market** — market status, symbol search, watchlist, quotes, candles and charts.
+2. **AI Analyst** — multi-timeframe analysis, strategy evaluation, key levels and trade plans.
+3. **News & Events** — verified company/sector events, impact mapping, alerts and position reassessment.
+4. **Trading** — paper/live accounts, proposals, approvals, orders, positions, exits and P&L.
+5. **Settings** — Zerodha connection, market scope, AI provider, capital, risk limits, execution environment and operating mode.
 
-Use `Ctrl+C` to stop the supervisor and its child processes gracefully.
+## Operating modes
 
-### Status and diagnostics
+- **MANUAL:** AI analyzes and recommends; the user decides and executes.
+- **SEMI_AUTOMATED:** AI prepares risk-sized proposals; the user approves each new entry.
+- **FULLY_AUTOMATED:** eligible trades are executed within explicit risk, exposure and symbol limits.
 
-The supervisor writes `data/worker_supervisor_status.json` atomically. It
-reports whether the supervisor is running, each worker PID/state, restart
-counts, and the next restart delay. This is a local process-health snapshot,
-not a broker-connectivity or market-data health guarantee.
+Operating mode is separate from execution environment. PAPER is the default. LIVE remains disabled until separately authorized and validated. Live permissions are independent for each operating mode.
 
-Run the offline monitor check independently:
+## Current implementation baseline
 
-```powershell
-python -m paper_trading.monitor_worker --self-test
-```
+The active refactor is based on `perf/full-universe-swing-scan-v1`. The existing application has Zerodha-first Indian market-data paths, NSE cash research, candle/chart analysis, AI providers, news ingestion, a paper-trading ledger, risk controls and a Streamlit dashboard.
 
-### Important deployment limits
+**Do not assume all advertised capabilities are ready.** The current baseline has known gaps in historical candle reliability, end-to-end paper validation, news verification/impact mapping, and live broker execution. NFO futures and US market trading are not currently approved as executable capabilities. Live trading must remain disabled until its dedicated safety and broker validation gates pass.
 
-- The supervisor only restarts processes while the supervisor itself is alive.
-  It does not survive Windows shutdown, power loss, or laptop sleep.
-- To restart after Windows reboot, configure Windows Task Scheduler to launch
-  the supervisor at user logon or system startup. The machine must be powered on.
-- To operate while the laptop is off, deploy on an always-on host with secured
-  credentials, persistent encrypted storage, monitoring, backups, and an
-  explicit operational runbook.
-- Do not run the monitor or F&O workers separately when the supervisor already
-  manages them; their process locks will reject duplicate instances.
-- This supervisor does not recover database corruption, stale capital
-  reservations, or orphan proposals. Those require a separate reconciliation
-  process and must be verified before enabling unattended scanning.
+## Simplification plan
 
+The product boundary, feature-retirement list, architecture, operating modes, safety requirements and phased acceptance criteria are defined in:
 
-### Reconcile Paper proposal capital reservations
+[`docs/SIMPLIFIED_AI_TRADING_TERMINAL.md`](docs/SIMPLIFIED_AI_TRADING_TERMINAL.md)
 
-Cash and F&O approval inboxes are stored separately from the shared Paper ledger.
-A hard process stop between proposal creation and capital reservation can leave
-an unreserved proposal; a stop after a proposal becomes terminal can leave a
-stale reservation. Run the reconciliation command after an unclean shutdown or
-as part of operational checks:
+The refactor prioritizes a five-section terminal, one shared market-analysis pipeline, one news-impact workflow, one risk engine and one execution gateway. Existing SQLite data and safety controls must be preserved during cleanup.
+
+## Run locally
+
+Install the pinned dependencies in `requirements.txt`, configure the local environment using `.env.example`, complete the required Zerodha authentication, and launch the existing Streamlit dashboard:
 
 ```powershell
-# Inspect inconsistencies without changing data
-python -m paper_trading.reservation_reconciliation --dry-run
-
-# Apply conservative repairs
-python -m paper_trading.reservation_reconciliation
+streamlit run app/dashboard.py
 ```
 
-The repair mode rejects PENDING/APPROVED proposals with no ACTIVE reservation,
-releases ACTIVE reservations whose proposal is missing or REJECTED/EXPIRED, and
-marks an ACTIVE reservation CONSUMED when its proposal is already EXECUTED.
-An EXECUTING proposal without an ACTIVE reservation is reported for manual
-recovery and is never automatically reset or released. The command never places
-broker orders. Back up the SQLite databases before manual repair operations.
+The simplified terminal refactor is in progress; the legacy dashboard remains the current entry point until the replacement passes regression and workflow tests.
+
+## Safety
+
+- AI cannot override deterministic risk checks or submit unapproved semi-automated trades.
+- Stale/invalid data, uncertain broker order state, or breached risk limits block new entries.
+- Risk-reducing exits and position monitoring remain available when new entries are halted.
+- Paper and live account state must remain isolated.
+- Never commit broker credentials, access tokens, API secrets or local database files.
