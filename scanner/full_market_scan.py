@@ -152,13 +152,17 @@ def discover_quote_candidates(symbols, quote_result):
 
 
 def add_relative_strength(stock_frame, benchmark_frame):
-    """Add aligned 20-session stock-minus-benchmark return to daily candles."""
+    """Add aligned 20-session stock-minus-benchmark return where overlap exists.
+
+    A stock with insufficient overlapping history must not abort the full
+    universe scan. Its RelativeStrength remains NaN, which makes only the
+    relative-strength strategy ineligible for that symbol; other swing
+    strategies can still evaluate its available OHLCV history.
+    """
     stock = stock_frame.copy()
     stock_return = pd.to_numeric(stock["Close"], errors="coerce").pct_change(20) * 100
     benchmark_return = pd.to_numeric(benchmark_frame["Close"], errors="coerce").pct_change(20) * 100
     stock["RelativeStrength"] = stock_return - benchmark_return.reindex(stock.index)
-    if stock["RelativeStrength"].dropna().empty:
-        raise ValueError("Insufficient overlapping daily candles for relative strength.")
     return stock
 
 
