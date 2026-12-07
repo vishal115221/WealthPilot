@@ -513,7 +513,7 @@ with st.sidebar:
         active_operating_mode = get_operating_mode(default=settings.operating_mode)
         chosen_operating_mode = st.selectbox(
             "New-entry authorization",
-            ["MANUAL", "SEMI_AUTOMATED"],
+            ["MANUAL", "SEMI_AUTOMATED", "FULLY_AUTOMATED"],
             index=["MANUAL", "SEMI_AUTOMATED"].index(active_operating_mode),
             key="wp_operating_mode",
             help=(
@@ -523,22 +523,23 @@ with st.sidebar:
             ),
         )
         if chosen_operating_mode != active_operating_mode:
-            set_operating_mode(chosen_operating_mode, actor="dashboard")
-            st.success(f"Operating mode changed to {chosen_operating_mode}.")
-            st.rerun()
+            try:
+                set_operating_mode(chosen_operating_mode, actor="dashboard")
+            except ValueError as exc:
+                st.warning(str(exc))
+                st.session_state["wp_operating_mode"] = active_operating_mode
+            else:
+                st.success(f"Operating mode changed to {chosen_operating_mode}.")
+                st.rerun()
         st.caption(
-            "FULLY_AUTOMATED is locked. Live order execution remains disabled."
+            "MANUAL and SEMI_AUTOMATED are selectable. FULLY_AUTOMATED is visible but locked until its autonomous pipeline passes validation. Live execution remains separately disabled."
         )
     except Exception as exc:
         st.error(f"Operating mode could not be loaded safely: {exc}")
     st.divider()
     st.caption("NAVIGATION")
     pages = [
-        "Dashboard", "Markets & Opportunities", "Stock Scanner", "F&O Scanner",
-        "F&O Approval Inbox", "Portfolio", "Orders & Trades", "Trade Approval Inbox",
-        "Manual Paper Trade", "News Intelligence",
-        "AI Assistant", "AI Strategies", "Risk Management",
-        "Backtesting & Analytics", "Settings",
+        "Market", "AI Analyst", "News & Events", "Trading", "Settings",
     ]
     selected_page = st.radio(
         "Navigation",
@@ -4987,21 +4988,53 @@ def render_settings():
         st.write("Snapshot datasets:", ", ".join(sorted(snapshots)) or "None")
 
 
+def render_market_workspace():
+    st.title("Market")
+    market_tab, strategy_tab, options_tab = st.tabs(
+        ["Market & Charts", "Strategies", "Options"]
+    )
+    with market_tab:
+        render_markets()
+    with strategy_tab:
+        render_scanner()
+    with options_tab:
+        render_fno_scanner()
+
+
+def render_ai_workspace():
+    st.title("AI Analyst")
+    render_ai_assistant()
+
+
+def render_news_workspace():
+    st.title("News & Events")
+    render_news_intelligence()
+
+
+def render_trading_workspace():
+    st.title("Trading")
+    portfolio_tab, orders_tab, approvals_tab, options_tab, manual_tab, risk_tab = st.tabs(
+        ["Portfolio", "Orders & Trades", "Cash Approvals", "F&O Approvals", "Manual Trade", "Risk"]
+    )
+    with portfolio_tab:
+        render_portfolio()
+    with orders_tab:
+        render_orders()
+    with approvals_tab:
+        render_trade_approval_inbox()
+    with options_tab:
+        render_fno_approval_inbox()
+    with manual_tab:
+        render_manual_paper_ticket()
+    with risk_tab:
+        render_risk_management()
+
+
 routes = {
-    "Dashboard": render_dashboard,
-    "Markets & Opportunities": render_markets,
-    "Stock Scanner": render_scanner,
-    "F&O Scanner": render_fno_scanner,
-    "F&O Approval Inbox": render_fno_approval_inbox,
-    "Portfolio": render_portfolio,
-    "Orders & Trades": render_orders,
-    "Trade Approval Inbox": render_trade_approval_inbox,
-    "Manual Paper Trade": render_manual_paper_ticket,
-    "News Intelligence": render_news_intelligence,
-    "AI Assistant": render_ai_assistant,
-    "AI Strategies": render_strategy_catalog,
-    "Risk Management": render_risk_management,
-    "Backtesting & Analytics": render_analytics,
+    "Market": render_market_workspace,
+    "AI Analyst": render_ai_workspace,
+    "News & Events": render_news_workspace,
+    "Trading": render_trading_workspace,
     "Settings": render_settings,
 }
 
