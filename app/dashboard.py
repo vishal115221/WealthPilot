@@ -1410,11 +1410,44 @@ def render_markets():
             from scanner.market_scan_jobs import (
                 create_market_scan_job, get_market_scan_job, run_market_scan_job,
             )
+            from scanner.market_scan_jobs import (
+                list_market_scan_jobs, request_market_scan_cancel,
+            )
+            active_jobs = [
+                item for item in list_market_scan_jobs()
+                if item["status"] in ("QUEUED", "RUNNING", "CANCEL_REQUESTED")
+            ]
+            st.markdown("**Scan Job Manager**")
+            if active_jobs:
+                for active in active_jobs:
+                    job_key = active["job_id"]
+                    left, right = st.columns([5, 1])
+                    with left:
+                        st.caption(
+                            f"{job_key[:10]} · {active['status']} · "
+                            f"{active['progress_completed']:,}/{active['progress_total']:,} "
+                            f"· Current: {active.get('current_symbol') or 'Preparing'} "
+                            f"· Last update: {active['updated_at']}"
+                        )
+                    with right:
+                        if st.button(
+                            "Cancel" if active["status"] == "QUEUED" else "Stop",
+                            key=f"cancel_scan_{job_key}",
+                            disabled=active["status"] == "CANCEL_REQUESTED",
+                        ):
+                            request_market_scan_cancel(job_key)
+                            st.rerun()
+                st.caption(
+                    "Running scans stop cooperatively at a progress checkpoint. "
+                    "An in-flight broker request may need to finish first."
+                )
+            else:
+                st.caption("No active market scan jobs.")
             swing_job_id = st.session_state.get("wp_full_swing_scan_job_id")
             if st.button(
                 "Scan Entire NSE — Swing Strategies",
                 type="primary", key="wp_start_full_swing_scan",
-                disabled=not capability_active("strategy.swing", "segment.nse_cash"),
+                disabled=(bool(active_jobs) or not capability_active("strategy.swing", "segment.nse_cash")),
             ):
                 try:
                     new_job_id = create_market_scan_job()
