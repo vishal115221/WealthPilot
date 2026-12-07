@@ -592,3 +592,18 @@ def test_full_market_scan_ai_reviews_every_candidate_instead_of_truncating_at_25
     assert result["ai_batches_total"] == 2
     assert result["ai_summary"] == "Global shortlist synthesis."
     assert result["execution_performed"] is False
+
+
+def test_relative_strength_missing_overlap_does_not_abort_stock_analysis():
+    stock = _daily_frame(rows=10)
+    benchmark = _daily_frame(rows=100)
+    # Deliberately disjoint dates: this stock cannot receive a valid benchmark
+    # comparison, but its own OHLCV history remains usable by other strategies.
+    stock.index = stock.index + pd.Timedelta(days=500)
+
+    result = full_scan.add_relative_strength(stock, benchmark)
+
+    assert result.index.equals(stock.index)
+    assert "RelativeStrength" in result.columns
+    assert result["RelativeStrength"].isna().all()
+    assert result["Close"].equals(stock["Close"])

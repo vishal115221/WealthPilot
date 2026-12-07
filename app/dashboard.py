@@ -513,7 +513,7 @@ with st.sidebar:
         active_operating_mode = get_operating_mode(default=settings.operating_mode)
         chosen_operating_mode = st.selectbox(
             "New-entry authorization",
-            ["MANUAL", "SEMI_AUTOMATED"],
+            ["MANUAL", "SEMI_AUTOMATED", "FULLY_AUTOMATED"],
             index=["MANUAL", "SEMI_AUTOMATED"].index(active_operating_mode),
             key="wp_operating_mode",
             help=(
@@ -523,22 +523,23 @@ with st.sidebar:
             ),
         )
         if chosen_operating_mode != active_operating_mode:
-            set_operating_mode(chosen_operating_mode, actor="dashboard")
-            st.success(f"Operating mode changed to {chosen_operating_mode}.")
-            st.rerun()
+            try:
+                set_operating_mode(chosen_operating_mode, actor="dashboard")
+            except ValueError as exc:
+                st.warning(str(exc))
+                st.session_state["wp_operating_mode"] = active_operating_mode
+            else:
+                st.success(f"Operating mode changed to {chosen_operating_mode}.")
+                st.rerun()
         st.caption(
-            "FULLY_AUTOMATED is locked. Live order execution remains disabled."
+            "MANUAL and SEMI_AUTOMATED are selectable. FULLY_AUTOMATED is visible but locked until its autonomous pipeline passes validation. Live execution remains separately disabled."
         )
     except Exception as exc:
         st.error(f"Operating mode could not be loaded safely: {exc}")
     st.divider()
     st.caption("NAVIGATION")
     pages = [
-        "Dashboard", "Markets & Opportunities", "Stock Scanner", "F&O Scanner",
-        "F&O Approval Inbox", "Portfolio", "Orders & Trades", "Trade Approval Inbox",
-        "Manual Paper Trade", "News Intelligence",
-        "AI Assistant", "AI Strategies", "Risk Management",
-        "Backtesting & Analytics", "Settings",
+        "Market", "AI Analyst", "News & Events", "Trading", "Settings",
     ]
     selected_page = st.radio(
         "Navigation",
@@ -1409,11 +1410,44 @@ def render_markets():
             from scanner.market_scan_jobs import (
                 create_market_scan_job, get_market_scan_job, run_market_scan_job,
             )
+            from scanner.market_scan_jobs import (
+                list_market_scan_jobs, request_market_scan_cancel,
+            )
+            active_jobs = [
+                item for item in list_market_scan_jobs()
+                if item["status"] in ("QUEUED", "RUNNING", "CANCEL_REQUESTED")
+            ]
+            st.markdown("**Scan Job Manager**")
+            if active_jobs:
+                for active in active_jobs:
+                    job_key = active["job_id"]
+                    left, right = st.columns([5, 1])
+                    with left:
+                        st.caption(
+                            f"{job_key[:10]} · {active['status']} · "
+                            f"{active['progress_completed']:,}/{active['progress_total']:,} "
+                            f"· Current: {active.get('current_symbol') or 'Preparing'} "
+                            f"· Last update: {active['updated_at']}"
+                        )
+                    with right:
+                        if st.button(
+                            "Cancel" if active["status"] == "QUEUED" else "Stop",
+                            key=f"cancel_scan_{job_key}",
+                            disabled=active["status"] == "CANCEL_REQUESTED",
+                        ):
+                            request_market_scan_cancel(job_key)
+                            st.rerun()
+                st.caption(
+                    "Running scans stop cooperatively at a progress checkpoint. "
+                    "An in-flight broker request may need to finish first."
+                )
+            else:
+                st.caption("No active market scan jobs.")
             swing_job_id = st.session_state.get("wp_full_swing_scan_job_id")
             if st.button(
                 "Scan Entire NSE — Swing Strategies",
                 type="primary", key="wp_start_full_swing_scan",
-                disabled=not capability_active("strategy.swing", "segment.nse_cash"),
+                disabled=(bool(active_jobs) or not capability_active("strategy.swing", "segment.nse_cash")),
             ):
                 try:
                     new_job_id = create_market_scan_job()
@@ -1427,13 +1461,31 @@ def render_markets():
                 try:
                     job = get_market_scan_job(swing_job_id)
                     st.caption(f"Scan job: {swing_job_id[:10]} · Started: {job.get('created_at', '—')}")
-                    if job["status"] in ("QUEUED", "RUNNING"):
-                        done = int(job.get("progress_completed") or 0)
-                        total = int(job.get("progress_total") or len(swing_instruments))
-                        st.info(f"{job['status']} · Processed {done:,} of {total:,} stocks · Current: {job.get('current_symbol') or 'Starting'}")
-                        st.progress(min(1.0, done / total) if total else 0.0)
-                        if st.button("Refresh swing scan progress", key="wp_refresh_swing_scan"):
-                            st.rerun()
+                    if job["status"] in ("QUEUED", "RUNNING", "CANCEL_REQUESTED"):
+                        @st.fragment(run_every="2s")
+                        def _render_swing_scan_live_status(job_id, fallback_total):
+                            from datetime import datetime, timezone
+                            live = get_market_scan_job(job_id)
+                            done = int(live.get("progress_completed") or 0)
+                            total = int(live.get("progress_total") or fallback_total)
+                            created = datetime.fromisoformat(live["created_at"])
+                            if created.tzinfo is None:
+                                created = created.replace(tzinfo=timezone.utc)
+                            elapsed = max(0, int((datetime.now(timezone.utc) - created).total_seconds()))
+                            minutes, seconds = divmod(elapsed, 60)
+                            stage = live.get("stage") or "INITIALIZING"
+                            current = live.get("current_symbol") or "Preparing market data"
+                            st.info(
+                                f"{live['status']} · {stage} · "
+                                f"Processed {done:,} of {total:,} stocks · "
+                                f"Current: {current} · Elapsed: {minutes:02d}:{seconds:02d}"
+                            )
+                            st.progress(min(1.0, done / total) if total else 0.0)
+                            if live["status"] == "FAILED":
+                                st.error(f"Swing scan failed: {live.get('error') or 'Unknown error'}")
+                            elif live["status"] == "COMPLETED":
+                                st.success("Swing scan completed. Refresh the page to view results.")
+                        _render_swing_scan_live_status(swing_job_id, len(swing_instruments))
                     elif job["status"] == "FAILED":
                         st.error(f"Swing scan failed: {job.get('error') or 'Unknown error'}")
                     elif job["status"] == "COMPLETED":
@@ -4987,21 +5039,53 @@ def render_settings():
         st.write("Snapshot datasets:", ", ".join(sorted(snapshots)) or "None")
 
 
+def render_market_workspace():
+    st.title("Market")
+    market_tab, strategy_tab, options_tab = st.tabs(
+        ["Market & Charts", "Strategies", "Options"]
+    )
+    with market_tab:
+        render_markets()
+    with strategy_tab:
+        render_scanner()
+    with options_tab:
+        render_fno_scanner()
+
+
+def render_ai_workspace():
+    st.title("AI Analyst")
+    render_ai_assistant()
+
+
+def render_news_workspace():
+    st.title("News & Events")
+    render_news_intelligence()
+
+
+def render_trading_workspace():
+    st.title("Trading")
+    portfolio_tab, orders_tab, approvals_tab, options_tab, manual_tab, risk_tab = st.tabs(
+        ["Portfolio", "Orders & Trades", "Cash Approvals", "F&O Approvals", "Manual Trade", "Risk"]
+    )
+    with portfolio_tab:
+        render_portfolio()
+    with orders_tab:
+        render_orders()
+    with approvals_tab:
+        render_trade_approval_inbox()
+    with options_tab:
+        render_fno_approval_inbox()
+    with manual_tab:
+        render_manual_paper_ticket()
+    with risk_tab:
+        render_risk_management()
+
+
 routes = {
-    "Dashboard": render_dashboard,
-    "Markets & Opportunities": render_markets,
-    "Stock Scanner": render_scanner,
-    "F&O Scanner": render_fno_scanner,
-    "F&O Approval Inbox": render_fno_approval_inbox,
-    "Portfolio": render_portfolio,
-    "Orders & Trades": render_orders,
-    "Trade Approval Inbox": render_trade_approval_inbox,
-    "Manual Paper Trade": render_manual_paper_ticket,
-    "News Intelligence": render_news_intelligence,
-    "AI Assistant": render_ai_assistant,
-    "AI Strategies": render_strategy_catalog,
-    "Risk Management": render_risk_management,
-    "Backtesting & Analytics": render_analytics,
+    "Market": render_market_workspace,
+    "AI Analyst": render_ai_workspace,
+    "News & Events": render_news_workspace,
+    "Trading": render_trading_workspace,
     "Settings": render_settings,
 }
 
