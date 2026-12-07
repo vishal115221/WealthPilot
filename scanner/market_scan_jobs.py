@@ -115,7 +115,7 @@ def run_market_scan_job(job_id, instruments, *, horizon="INTRADAY", db_path=DB_P
                         job_id, db_path,
                         progress_completed=event["completed"],
                         progress_total=event["total"],
-                        current_symbol=event["symbol"],
+                        current_symbol=event.get("symbol"),
                     )
 
                 result = run_full_nse_horizon_scan(
